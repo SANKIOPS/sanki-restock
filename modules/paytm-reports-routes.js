@@ -10,7 +10,7 @@ function returnFinancialDetail(payout) {
 }
 
 function registerPaytmReports(router, deps) {
-  const { loadStore, saveStore, audit, canAccess, canClassify, upload, view, today, orders, saleRows, shopifyClient, shopifyStore } = deps;
+  const { loadStore, saveStore, audit, canAccess, canClassify, canRound, upload, view, today, orders, saleRows, shopifyClient, shopifyStore } = deps;
   const deny = (req, res) => !canAccess(req) ? (res.status(403).json({ success: false, error: 'You cannot access Paytm reconciliation.' }), true) : false;
   router.get('/api/expenses/paytm-reports', (req, res) => {
     if (deny(req, res)) return;
@@ -134,7 +134,8 @@ function registerPaytmReports(router, deps) {
     if (deny(req, res)) return;
     const store = loadStore(), body = req.body || {}, transactionId = String(body.transactionId || ''), orderId = String(body.orderId || ''), ownerRoundingOverride = body.roundingOverride === true;
     try {
-      if (ownerRoundingOverride && (!canClassify || !canClassify(req))) return res.status(403).json({ success: false, error: 'Only the Owner may decide that a difference of ₹5 or more is Rounding Off.' });
+      const canRecordRounding = canRound || canClassify;
+      if (ownerRoundingOverride && (!canRecordRounding || !canRecordRounding(req))) return res.status(403).json({ success: false, error: 'Only the Owner or Prashant may record a reviewed difference of ₹5 or more as Rounding Off.' });
       const tx = (store.paytmReportTransactions || {})[transactionId];
       if ((store.paytmRoundingReviews || {})[transactionId] || (store.receipts || []).some(receipt => receipt.paytmRoundingTransactionId === transactionId)) throw new Error('This payment has an audited rounding receipt. Reverse its rounding treatment before changing the Shopify link.');
       if ((store.paytmPayoutPostings || []).some(x => x.transactionIds.includes(transactionId))) throw new Error('A posted payout link cannot be changed.');

@@ -211,12 +211,16 @@ test('unauthorized or stale-difference requests cannot create rounding records',
   assert.equal(fs.readFileSync(expenseFile, 'utf8'), before, 'A changed review difference cannot silently write a receipt');
 });
 
-test('₹5-or-more stays blocked until the Owner clicks the audited rounding override', () => {
+test('₹5-or-more stays blocked until the Owner or Prashant clicks the audited rounding override', () => {
   const row = { number: 2940, base: 10995, actual: 11000, date: '2026-11-09', settledDate: '2026-11-10', utr: 'PB0337553397' };
-  setup([row]);
-  const transactionId = 'SYNTHETIC-TX-2940', orderId = String(9000000 + row.number), store = current();
-  delete store.paytmOrderLinks[transactionId];
-  fs.writeFileSync(expenseFile, JSON.stringify(store));
+  const transactionId = 'SYNTHETIC-TX-2940', orderId = String(9000000 + row.number);
+  function resetUnlinked() {
+    setup([row]);
+    const store = current();
+    delete store.paytmOrderLinks[transactionId];
+    fs.writeFileSync(expenseFile, JSON.stringify(store));
+  }
+  resetUnlinked();
   const reason = 'Owner reviewed the exact ₹5 Paytm excess as rounding off';
 
   const normal = invoke('POST', '/api/expenses/paytm-reports/link-order', {
@@ -234,19 +238,23 @@ test('₹5-or-more stays blocked until the Owner clicks the audited rounding ove
   assert.equal(current().paytmOrderLinks[transactionId], undefined);
   assert.equal(current().receipts.length, 0);
 
-  const approved = invoke('POST', '/api/expenses/paytm-reports/link-order', {
-    body: { transactionId, orderId, reason, roundingOverride: true }
-  });
-  assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  assert.equal(approved.body.rounding.difference, 5);
-  assert.equal(approved.body.rounding.ownerOverride, true);
-  const saved = current();
-  assert.equal(saved.paytmOrderLinks[transactionId].roundingDifference, 5);
-  assert.equal(saved.paytmRoundingReviews[transactionId].ownerOverride, true);
-  assert.equal(saved.receipts.length, 1);
-  assert.deepEqual([saved.receipts[0].amount, saved.receipts[0].category, saved.receipts[0].paytmRoundingTransactionId], [5, 'Rounding Off', transactionId]);
-  assert.equal(saved.paytmReportTransactions[transactionId].amount, 11000);
-  assert.equal(JSON.parse(fs.readFileSync(process.env.ORDERS_PATH, 'utf8')).orders[orderId].total, 10995);
+  for (const actor of [{ role: 'owner', username: 'synthetic-owner' }, { role: 'admin', username: 'prashant' }]) {
+    resetUnlinked();
+    const approved = invoke('POST', '/api/expenses/paytm-reports/link-order', {
+      role: actor.role, body: { transactionId, orderId, reason, roundingOverride: true }
+    });
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.equal(approved.body.rounding.difference, 5);
+    assert.equal(approved.body.rounding.ownerOverride, true);
+    const saved = current();
+    assert.equal(saved.paytmOrderLinks[transactionId].roundingDifference, 5);
+    assert.equal(saved.paytmRoundingReviews[transactionId].ownerOverride, true);
+    assert.equal(saved.receipts.length, 1);
+    assert.equal(saved.paytmRoundingReviews[transactionId].by, actor.username);
+    assert.deepEqual([saved.receipts[0].amount, saved.receipts[0].category, saved.receipts[0].paytmRoundingTransactionId], [5, 'Rounding Off', transactionId]);
+    assert.equal(saved.paytmReportTransactions[transactionId].amount, 11000);
+    assert.equal(JSON.parse(fs.readFileSync(process.env.ORDERS_PATH, 'utf8')).orders[orderId].total, 10995);
+  }
 });
 
 test('mixed-tender fallback uses approved base rather than counting the rounded link and the income twice', () => {

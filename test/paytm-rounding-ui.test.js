@@ -24,6 +24,7 @@ test('all expenses inline scripts compile after adding rounding controls', () =>
   assert.match(html, /Recorded Rounding Off:/);
   assert.match(html, /data-pt-rounding-link/);
   assert.match(html, /Treat difference as Rounding Off/);
+  assert.match(html, /cfg\.isOwner\|\|cfg\.isPrashant/);
   assert.match(html, /roundingOverride:true/);
 });
 test('short rounding reason makes no accounting request', async () => {
