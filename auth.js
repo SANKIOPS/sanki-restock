@@ -94,6 +94,7 @@ const API_ROLE_RULES = [
   { path: '/api/orders-ledger/gokwik-status', roles: ['admin', 'sales', 'owner'] },
   { path: '/api/orders-ledger/gokwik-report', roles: ['admin', 'sales', 'owner'] },
   { path: '/api/orders-ledger/velocity-finance/sync', roles: ['admin', 'sales', 'owner'] },
+  { path: '/api/orders-ledger/integrated', roles: ['admin', 'sales', 'revenue', 'warehouse', 'accounting', 'owner'] },
   { prefix: '/api/inventory-care', roles: ['admin', 'inventory', 'warehouse'] },
   { prefix: '/api/stock-movements', roles: ['admin', 'inventory', 'warehouse'] },
   { path: '/api/auth/me',                 roles: '*' },
@@ -166,7 +167,7 @@ function apiAllowedForUser(user, p, method='GET') {
       '/api/products', '/api/inventory', '/api/collections', '/api/identify-product', '/api/data/',
       '/api/showroom/locations', '/api/showroom/reconcile/exact',
       '/api/procurement', '/api/fresh/', '/api/casuals/', '/api/sizetracker/',
-      '/api/pl/', '/api/expenses', '/api/salary/', '/api/incentives', '/api/model-calendar',
+      '/api/pl/', '/api/expenses', '/api/salary/', '/api/incentives', '/api/model-calendar', '/api/orders-ledger/integrated',
       '/api/telegram/', '/api/velocity/remittance/upload'
     ];
     return allowed.some(prefix => p === prefix || p.startsWith(prefix));

@@ -43,7 +43,7 @@ function paytmNetMap(options){
 function actualBankAllocation(order,legs,options){
   const paytm=options.paytmNetByTransaction||paytmNetMap(options),seen=new Set();
   let total=0,missing=false;
-  for(const leg of legs.filter(row=>!isCashLeg(row)&&row.bankVerified)){
+  for(const leg of legs.filter(row=>!isCashLeg(row)&&(row.bankVerified||row.ledgerReconciled))){
     const provider=String(leg.provider||'').toLowerCase();
     if(provider==='paytm'){
       const net=paytm.get(String(leg.paymentId||''));
@@ -86,7 +86,7 @@ function orderMetrics(order,options={}){
   const paymentKnown=order.received!==null&&order.received!==undefined&&Number.isFinite(Number(order.received));
   const paymentVerified=paymentKnown?Math.min(gross,Math.max(0,cents(order.received))):0;
   const legs=Array.isArray(order.moneyJourney)?order.moneyJourney:[];
-  const bankSettledGross=Math.min(paymentVerified,legs.filter(leg=>!isCashLeg(leg)&&leg.bankVerified).reduce((sum,leg)=>sum+Math.max(0,cents(leg.amount)),0));
+  const bankSettledGross=Math.min(paymentVerified,legs.filter(leg=>!isCashLeg(leg)&&(leg.bankVerified||leg.ledgerReconciled)).reduce((sum,leg)=>sum+Math.max(0,cents(leg.amount)),0));
   const allocation=actualBankAllocation(order,legs,options);
   const bankReceived=Math.min(bankSettledGross,allocation.total);
   const verifiedCash=Math.min(paymentVerified,legs.filter(cashVerified).reduce((sum,leg)=>sum+Math.max(0,cents(leg.amount)),0));

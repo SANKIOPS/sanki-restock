@@ -24,6 +24,13 @@ test('bank-verified provider payment is fully verified',()=>{
   assert.equal(row.status,'verified');
 });
 
+test('canonical finalized ledger posting remains reconciled without re-uploading bank evidence',()=>{
+  const row=orderMetrics(order({moneyJourney:[{provider:'Paytm',paymentId:'T1',amount:100,bankVerified:false,ledgerReconciled:true,status:'Reconciled · saved bank posting'}]}),{paymentBatches:[{payments:[{transactionId:'T1',net:96}]}]});
+  assert.equal(row.bankReceived,9600);
+  assert.equal(row.settlementPending,0);
+  assert.equal(row.status,'verified');
+});
+
 test('customer payment awaiting provider settlement is not a sales difference',()=>{
   const row=orderMetrics(order({channel:'Website',moneyJourney:[{provider:'GoKwik',amount:100,bankVerified:false,status:'With GoKwik'}]}));
   assert.equal(row.difference,0);

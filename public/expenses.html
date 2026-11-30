@@ -256,6 +256,7 @@
         <section class="tab-group-panel" id="tabGroupLedgers" data-tab-group="ledgers" aria-label="Ledger pages">
           <button data-t="vendors">Vendor ledgers</button>
           <button data-t="salaryledgers">Salary ledgers</button>
+          <button data-t="salesledger">Sales ledger</button>
           <button data-t="cash">Account ledgers</button>
           <button data-t="creditcards">Credit cards</button>
           <button data-t="reimbursements">Reimbursements</button>
@@ -689,6 +690,7 @@
   <script src="/credit-card-payment-corrections.js?v=ef73172147fe"></script>
   <script src="/own-account-transfers.js?v=20261023-own-accounts-1"></script>
 <script src="/gokwik-reconciliation.js?v=f61dcc2d4cf2"></script>
+  <script src="/sales-ledger.js?v=20261130-unified-sales-ledger"></script>
   <script>
     var el = function(id){ return document.getElementById(id); };
     var fmt = function(n){ var v=Number(n)||0; return '₹' + v.toLocaleString('en-IN',{minimumFractionDigits:Number.isInteger(v)?0:1,maximumFractionDigits:2}); };
@@ -797,6 +799,7 @@
       if(tab==='spending') return renderSpendingDashboard();
       if(tab==='vendors') return renderVendors();
       if(tab==='salaryledgers') return renderSalaryLedgers();
+      if(tab==='salesledger') return window.SalesLedger.render(el('panel'));
       if(tab==='creditcards') return renderCreditCards();
       if(tab==='cash') return cfg.canVerifyCounterCash&&!cfg.isAdmin?renderCounterCashOnly():renderCash();
       if(tab==='reimbursements') return renderReimbursements();
@@ -3693,6 +3696,8 @@
         if(vendorsBtn&&!cfg.canManageVendors) vendorsBtn.remove();
         var salaryLedgersBtn=el('tabs').querySelector('[data-t="salaryledgers"]');
         if(salaryLedgersBtn) salaryLedgersBtn.remove();
+        var salesLedgerBtn=el('tabs').querySelector('[data-t="salesledger"]');
+        if(salesLedgerBtn&&!cfg.isPrashant&&!cfg.canApprove) salesLedgerBtn.remove();
         var reimburseBtn = el('tabs').querySelector('[data-t="reimbursements"]');
         if(reimburseBtn) reimburseBtn.remove();
       }

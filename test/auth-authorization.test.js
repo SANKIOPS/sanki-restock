@@ -59,6 +59,14 @@ test('accounting can use P&L and expense APIs but cannot adjust stock', () => {
   assert.equal(apiAllowedForUser(accounting, '/api/inventory/adjust'), false);
 });
 
+test('the read-only integrated Sales Ledger is available to accounting and Prashant without granting sales writes',()=>{
+  assert.equal(apiAllowedForUser(user('accounting'),'/api/orders-ledger/integrated','GET'),true);
+  assert.equal(apiAllowedForUser(user('accounting'),'/api/orders-ledger/sync','POST'),false);
+  const prashant={username:'prashant',roles:['claimant']};
+  assert.equal(apiAllowedForUser(prashant,'/api/orders-ledger/integrated','GET'),true);
+  assert.equal(apiAllowedForUser(prashant,'/api/orders-ledger/gokwik-sync','POST'),false);
+});
+
 test('detailed P&L and exports protect payroll from unrelated reporting roles', () => {
   for (const endpoint of ['/api/pl/report', '/api/pl/report/export']) {
     for (const role of ['admin', 'owner', 'accounting']) assert.equal(apiAllowedForUser(user(role), endpoint, 'GET'), true, role);

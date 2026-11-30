@@ -1,6 +1,10 @@
 'use strict';
 // Consume the accounting screen's canonical payout projection, including merged
 // payout IDs and audited historical attachments. Never create another posting.
+function indiaDay(value){
+ const time=Date.parse(value);
+ return Number.isFinite(time)?new Date(time+330*60*1000).toISOString().slice(0,10):String(value||'').slice(0,10);
+}
 function attach(orders,accounting,payouts){
  const latestReportDate=Object.values(accounting.paytmReportTransactions||{}).filter(t=>t.isCustomerPayment!==false).map(t=>t.date).filter(Boolean).sort().at(-1)||'';
  const byTransaction=new Map();
@@ -13,7 +17,7 @@ function attach(orders,accounting,payouts){
   });
   const links=o.posClearance;
   const cashPayments=(o.payments||[]).filter(p=>/^cash$/i.test(p.gateway||'')),cashAmount=cashPayments.reduce((n,p)=>n+Math.round(Number(p.amount||0)*100),0)/100;
-  const orderDay=String(o.createdAt||'').slice(0,10),closing=(accounting.cashReconciliations||[]).filter(r=>r.status==='approved'&&r.account==='Counter Cash'&&r.verifiedThrough>=orderDay&&orderDay).sort((a,b)=>String(a.verifiedThrough).localeCompare(String(b.verifiedThrough)))[0];
+  const orderDay=indiaDay(o.createdAt),closing=(accounting.cashReconciliations||[]).filter(r=>r.status==='approved'&&r.account==='Counter Cash'&&r.verifiedThrough>=orderDay&&orderDay).sort((a,b)=>String(a.verifiedThrough).localeCompare(String(b.verifiedThrough)))[0];
   const cashLeg=cashAmount>0?{provider:'Counter cash',amount:cashAmount,status:closing?'Cash closing verified':'Cash received · closing pending',bankVerified:false,references:closing?[closing.id||closing.verifiedThrough]:[],bankEvidence:[]}:null;
   if(!links.length){if(cashLeg&&(o.payments||[]).every(p=>/^cash$/i.test(p.gateway||''))){o.bankReceiptStatus=Number(o.refunded||0)>=cashAmount?'Cash payment refunded':closing?'Cash received · closing verified':'Cash received · closing pending';o.settlementStatus=o.bankReceiptStatus;o.moneyJourney=[cashLeg];}else if((o.payments||[]).some(p=>Number(p.amount)>0)){o.bankReceiptStatus='Paytm transaction link pending';o.settlementStatus=o.bankReceiptStatus;o.paymentEvidenceNote=latestReportDate&&orderDay>latestReportDate?'The imported Paytm payment report ends '+latestReportDate+'. A later Paytm report is needed to identify this payment and its payout.':'No confirmed Paytm transaction link is available for this order. Bank reconciliation coverage alone does not establish the payment-to-order link.';}continue;}
   const verified=links.every(l=>l.bankVerified),allReconciled=links.every(l=>l.statusCode==='posted');
@@ -22,7 +26,7 @@ function attach(orders,accounting,payouts){
   o.bankReceiptStatus=verified?(linkedAmount>=total?'Received in bank · reconciled':'Part received in bank'):allReconciled?'Reconciled · saved bank posting':links.some(l=>l.bankVerified)?'Part received in bank':links.some(l=>l.statusCode==='finalized')?'Paytm review finalized · bank link pending':'POS reconciliation pending';
   if(cashLeg&&verified&&Math.round((cashAmount+linkedAmount/100)*100)>=total)o.bankReceiptStatus=closing?'Paytm in bank · cash closing verified':'Paytm in bank · cash closing pending';
   o.settlementStatus=o.bankReceiptStatus;
-  o.moneyJourney=links.map(l=>({provider:'Paytm',amount:l.amount,paymentId:l.transactionId,batchId:l.payoutId,batchNet:l.batchNet,status:l.status,bankVerified:l.bankVerified,references:l.reference?[l.reference]:[],bankEvidence:l.bankEvidence?[l.bankEvidence]:[]}));
+  o.moneyJourney=links.map(l=>({provider:'Paytm',amount:l.amount,paymentId:l.transactionId,batchId:l.payoutId,batchNet:l.batchNet,status:l.status,bankVerified:l.bankVerified,ledgerReconciled:l.statusCode==='posted',references:l.reference?[l.reference]:[],bankEvidence:l.bankEvidence?[l.bankEvidence]:[]}));
   if(cashLeg)o.moneyJourney.push(cashLeg);
   o.bankEvidence=[...new Map([...(o.bankEvidence||[]),...links.map(l=>l.bankEvidence).filter(Boolean)].map(b=>[b.account+'|'+b.transactionId,b])).values()];
  }
