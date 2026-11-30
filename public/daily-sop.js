@@ -22,14 +22,23 @@
       ['Pending', 'Done'].forEach(value => { const option = document.createElement('option'); option.value = value; option.textContent = value; select.append(option); });
       select.value = task.status; select.disabled = !task.canEdit; select.classList.toggle('done', task.status === 'Done');
       if (!task.canEdit) select.title = 'Sir must verify this task.';
-      if (task.completedAt) cell.title = `Done by ${task.completedBy} at ${new Date(task.completedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
       select.addEventListener('change', async () => {
         busy = true; select.disabled = true; error.hidden = true;
         try { render(await request('/api/daily-sop/task', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: data.date, taskId: task.id, status: select.value }) })); window.dispatchEvent(new Event('daily-sop-updated')); }
         catch (err) { select.value = task.status; select.disabled = !task.canEdit; fail(err.message); }
         finally { busy = false; }
       });
-      cell.append(select); row.append(title, time, cell); body.append(row);
+      cell.append(select);
+      if (task.completedAt) {
+        const details = document.createElement('div'); details.className = 'completion-details';
+        const completed = document.createElement('time'); completed.dateTime = task.completedAt;
+        completed.textContent = 'Last completed: ' + new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(task.completedAt)) + ' IST';
+        const person = document.createElement('span');
+        const names = { prashant: 'Prashant', gaganlambasanki: 'Gagan Sir' };
+        person.textContent = 'By ' + (names[String(task.completedBy || '').toLowerCase()] || task.completedBy || 'Unknown');
+        details.append(completed, person); cell.append(details);
+      }
+      row.append(title, time, cell); body.append(row);
     });
   }
   async function refresh() {
