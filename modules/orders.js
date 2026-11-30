@@ -592,10 +592,11 @@ router.get('/api/orders-ledger/integrated', (req, res) => {
     const paytmPayouts=require('./expenses').paytmOrderSettlementEvidence(accounting);
     require('./order-pos-settlements').attach(orders,accounting,paytmPayouts);
     const paymentBatches=require('./order-payment-batches').paytmBatches(orders,accounting,paytmPayouts);
+    const dailyVerification=require('./daily-sales-verification').build(orders,{paymentBatches});
     const paytmDates=Object.values(accounting.paytmReportTransactions||{}).filter(t=>t.isCustomerPayment!==false).map(t=>t.date).filter(Boolean).sort();
     const paytmCoverage={transactionThrough:paytmDates.at(-1)||null,payoutThrough:paytmPayouts.map(p=>p.settledDate).filter(Boolean).sort().at(-1)||null};
     const velocityPayouts=require('./velocity-payout-sync').status(payoutFile);
-    res.json({ success: true, orders, paymentBatches, sources: { paytmCoverage, velocityPayouts, gokwikApi:gokwikApiStatus, velocityDiscovery: {lastSync:index.lastSync||null,lastAttempt:index.lastAttempt||null,error:index.error||null,total:index.total||0,matchedOrders:index.matchedOrders||0}, shopify: store.sync.lastSyncedAt || null, velocity: velocity.lastSync || null, remittances: remittances.lastImport || null, onlineSettlements: online.importedAt || 'Connection required', velocityFinance: finance.updatedAt || null, posClearance: 'Order-level clearance linking required' } });
+    res.json({ success: true, orders, paymentBatches, dailyVerification, sources: { paytmCoverage, velocityPayouts, gokwikApi:gokwikApiStatus, velocityDiscovery: {lastSync:index.lastSync||null,lastAttempt:index.lastAttempt||null,error:index.error||null,total:index.total||0,matchedOrders:index.matchedOrders||0}, shopify: store.sync.lastSyncedAt || null, velocity: velocity.lastSync || null, remittances: remittances.lastImport || null, onlineSettlements: online.importedAt || 'Connection required', velocityFinance: finance.updatedAt || null, posClearance: 'Order-level clearance linking required' } });
   } catch (e) { res.status(500).json({ success: false, error: 'Unable to read integrated order sources: ' + e.message }); }
 });
 
