@@ -132,3 +132,19 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 
 .content-view-controls{display:flex;align-items:center;gap:16px;margin:12px 0}.content-view-controls[hidden]{display:none}.content-view-controls label{display:flex;align-items:center;gap:10px}.content-view-controls select{width:190px}.content-view-controls small{color:var(--muted,#61766e)}
 #uploadCheckDialog{width:min(620px,94vw)}.upload-check-line{display:flex;align-items:center;gap:12px;margin:18px 0}.upload-check-line input{width:auto}#uploadCheckDate{width:180px}#uploadChecksPanel summary{cursor:pointer}#uploadChecksPanel td{white-space:normal}#uploadCheckDialog textarea{width:100%;min-height:70px}
+
+/* Keep the script readable; compact metadata must not consume its space. */
+.content-table.script-table{table-layout:fixed;min-width:1350px;width:100%}
+.content-table.script-table th:nth-child(1){width:55px!important}
+.content-table.script-table th:nth-child(2){width:100px!important}
+.content-table.script-table th:nth-child(3){width:145px!important}
+.content-table.script-table th:nth-child(4){width:85px!important}
+.content-table.script-table th:nth-child(5){width:100px!important}
+.content-table.script-table th:nth-child(6){width:100px!important}
+.content-table.script-table th:nth-child(7){width:100px!important}
+.content-table.script-table th:nth-child(8){width:85px!important}
+.content-table.script-table th:nth-child(9){width:auto!important}
+.content-table.script-table th:nth-child(10){width:145px!important}
+.script-table td{min-width:0!important;white-space:normal;overflow-wrap:anywhere}
+.script-table .script-preview{display:block;-webkit-line-clamp:unset;max-width:none;max-height:340px;overflow:auto;white-space:pre-wrap;line-height:1.6;font-size:12px;overflow-wrap:anywhere}
+.script-table td:nth-child(9) textarea{min-width:0;min-height:240px}
