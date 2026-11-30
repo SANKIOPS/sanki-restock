@@ -65,14 +65,28 @@ test('receipt numbering safely skips an existing receipt ID without overwriting 
   assert.equal(f.store.receipts[0].amount, 999);
 });
 
-test('zero, negative and ₹5-or-more differences are never accepted as rounding', () => {
-  for (const delta of [0, -.01, 5, 5.01, 10]) {
+test('zero, negative and ₹5-or-more differences are not accepted by the normal rule', () => {
+  for (const delta of [0, -.01, 5, 5.01, 20]) {
     const f = fixture('1', 100 + delta, 100);
     assert.equal(roundingReview(f.store, f.transactionId, f.sales).eligible, false);
     blockedWithoutMutation(f, { difference: delta });
   }
   const f = fixture('2', 104.99, 100);
   assert.equal(roundingReview(f.store, f.transactionId, f.sales).eligible, true);
+});
+
+test('an exact ₹20 excess requires and preserves an explicit Owner override', () => {
+  const f = fixture('exact-twenty', 11000, 10980);
+  assert.equal(roundingReview(f.store, f.transactionId, f.sales).eligible, false);
+  f.link.ownerRoundingOverride = true;
+  f.link.roundingDifference = 20;
+  const preview = roundingReview(f.store, f.transactionId, f.sales, { ownerOverride: true });
+  assert.deepEqual([preview.eligible, preview.difference, preview.receiptAmount, preview.sourceAmount], [true, 20, 11000, 10980]);
+  const saved = applyRoundingReview(f.store, f.transactionId, f.sales, { difference: 20, reason, username: 'owner', at, ownerOverride: true });
+  assert.equal(saved.receipt.amount, 20);
+  assert.equal(saved.receipt.category, 'Rounding Off');
+  assert.equal(saved.review.ownerOverride, true);
+  assert.deepEqual(validateOrderReceiptTotals(f.store, f.orderId, f.sales), { orderId: f.orderId, receiptAmount: 11000, sourceAmount: 10980, approvedDifference: 20 });
 });
 
 test('the current difference, explicit reason and approval provenance must all be supplied', () => {
@@ -152,7 +166,7 @@ test('changed or missing receipt identity, classification, amount, date or prove
 });
 
 test('the stored source baseline and its receipt evidence cannot be rewritten independently', () => {
-  for (const change of [review => { review.sourceBaseline[0].amount = 3000; }, review => { review.sourceRows[0].amount = 3000; }, review => { review.sourceFingerprint = 'forged'; }, review => { review.transactionEvidence.amount = 3000; }, review => { review.linkedEvidence[0].link.amount = 3000; }, review => { review.receiptFingerprint = 'forged'; }, review => { review.difference = 2; }, review => { review.by = ''; }]) {
+  for (const change of [review => { review.sourceBaseline[0].amount = 3000; }, review => { review.sourceRows[0].amount = 3000; }, review => { review.sourceFingerprint = 'forged'; }, review => { review.transactionEvidence.amount = 3000; }, review => { review.linkedEvidence[0].link.amount = 3000; }, review => { review.receiptFingerprint = 'forged'; }, review => { review.difference = 2; }, review => { review.ownerOverride = true; }, review => { review.by = ''; }]) {
     const f = fixture(); approve(f); change(f.store.paytmRoundingReviews[f.transactionId]);
     assert.equal(roundingReview(f.store, f.transactionId, f.sales).approved, false);
     assert.throws(() => approvedBaseAmount(f.store, f.link)); blockedWithoutMutation(f);

@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const path = require('path');
 const { parsePaytmReport, summarizePayouts } = require('./paytm-report');
 const { CLEARING, BANK, summarizeShopifyPayments, autoMatchShopifyNotes, validateOrderLink, validateSettlementReview, validatePayoutPosting, validateHistoricalSettlementAttachment } = require('./paytm-accounting');
-const { applyRoundingReview } = require('./paytm-rounding');
+const { roundingReview, applyRoundingReview } = require('./paytm-rounding');
 const { applyReturnResolution, reverseReturnResolution, resolutionForTransaction } = require('./paytm-refund-resolutions');
 
 function returnFinancialDetail(payout) {
@@ -132,20 +132,37 @@ function registerPaytmReports(router, deps) {
   });
   router.post('/api/expenses/paytm-reports/link-order', (req, res) => {
     if (deny(req, res)) return;
-    const store = loadStore(), body = req.body || {}, transactionId = String(body.transactionId || ''), orderId = String(body.orderId || '');
+    const store = loadStore(), body = req.body || {}, transactionId = String(body.transactionId || ''), orderId = String(body.orderId || ''), ownerRoundingOverride = body.roundingOverride === true;
     try {
+      if (ownerRoundingOverride && (!canClassify || !canClassify(req))) return res.status(403).json({ success: false, error: 'Only the Owner may decide that a difference of ₹5 or more is Rounding Off.' });
       const tx = (store.paytmReportTransactions || {})[transactionId];
       if ((store.paytmRoundingReviews || {})[transactionId] || (store.receipts || []).some(receipt => receipt.paytmRoundingTransactionId === transactionId)) throw new Error('This payment has an audited rounding receipt. Reverse its rounding treatment before changing the Shopify link.');
       if ((store.paytmPayoutPostings || []).some(x => x.transactionIds.includes(transactionId))) throw new Error('A posted payout link cannot be changed.');
       if ((store.paytmExcludedTransactions || {})[transactionId]) throw new Error('Restore this excluded transaction before linking it to a Shopify order.');
       if ((store.paytmManualResolutions || {})[transactionId]) throw new Error('Correct the manual sale/cash classification before linking this payment to Shopify.');
-      const link = validateOrderLink(store, tx, orderId, orders(), saleRows(store), body.reason);
+      const link = validateOrderLink(store, tx, orderId, orders(), saleRows(store), body.reason, { ownerRoundingOverride });
       store.paytmOrderLinks = store.paytmOrderLinks || {};
       const before = store.paytmOrderLinks[transactionId] || null;
       store.paytmOrderLinks[transactionId] = { ...link, by: req.user.username, at: new Date().toISOString() };
+      let rounding = null;
+      if (ownerRoundingOverride) {
+        try {
+          const preview = roundingReview(store, transactionId, saleRows(store), { ownerOverride: true });
+          if (!preview.eligible || preview.difference < 5) throw new Error(preview.error || 'The selected payment does not require an Owner rounding decision.');
+          rounding = applyRoundingReview(store, transactionId, saleRows(store), {
+            difference: preview.difference, reason: String(body.reason || '').trim(), ownerOverride: true,
+            username: req.user.username, at: new Date().toISOString()
+          });
+        } catch (error) {
+          if (before) store.paytmOrderLinks[transactionId] = before; else delete store.paytmOrderLinks[transactionId];
+          throw error;
+        }
+      }
       audit(store, req, 'PAYTM_ORDER_LINKED', 'paytm_transaction', transactionId, { nature: 'SANKI', account: CLEARING, before, after: store.paytmOrderLinks[transactionId] });
+      if (rounding && rounding.created) audit(store, req, 'PAYTM_RECEIPT_ROUNDING_RECORDED', 'paytm_transaction', transactionId,
+        { nature: 'SANKI', account: CLEARING, after: rounding.review, note: 'Owner explicitly treated a ₹5-or-more Paytm difference as Rounding Off. Original Shopify and Paytm evidence unchanged. ' + rounding.review.reason });
       saveStore(store);
-      res.json({ success: true, view: view(store) });
+      res.json({ success: true, rounding: rounding && rounding.review, view: view(store) });
     } catch (error) { res.status(400).json({ success: false, error: error.message }); }
   });
   router.post('/api/expenses/paytm-reports/classify', (req, res) => {

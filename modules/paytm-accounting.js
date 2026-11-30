@@ -53,7 +53,7 @@ function assertNoStoreCreditExchange(store, orderId, orderNumber) {
   }
 }
 
-function validateOrderLink(store, tx, orderId, orders, saleRows, reason) {
+function validateOrderLink(store, tx, orderId, orders, saleRows, reason, options = {}) {
   if (!tx) throw new Error('Paytm transaction not found. Import its detailed report first.');
   if (resolutionForTransaction(store, tx.transactionId)) throw new Error('This transaction belongs to an audited accidental receipt/refund return and cannot be linked to Shopify.');
   if (tx.isCustomerPayment === false) throw new Error('This is a Paytm adjustment, not a customer payment, and must not be linked to Shopify.');
@@ -79,9 +79,11 @@ function validateOrderLink(store, tx, orderId, orders, saleRows, reason) {
   const otherLinked = Object.entries(links).filter(([id, link]) => id !== tx.transactionId && String(link.orderId) === String(order.id)).reduce((sum, [, link]) => sum + cents(link.amount), 0);
   const remaining = available - otherLinked, receipt = cents(tx.amount);
   // Paytm may round the collected amount to whole rupees while Shopify keeps
-  // paise. Permit a variance below ₹5 only while an unallocated component
+  // paise. The normal rule permits only a variance below ₹5. A larger
+  // difference needs a separate, explicit Owner rounding decision.
   // remains; this must never turn a fully linked order into a duplicate link.
-  if (receipt <= 0 || remaining <= 0 || receipt > remaining + LINK_TOLERANCE_CENTS) throw new Error('Shopify order is already linked or Paytm receipts exceed the amount after cash and store credit. Review the split first.');
+  const excess = receipt - remaining, ownerRoundingOverride = options.ownerRoundingOverride === true;
+  if (receipt <= 0 || remaining <= 0 || excess > LINK_TOLERANCE_CENTS && !ownerRoundingOverride) throw new Error('Shopify order is already linked or the Paytm receipt exceeds the amount after cash and store credit by ₹5 or more. Use the Owner “Treat as Rounding Off” decision only after reviewing the difference.');
   const note = String(order.note || ''), suffix = transactionSuffix(tx.transactionId) || transactionSuffix(tx.rrn);
   const containsId = text => noteHasTransactionSuffix(text, suffix);
   const hasId = containsId(note), uniqueId = hasId && orders.filter(candidate => containsId(candidate.note)).length === 1;
@@ -89,7 +91,7 @@ function validateOrderLink(store, tx, orderId, orders, saleRows, reason) {
   if (externalPaytm && !uniqueId && String(reason || '').trim().length < 10) throw new Error('Shopify does not identify a Paytm payment component for this order. Enter a review reason explaining the external Paytm collection.');
   if (!uniqueId && String(reason || '').trim().length < 10) throw new Error('The Paytm ID is missing or repeated in Shopify notes. Enter a review reason of at least 10 characters.');
   const refundedAmount = Math.max(Number(order.refundAmount || 0), Number(order.moneyRefunded || 0));
-  return { transactionId: tx.transactionId, transactionSuffix: suffix, orderId: String(order.id), orderNumber: String(order.orderNumber || order.number || order.name || row && row.orderNumber || '').replace(/^#/, ''), amount: tx.amount, orderTotal: total / 100, partial: cents(tx.amount) < total, storeCreditExcluded: storeCredit / 100, subsequentlyRefunded: refundedAmount, refundStatus: String(order.financialStatus || '').toLowerCase(), matchBasis: uniqueId ? ((note.match(/\d{6,}/g)||[]).includes(String(tx.transactionId))||((note.match(/\d{6,}/g)||[]).includes(String(tx.rrn||'')))?'transaction_id_in_shopify_note':'transaction_id_suffix_in_shopify_note') : externalPaytm?'external_paytm_reviewed':'owner_reviewed', reason: uniqueId ? '' : String(reason).trim() };
+  return { transactionId: tx.transactionId, transactionSuffix: suffix, orderId: String(order.id), orderNumber: String(order.orderNumber || order.number || order.name || row && row.orderNumber || '').replace(/^#/, ''), amount: tx.amount, orderTotal: total / 100, partial: cents(tx.amount) < total, storeCreditExcluded: storeCredit / 100, ownerRoundingOverride: excess > LINK_TOLERANCE_CENTS, roundingDifference: excess > 0 ? excess / 100 : 0, subsequentlyRefunded: refundedAmount, refundStatus: String(order.financialStatus || '').toLowerCase(), matchBasis: uniqueId ? ((note.match(/\d{6,}/g)||[]).includes(String(tx.transactionId))||((note.match(/\d{6,}/g)||[]).includes(String(tx.rrn||'')))?'transaction_id_in_shopify_note':'transaction_id_suffix_in_shopify_note') : externalPaytm?'external_paytm_reviewed':'owner_reviewed', reason: uniqueId ? '' : String(reason).trim() };
 }
 
 function autoMatchShopifyNotes(store, transactions, orders, saleRows) {

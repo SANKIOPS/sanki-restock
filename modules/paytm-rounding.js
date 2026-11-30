@@ -78,7 +78,8 @@ function validateRecordedReview(store, context, review, source) {
   const changed = message => { throw new Error('Recorded Paytm rounding changed or lost its evidence: ' + message + '. Review it again before finalizing.'); };
   if (!review || review.version !== VERSION || review.status !== 'approved' || review.transactionId !== id || text(review.orderId) !== text(link.orderId) || text(review.orderNumber) !== text(link.orderNumber)) changed('order link');
   const delta = money(review.difference), sourceAmount = money(review.sourceAmount), receiptAmount = money(review.receiptAmount);
-  if (!(delta > 0 && delta < 500) || !(sourceAmount > 0) || receiptAmount !== money(tx.amount) || receiptAmount - sourceAmount !== delta || review.date !== tx.date || text(review.utr) !== text(tx.utr)) changed('amount or receipt date');
+  const ownerOverride = review.ownerOverride === true;
+  if (!(delta > 0) || (delta >= 500) !== ownerOverride || ownerOverride !== (link.ownerRoundingOverride === true) || !(sourceAmount > 0) || receiptAmount !== money(tx.amount) || receiptAmount - sourceAmount !== delta || review.date !== tx.date || text(review.utr) !== text(tx.utr)) changed('amount, Owner decision or receipt date');
   if (!Array.isArray(review.sourceBaseline) || !review.sourceBaseline.length || review.sourceBaseline.some(row => row.account !== CLEARING || text(row.orderId) !== text(link.orderId)) || review.sourceBaseline.reduce((sum, row) => sum + money(row.amount), 0) !== sourceAmount || review.sourceFingerprint !== fingerprint(review.sourceBaseline)) changed('Shopify source baseline');
   const sourceRows = review.sourceBaseline.map(row => ({ id: row.id, amount: row.amount }));
   if (fingerprint(sourceRows) !== fingerprint(review.sourceRows)) changed('Shopify source rows');
@@ -92,13 +93,13 @@ function validateRecordedReview(store, context, review, source) {
   const receipt = matching[0];
   if (receipt.id !== review.receiptId || receipt.nature !== 'SANKI' || receipt.account !== CLEARING || receipt.receiptType !== 'other_income' || receipt.category !== 'Rounding Off' || receipt.source !== ROUNDING_SOURCE || receipt.date !== tx.date || money(receipt.amount) !== delta || receipt.paytmRoundingTransactionId !== id || text(receipt.paytmRoundingOrderId) !== text(link.orderId) || receipt.paytmTransactionId !== undefined || receipt.accountingExcluded || receipt.createdBy !== review.by || receipt.createdAt !== review.at) changed('rounding income receipt');
   const evidence = receipt.paytmReportEvidence;
-  if (!evidence || evidence.transactionId !== id || text(evidence.orderId) !== text(link.orderId) || evidence.date !== tx.date || money(evidence.difference) !== delta || money(evidence.receiptAmount) !== receiptAmount || money(evidence.sourceAmount) !== sourceAmount || evidence.sourceFingerprint !== review.sourceFingerprint || evidence.transactionFingerprint !== review.transactionFingerprint || evidence.linkedFingerprint !== review.linkedFingerprint || evidence.reviewedBy !== review.by || evidence.reviewedAt !== review.at || fingerprint(evidence.sourceRows) !== fingerprint(review.sourceRows)) changed('rounding receipt provenance');
+  if (!evidence || evidence.transactionId !== id || text(evidence.orderId) !== text(link.orderId) || evidence.date !== tx.date || money(evidence.difference) !== delta || money(evidence.receiptAmount) !== receiptAmount || money(evidence.sourceAmount) !== sourceAmount || evidence.ownerOverride !== ownerOverride || evidence.sourceFingerprint !== review.sourceFingerprint || evidence.transactionFingerprint !== review.transactionFingerprint || evidence.linkedFingerprint !== review.linkedFingerprint || evidence.reviewedBy !== review.by || evidence.reviewedAt !== review.at || fingerprint(evidence.sourceRows) !== fingerprint(review.sourceRows)) changed('rounding receipt provenance');
   if (review.receiptFingerprint !== fingerprint(receiptProjection(receipt))) changed('rounding income receipt fingerprint');
   return receipt;
 }
 
 /** Read-only review. Missing or unsafe data is returned as an explicit blocker. */
-function roundingReview(store, transactionId, saleRows) {
+function roundingReview(store, transactionId, saleRows, options = {}) {
   const result = { eligible: false, approved: false, transactionId: text(transactionId) };
   try {
     const context = linkedContext(store, transactionId), { id, tx, link, linked } = context;
@@ -119,7 +120,7 @@ function roundingReview(store, transactionId, saleRows) {
     if (linked.length !== 1) throw new Error('This Shopify order has multiple linked Paytm receipts. Review the aggregate payment split manually; automatic rounding approval is unavailable.');
     if (finished(store, tx, link.orderId)) throw new Error('This Paytm settlement is already finalized or posted. Rounding cannot be added to completed records.');
     if (bankOverride(store, source.baseline)) throw new Error('A Shopify payment component is already linked directly to a bank transaction. Correct that link before approving Paytm rounding.');
-    if (!(delta > 0 && delta < 500)) throw new Error('Paytm rounding requires a positive aggregate receipt difference below ₹5. Zero, negative and ₹5-or-more differences need a separate review.');
+    if (!(delta > 0 && (delta < 500 || options.ownerOverride === true && link.ownerRoundingOverride === true))) throw new Error('The normal rounding rule is below ₹5. A difference of ₹5 or more needs the Owner “Treat as Rounding Off” decision.');
     if ((store.receipts || []).some(receipt => receipt.paytmRoundingTransactionId === id)) throw new Error('A rounding income receipt already exists without a valid approval record. Review it before adding anything.');
     return { ...result, eligible: true };
   } catch (error) {
@@ -129,7 +130,7 @@ function roundingReview(store, transactionId, saleRows) {
 
 /** Creates exactly one other-income receipt after explicit, current-data review. */
 function applyRoundingReview(store, transactionId, saleRows, options = {}) {
-  const preview = roundingReview(store, transactionId, saleRows);
+  const preview = roundingReview(store, transactionId, saleRows, { ownerOverride: options.ownerOverride === true });
   if (!preview.eligible) throw new Error(preview.error || 'Paytm transaction is not eligible for rounding treatment.');
   if (money(options.difference) !== money(preview.difference)) throw new Error('The rounding difference changed. Refresh and confirm the exact current difference.');
   if (preview.approved) return { review: (store.paytmRoundingReviews || {})[preview.transactionId], receipt: (store.receipts || []).find(row => row.id === preview.receiptId), created: false };
@@ -142,6 +143,7 @@ function applyRoundingReview(store, transactionId, saleRows, options = {}) {
   do { sequence++; receiptId = 'REC-' + String(sequence).padStart(5, '0'); } while ((store.receipts || []).some(receipt => receipt.id === receiptId));
   const review = {
     version: VERSION, status: 'approved', transactionId: id, orderId: text(link.orderId), orderNumber: text(link.orderNumber),
+    ownerOverride: preview.difference >= 5 && options.ownerOverride === true,
     difference: preview.difference, receiptAmount: preview.receiptAmount, sourceAmount: preview.sourceAmount,
     date: tx.date, utr: text(tx.utr), payoutId: text(tx.payoutId), receiptId, by: username, at, reason,
     sourceRows: preview.sourceRows, sourceBaseline: source.baseline, sourceFingerprint: source.fingerprint,
@@ -151,12 +153,13 @@ function applyRoundingReview(store, transactionId, saleRows, options = {}) {
   const receipt = {
     id: receiptId, nature: 'SANKI', account: CLEARING, amount: preview.difference, receiptType: 'other_income', category: 'Rounding Off',
     source: ROUNDING_SOURCE, date: tx.date,
-    note: `Paytm ${id} / Shopify #${text(link.orderNumber)}: actual receipt ₹${preview.receiptAmount.toFixed(2)} less verified Shopify Paytm component ₹${preview.sourceAmount.toFixed(2)} = ₹${preview.difference.toFixed(2)} rounding income. ${reason}`,
+    note: `Paytm ${id} / Shopify #${text(link.orderNumber)}: actual receipt ₹${preview.receiptAmount.toFixed(2)} less verified Shopify Paytm component ₹${preview.sourceAmount.toFixed(2)} = ₹${preview.difference.toFixed(2)} rounding income${preview.difference >= 5 ? ' (explicit Owner decision)' : ''}. ${reason}`,
     proof: '', proofs: [], proofException: 'Verified imported Paytm report and Shopify payment component evidence; see paytmReportEvidence.',
     paytmRoundingTransactionId: id, paytmRoundingOrderId: text(link.orderId),
     paytmReportEvidence: {
       transactionId: id, orderId: text(link.orderId), orderNumber: text(link.orderNumber), date: tx.date, utr: text(tx.utr), payoutId: text(tx.payoutId),
       receiptAmount: preview.receiptAmount, sourceAmount: preview.sourceAmount, difference: preview.difference,
+      ownerOverride: review.ownerOverride === true,
       sourceRows: preview.sourceRows, sourceFingerprint: review.sourceFingerprint, transactionFingerprint: review.transactionFingerprint,
       linkedFingerprint: review.linkedFingerprint, reviewedBy: username, reviewedAt: at
     }, createdBy: username, createdAt: at

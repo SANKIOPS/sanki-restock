@@ -22,6 +22,9 @@ test('all expenses inline scripts compile after adding rounding controls', () =>
   for (const [, script] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)) if (script.trim()) assert.doesNotThrow(() => new Function(script));
   assert.match(html, /Rounding reason for Paytm/);
   assert.match(html, /Recorded Rounding Off:/);
+  assert.match(html, /data-pt-rounding-link/);
+  assert.match(html, /Treat difference as Rounding Off/);
+  assert.match(html, /roundingOverride:true/);
 });
 test('short rounding reason makes no accounting request', async () => {
   const ui = harness('short', {}); await ui.button.onclick();
