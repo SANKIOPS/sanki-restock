@@ -2,9 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { CLEARING, roundingReview, applyRoundingReview, approvedBaseAmount, validateOrderReceiptTotals } = require('../modules/paytm-rounding');
 
 const clone = value => JSON.parse(JSON.stringify(value));
+const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.keys(value).sort().filter(key => value[key] !== undefined).map(key => [key, canonical(value[key])])) : value;
+const fingerprint = value => crypto.createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 const at = '2026-10-14T16:00:00.000Z';
 const reason = 'Owner-confirmed customer receipt rounding; preserve the original Shopify sale amount.';
 function fixture(number = '2824', receiptAmount = 3199, sourceAmount = 3198.99) {
@@ -17,6 +21,16 @@ function fixture(number = '2824', receiptAmount = 3199, sourceAmount = 3198.99) 
 }
 function approve(f) {
   return applyRoundingReview(f.store, f.transactionId, f.sales, { difference: roundingReview(f.store, f.transactionId, f.sales).difference, reason, username: 'owner', at });
+}
+function receiptProjection(receipt) {
+  return {
+    id: receipt.id, nature: receipt.nature, account: receipt.account, amount: receipt.amount,
+    receiptType: receipt.receiptType, category: receipt.category, source: receipt.source,
+    date: receipt.date, note: receipt.note, paytmRoundingTransactionId: receipt.paytmRoundingTransactionId,
+    paytmRoundingOrderId: receipt.paytmRoundingOrderId, paytmReportEvidence: receipt.paytmReportEvidence,
+    createdBy: receipt.createdBy, createdAt: receipt.createdAt, proofException: receipt.proofException,
+    accountingExcluded: receipt.accountingExcluded, paytmTransactionId: receipt.paytmTransactionId
+  };
 }
 function blockedWithoutMutation(f, options = {}) {
   const before = JSON.stringify(f.store);
@@ -87,6 +101,18 @@ test('an exact ₹20 excess requires and preserves an explicit Owner override', 
   assert.equal(saved.receipt.category, 'Rounding Off');
   assert.equal(saved.review.ownerOverride, true);
   assert.deepEqual(validateOrderReceiptTotals(f.store, f.orderId, f.sales), { orderId: f.orderId, receiptAmount: 11000, sourceAmount: 10980, approvedDifference: 20 });
+});
+
+test('legacy approved below-₹5 rounding remains valid when the later Owner-override field is absent', () => {
+  const f = fixture();
+  approve(f);
+  const review = f.store.paytmRoundingReviews[f.transactionId], receipt = f.store.receipts[0];
+  delete review.ownerOverride;
+  delete receipt.paytmReportEvidence.ownerOverride;
+  review.receiptFingerprint = fingerprint(receiptProjection(receipt));
+  const result = roundingReview(f.store, f.transactionId, f.sales);
+  assert.deepEqual([result.eligible, result.approved, result.difference], [true, true, .01]);
+  assert.equal(approvedBaseAmount(f.store, f.link), 3198.99);
 });
 
 test('the current difference, explicit reason and approval provenance must all be supplied', () => {
