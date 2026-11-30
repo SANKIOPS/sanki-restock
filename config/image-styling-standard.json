@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "views": [
+    "front",
+    "detail",
+    "angle",
+    "back",
+    "product"
+  ],
+  "models": {
+    "women": "/image-models/women-approved.png",
+    "men": "/image-models/men-approved.png",
+    "rule": "Use approved numbered model, same identity across every view. Rotate 1\u20136 by purchase product row. Unisex uses the chosen primary gender in the five planned views.",
+    "scope": "Model boards are identity references only. Do not copy their demonstration garments or accessories."
+  },
+  "rules": [
+    "Raw photographs override all generated examples. Preserve every loop, stitch, seam, fastening, pocket, pleat, pattern, texture, colour and sold component. Never invent hidden construction.",
+    "Full sold co-ord sets must keep the actual matching bottoms. Supporting pieces must be verified actual inventory, never invented sold items.",
+    "Casuals uses understated old-money styling, international adult models, garments dominant, restrained accessories. Front stance has both legs straight; full-body front, 45 degree and back keep shoes visible.",
+    "Uppers tucked where appropriate without changing original construction. Baggy wide-leg supporting trousers; actual featured garment fit and length preserved.",
+    "Belt should closely tone with trousers, small understated buckle; normally omit on drawstring waistbands. Shoes coordinate with upper using approved matching or complementary colours. Resolve missing footwear/pairing approval before generation.",
+    "Women trousers: extremely fine smooth supple textile and soft gravity-led natural fall, broad gentle folds, subtle self-colour stitches. No denim-like stiffness or coarse/raised pocket edges. Preserve actual raw weave and details. Full length to instep with slight break.",
+    "Detail: tight garment construction close-up, waistband/pockets/top thigh for trousers; no full-leg detail. Do not invent wrinkles, pleats or hardware.",
+    "Male watch contrasting and understated; chain concealed inside upper."
+  ],
+  "womenWatch": {
+    "status": "user-supplied-final-standard",
+    "source": "User screenshots WhatsApp 23 November 2026 6.56.33 PM",
+    "types": [
+      "gold bracelet",
+      "leather strap",
+      "silver bracelet"
+    ],
+    "case_mm": [
+      24,
+      32
+    ],
+    "profile": "slim",
+    "dial_colours": [
+      "white",
+      "ivory",
+      "champagne"
+    ],
+    "garment_preferences": {
+      "shirts": [
+        "gold bracelet",
+        "leather strap"
+      ],
+      "polo tops": [
+        "leather strap",
+        "gold bracelet"
+      ],
+      "T-shirts": [
+        "silver bracelet",
+        "leather strap"
+      ],
+      "knitted tops": [
+        "gold bracelet",
+        "leather strap"
+      ],
+      "sleeveless or structured tops": [
+        "gold bracelet",
+        "silver bracelet"
+      ]
+    },
+    "palette_preferences": {
+      "black grey navy powder blue": [
+        "silver bracelet",
+        "black leather strap"
+      ],
+      "cream ivory beige tan chocolate brown": [
+        "gold bracelet",
+        "brown leather strap"
+      ],
+      "olive sage taupe khaki": [
+        "gold bracelet",
+        "brown leather strap"
+      ],
+      "burgundy": [
+        "gold bracelet",
+        "dark brown leather strap"
+      ]
+    },
+    "constraints": [
+      "One watch per outfit, either wrist",
+      "Coordinate with overall outfit palette; no forced exact belt/shoe match",
+      "If not naturally visible do not distort pose or sleeves",
+      "Avoid oversized watches, smartwatches, sporty digital watches and prominent logos"
+    ],
+    "default_frequency": [
+      "gold bracelet",
+      "leather strap",
+      "silver bracelet"
+    ],
+    "application": "Future women Casuals generations. Prior previews not regenerated or uploaded by saving this rule."
+  },
+  "format": {
+    "aspect": "4:5",
+    "consistentDimensions": true,
+    "background": "quiet contrasting neutral studio shades",
+    "scale": "garments fill frame with consistent small margins"
+  },
+  "worker": "Use built-in Codex image generation; never call a paid API from this queue. Inspect raws first and every finished image before return. Approval in app is required before purchase posting."
+}

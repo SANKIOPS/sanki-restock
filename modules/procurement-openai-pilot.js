@@ -45,7 +45,7 @@ function normalizeStyling(input,group) {
   };
 }
 
-const MODEL_VIEWS = ['female','male','model-front','model-side','model-side-female','model-side-male'];
+const MODEL_VIEWS = ['female','male','model-front','model-back','model-side','model-side-female','model-side-male'];
 function stylingChanges(saved,current,group,type) {
   if(!MODEL_VIEWS.includes(type))return [];
   const before=normalizeStyling(saved,group),after=normalizeStyling(current,group);

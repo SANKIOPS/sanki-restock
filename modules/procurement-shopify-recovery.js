@@ -56,7 +56,7 @@ function buildRecoveryPlan(po, catalogue, {groupKey, sizes, readPhoto, inventory
     for (const image of images) {
       if (!image || !image.url || seen.has(image.url) || rawUrls.has(image.url) || rejectedUrls.has(image.url) || image.type === 'original') continue;
       const current = active.find(candidate => candidate.url === image.url);
-      if (lines.every(line=>String(line.audience||'').toLowerCase()==='unisex') &&
+      if (!image.reviewJobId&&!current?.purchaseReviewJobId&&lines.every(line=>String(line.audience||'').toLowerCase()==='unisex') &&
           ['model-front','model-side','model-side-female','model-side-male','model-back'].includes(image.type || current && current.type)) continue;
       if (current && (current.approved === false || current.qa && !['pass', 'manual-reviewed'].includes(current.qa.status))) continue;
       if (image.qa && !['pass', 'manual-reviewed'].includes(image.qa.status)) continue;
@@ -64,6 +64,7 @@ function buildRecoveryPlan(po, catalogue, {groupKey, sizes, readPhoto, inventory
       if (!source || !source.buf || !source.buf.length) continue;
       seen.add(image.url);
       row.images.push({url: image.url, alt: image.alt || seo && seo.imageAlt || '',
+        ...(image.reviewJobId||current?.purchaseReviewJobId?{reviewJobId:image.reviewJobId||current.purchaseReviewJobId,reviewView:image.reviewView||current.reviewView}:{}),
         sha256: crypto.createHash('sha256').update(source.buf).digest('hex')});
     }
     if (!row.images.length) row.issues.push('No readable previously approved listing photos remain. Original reference photos are not used as replacements.');

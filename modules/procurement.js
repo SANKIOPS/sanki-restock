@@ -236,6 +236,7 @@ function reclaimRejectedPhotoStorage(s) {
     for(const line of po.lines||[]){add(line&&line.photoUrl);add(line&&line.rawPhotoUrl);}
     for(const image of po.imageRejectionHistory||[])add(image&&image.url);
     for(const record of po.referenceImageHistory||[])for(const image of record.images||[])add(image&&image.url);
+    for(const record of po.imageReviewHistory||[])for(const image of record.images||[])add(image&&image.url);
   }
   let removed=0,freed=0;
   for(const po of Object.values(s.pos||{}))for(const rejected of Object.values(po.qaRejected||{})){
@@ -1021,6 +1022,18 @@ async function createDraftProduct(np, warehouseLocationId, recoveryOptions = {})
     title:created.title, imagesUploaded:uploadedCount, variants:[]});
   if (uploadedCount < attachments.length) throw new Error('Shopify created the product but confirmed only ' + uploadedCount + ' of ' + attachments.length + ' listing photos. Reconcile this product before continuing.');
 
+  if(imgs.length===5&&imgs.every(im=>im.reviewJobId&&im.reviewView)){
+    const jobId=imgs[0].reviewJobId;const variants={};
+    for(const variant of created.variants||[])variants[String(variant.id)]={jobId,front:'SANKI review '+jobId+' front',detail:'SANKI review '+jobId+' detail',order:imgs.map(im=>im.alt)};
+    await shopifyPost('products/'+created.id+'/metafields.json',{metafield:{namespace:'sanki',key:'image_review_gallery',type:'json',value:JSON.stringify({version:1,variants})}});
+    const front=created.images.find(im=>im.alt==='SANKI review '+jobId+' front');
+    if(!front)throw new Error('Shopify did not confirm the approved model front. Reconcile this draft before retrying.');
+    await shopifyClient.request('https://'+SHOPIFY_STORE+'/admin/api/'+API+'/products/'+created.id+'/images/'+front.id+'.json',{method:'PUT',body:JSON.stringify({image:{id:front.id,variant_ids:(created.variants||[]).map(v=>v.id)}})}).then(async r=>{if(!r.ok)throw new Error('Could not assign approved front to every size. Reconcile this draft.');});
+    const reads=await Promise.all(['products/'+created.id+'.json?fields=id,status,images,variants','products/'+created.id+'/metafields.json?namespace=sanki&key=image_review_gallery'].map(async route=>{const r=await shopifyClient.request('https://'+SHOPIFY_STORE+'/admin/api/'+API+'/'+route);if(!r.ok)throw new Error('Could not verify approved draft image presentation. Reconcile this draft.');return r.json();}));
+    const live=reads[0].product,field=(reads[1].metafields||[]).find(m=>m.namespace==='sanki'&&m.key==='image_review_gallery');
+    if(!live||live.status!=='draft'||JSON.stringify((live.images||[]).map(i=>i.alt))!==JSON.stringify(imgs.map(i=>i.alt))||!field||field.value!==JSON.stringify({version:1,variants})||(live.variants||[]).some(v=>String(v.image_id)!==String(front.id)))throw new Error('Approved draft image order, thumbnail or size associations were not confirmed. Reconcile this draft.');
+  }
+
   // Stock each variant at the warehouse location with its received qty.
   const stocked = [];
   for (let i = 0; i < (created.variants || []).length; i++) {
@@ -1140,6 +1153,7 @@ function collectReferencedPhotos(s) {
     Object.values(po.aiImages || {}).forEach(arr => (arr || []).forEach(x => add(x && x.url)));
     Object.values(po.qaRejected || {}).forEach(arr => (arr || []).forEach(x => add(x && x.url)));
     (po.imageRejectionHistory || []).forEach(x => add(x && x.url));
+    (po.imageReviewHistory || []).forEach(record => (record.images || []).forEach(image => add(image && image.url)));
     (po.newProducts || []).forEach(product => (product.images || []).forEach(image => add(image && image.url)));
     Object.values(po.backRefs || {}).forEach(add);
     (po.lines || []).forEach(l => { add(l && l.photoUrl); add(l && l.rawPhotoUrl); });
@@ -2622,6 +2636,9 @@ router.post('/api/procurement/pos/:id/group-audience', async (req,res) => {
   }catch(e){res.status(500).json({success:false,error:e.message});}
 });
 
+const purchaseImageReview=require('./purchase-image-review');
+router.use(purchaseImageReview.createPurchaseImageReview({root:DATA_DIR,loadStore,saveStore,newGroupsOf,studioSourceGroup,readPhoto:readStoredPhoto,savePhoto:savePhotoBuffer,locked:isLockedPo,assertIdle:assertNoImageGeneration,normalizeStyling:(style,g)=>openaiPilot.normalizeStyling(style,g),sourceFingerprint:(g,back)=>codexBatch.fingerprint(g,back),groupKey}));
+
 // Included-usage generation happens in a user-started Codex session, not Railway.
 const codexBatch = require('./procurement-codex-batch');
 const openaiPilot = require('./procurement-openai-pilot');
@@ -2889,6 +2906,7 @@ router.post('/api/procurement/pos/:id/openai-pilot', async (req,res) => {
   paidPilotInFlight.add(lockKey);
   try {
     const s=loadStore(),po=s.pos[req.params.id],key=String((req.body||{}).groupKey||'');
+    if(po?.purchaseImageReview?.[key])return res.status(409).json({success:false,error:'This product uses the Codex purchase Image Review queue. Revise its photos there. No paid call was made.'});
     if (!po || isLockedPo(po)) return res.status(400).json({success:false,error:'Editable PO required.'});
     if(expireStalePaidAttempts(po))saveStore(s);
     if((req.body||{}).generationVersion!==imageWorkflow.VERSION || (req.body||{}).generationEpoch!==imageWorkflow.epochOf(s))
@@ -3285,8 +3303,9 @@ function assertApprovalUnchanged(id, snapshot) {
 }
 async function productApprovalDrafts(po, product) {
   const key = product.key, group = studioSourceGroup(po, product);
+  if(po.purchaseImageReview?.[key]&&po.purchaseImageReview[key].status!=='published')throw new Error('Approve the five photos in purchase Image Review first.');
   if ((product.variantConflicts || []).length) throw new Error('Resolve the duplicate colour and size rows before approving.');
-  const required = openaiPilot.pilotTypes(group, !!(po.backRefs || {})[key]);
+  const required = purchaseImageReview.listingTypes(po,group,openaiPilot.pilotTypes(group, !!(po.backRefs || {})[key]));
   if (!required.length) throw new Error('Select Women, Men or Unisex before approving this product.');
   const images = ((po.aiImages || {})[key] || []);
   const fingerprint = codexBatch.fingerprint(group, (po.backRefs || {})[key]);
@@ -3395,7 +3414,7 @@ router.post('/api/procurement/commit', async (req, res) => {
       if (!draft || !draft.seoApproved || seoNeedsReview(seo) || (group&&openaiPilot.seoCopyNeedsReview(seo,group))) {
         return res.status(400).json({ success: false, error: 'Approve complete, non-repetitive listing copy for every new product.' });
       }
-      const required = openaiPilot.pilotTypes(group || {}, !!(po.backRefs || {})[np.key]);
+      const required = purchaseImageReview.listingTypes(po,group,openaiPilot.pilotTypes(group || {}, !!(po.backRefs || {})[np.key]));
       const currentFingerprint=group?codexBatch.fingerprint(group,(po.backRefs||{})[np.key]):'';
       // Older duplicate-row merges predate fingerprint carry-forward. Those
       // merges only combine the same size under the same original photograph,
@@ -3419,7 +3438,7 @@ router.post('/api/procurement/commit', async (req, res) => {
         if(!po.imageRecoveryHistory.some(item=>item&&item.groupKey===np.key&&item.type==='lost-flat-front'))po.imageRecoveryHistory.push({type:'lost-flat-front',groupKey:np.key,missingUrl:(approved.find(image=>image.type==='front')||{}).url||'',postedWith:readableApproved.map(image=>image.type),at:new Date().toISOString(),by:(req.user&&req.user.username)||'system'});
       }
       np.seo = seo;
-      np.images = readableApproved.map(x => ({ url: x.url, alt: seo.imageAlt }));
+      np.images = purchaseImageReview.reviewImages(po,np.key,readableApproved).map(x => ({ url:x.url,alt:x.alt||seo.imageAlt,reviewView:x.reviewView,reviewJobId:x.purchaseReviewJobId }));
       await validateListingPhotos(np.images);
     }
     // Reserve the PO before the first external write. Any uncertain/partial
@@ -3518,7 +3537,7 @@ router.post('/api/procurement/pos/:id/resume-posting', async (req, res) => {
       const draft=(po.seoDraft||[]).find(x=>x.key===np.key), seo=draft&&draft.seo;
       const group=studioSourceGroup(po,np);
       if(!draft||!draft.seoApproved||seoNeedsReview(seo)||openaiPilot.seoCopyNeedsReview(seo,group))return res.status(409).json({success:false,error:'Saved SEO is no longer approved for '+(np.designName||np.key)+'. No Shopify write was made.'});
-      const required=openaiPilot.pilotTypes(group,!!(po.backRefs||{})[np.key]);
+      const required=purchaseImageReview.listingTypes(po,group,openaiPilot.pilotTypes(group,!!(po.backRefs||{})[np.key]));
       const fingerprint=codexBatch.fingerprint(group,(po.backRefs||{})[np.key]);
       // Match the normal posting path: a duplicate-size merge keeps the same
       // article and source photo, so its paid, reviewed images may safely carry
@@ -3532,7 +3551,7 @@ router.post('/api/procurement/pos/:id/resume-posting', async (req, res) => {
       const changedReference=((po.aiImages||{})[np.key]||[]).some(image=>image.approved&&imageCheckAccepted(image)&&image.sourceFingerprint&&image.sourceFingerprint!==fingerprint&&readStoredPhoto(image.url));
       if(!required.length||(missingTypes.length&&!recoverable))return res.status(409).json({success:false,error:(changedReference?'Previously approved images no longer match the current product reference for ':'Missing readable approved image(s) for ')+(np.designName||np.designCode||'Trouser')+' · '+(np.colour||'')+': '+(missingTypes.join(', ')||'required listing views')+'. No Shopify write was made. '+(changedReference?'Review the changed product details before generating replacements.':'Restore or regenerate the missing views, then retry.'),groupKey:np.key,missingTypes});
       if(!approved.length)return res.status(409).json({success:false,error:'No readable approved listing photos remain for '+(np.designName||np.designCode||'Trouser')+' · '+(np.colour||'')+'. No Shopify write was made.',groupKey:np.key});
-      np.seo=seo; np.images=approved.map(x=>({url:x.url,alt:seo.imageAlt}));
+      np.seo=seo; np.images=purchaseImageReview.reviewImages(po,np.key,approved).map(x=>({url:x.url,alt:x.alt||seo.imageAlt,reviewView:x.reviewView,reviewJobId:x.purchaseReviewJobId}));
       await validateListingPhotos(np.images);
     }
     assertNoImageGeneration(loadStore().pos[po.id], 'continuing Shopify posting');
@@ -4116,4 +4135,4 @@ router.get('/api/procurement/summary', (req, res) => {
   res.json({ success: true, totals, categories, vendors, generatedAt: new Date().toISOString() });
 });
 
-module.exports = { router, rejectGeneratedImage, imageCheckAccepted, genSeo, normalizeSeoStyle, canonicalSeoNaming, buildSku, rebuildLineSku, landedCost, parseSerial, nextSerial, canManagePurchases, canStartPaidPilot, canReviewPaidImage, parseLocalInvoiceText, duplicateBillPo, expandArticleWeights, retireAudienceModelImages, reconcileStudioKeysAfterLineEdit };
+module.exports = { router, createDraftProduct, rejectGeneratedImage, imageCheckAccepted, genSeo, normalizeSeoStyle, canonicalSeoNaming, buildSku, rebuildLineSku, landedCost, parseSerial, nextSerial, canManagePurchases, canStartPaidPilot, canReviewPaidImage, parseLocalInvoiceText, duplicateBillPo, expandArticleWeights, retireAudienceModelImages, reconcileStudioKeysAfterLineEdit };

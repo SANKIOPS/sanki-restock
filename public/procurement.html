@@ -1995,7 +1995,8 @@
       // AI STUDIO — available at every non-posted stage (incl. ADVANCE) so listing
       // photos + SEO are prepared during the shipping lead time, not at receive.
       if(me.canManage && !posted){
-        h+='<details class="panel po-fold" id="studioPanel"><summary>Listing images &amp; SEO <span class="po-fold-summary">Generate, review and approve products for Shopify</span></summary><div class="po-fold-body"><h2 style="margin-top:0">Listing images &amp; copy — new products</h2>'+
+        h+='<section class="panel"><h2>Product images</h2><p>Original purchase photos are already attached. Create and review the same five views used in Image Review, with comments under each photo.</p><a class="btn" target="_blank" rel="noopener" href="/purchase-image-review.html?poId='+encodeURIComponent(po.id)+'">Review &amp; create purchase images</a><p class="muted">Approved images refresh here automatically. Review SEO and continue normal posting as before. No separate photo upload or paid image generation is required for the Codex queue.</p></section>';
+        h+='<details class="panel po-fold" id="studioPanel"><summary>Earlier studio &amp; SEO <span class="po-fold-summary">Saved drafts, optional paid generation and listing copy</span></summary><div class="po-fold-body"><h2 style="margin-top:0">Listing images &amp; copy — new products</h2>'+
            '<p class="sub">Work product by product: confirm its audience and presets, generate its images, generate its SEO names, review, then approve the product. No back view is invented without a real back photo.</p>'+
            (canStartPaidImages()?'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button type="button" class="btn" id="generatePoImagesBtn">Generate images for complete PO</button><button type="button" class="btn ghost" id="generatePoSeoBtn">Generate SEO for complete PO</button><button type="button" class="btn ghost" id="approvePoBtn">Approve complete PO</button> <button type="button" class="btn ghost" id="stopPoImagesBtn">Stop all image generation</button><span class="muted">Bulk actions skip completed products and keep every product’s saved rules.</span></div><div class="muted" id="poGenerationStatus" style="margin-bottom:8px"></div><div class="muted" id="poApprovalStatus" role="status" style="margin-bottom:8px"></div>':'')+
            '<div id="studioHost"><p class="muted">Loading new products…</p></div></div></details>';
@@ -2310,6 +2311,8 @@
 
     // ══════════ AI STUDIO ══════════
     var studio={ images:{}, rejected:{}, seo:{}, styling:{}, styleSaves:{}, backRefs:{}, selected:{} };     // keyed by product group key
+    if('BroadcastChannel' in window){var imageUpdates=new BroadcastChannel('sanki-purchase-images');imageUpdates.onmessage=async function(event){if(!lastReceive||event.data.poId!==receiveId||productApprovalRun)return;try{(lastReceive.newProducts||[]).forEach(function(np,i){rememberSeoEdits(np,i);});var currentId=receiveId,d=await fetch('/api/procurement/pos/'+encodeURIComponent(currentId)+'/studio?refresh='+Date.now(),{cache:'no-store'}).then(readJson);if(!d.success||receiveId!==currentId)return;studio.images=d.po.aiImages||{};studio.styling=d.po.imageStyling||{};studio.backRefs=d.po.backRefs||{};lastReceive.po.aiImages=d.po.aiImages;lastReceive.po.imageStyling=d.po.imageStyling;lastReceive.po.purchaseImageReview=d.po.purchaseImageReview;renderStudio();}catch(e){console.warn('Purchase images can be refreshed by reopening the image studio:',e.message);}};}
+
     var openaiPilotConfig=null;
     var imageGenerationRun=null;
     var productApprovalRun=null,studioLoadSequence=0;
@@ -2424,7 +2427,7 @@
       var host=el('studioHost'), html='';
       (d.newProducts||[]).forEach(function(np,i){ html+='<div class="npcard" id="scard'+i+'">'+studioCard(np,i)+'</div>'; });
       host.innerHTML=html;
-      (d.newProducts||[]).forEach(function(np,i){ wireStudioCard(np,i); });
+      (d.newProducts||[]).forEach(function(np,i){ wireStudioCard(np,i);if(d.po.purchaseImageReview&&d.po.purchaseImageReview[np.key])document.getElementById('scard'+i).querySelectorAll('[data-openai-pilot],[data-regen-product],[data-paid-regen],[data-regen],[data-regen-held],[data-genimg],[data-preview-prompts]').forEach(function(b){b.hidden=true;}); });
       var approvePo=el('approvePoBtn');if(approvePo)approvePo.onclick=function(){approveWholePo(approvePo);};
       var stopImages=el('stopPoImagesBtn');if(stopImages)stopImages.onclick=function(){stopImageGeneration(stopImages);};
       var generatePoImages=el('generatePoImagesBtn');if(generatePoImages)generatePoImages.onclick=function(){generatePaidGroups('all');};
@@ -2438,6 +2441,7 @@
       if(el('selectedStudioCount'))el('selectedStudioCount').textContent=n+' selected';
     }
     function paidTypesFor(np){
+      if(lastReceive&&lastReceive.po&&lastReceive.po.purchaseImageReview&&lastReceive.po.purchaseImageReview[np.key])return ['model-front','detail','model-side','model-back','front'];
       return PurchaseProductProfile(np,!!studio.backRefs[np.key]).views;
     }
     function missingPaidDrafts(np){
@@ -2632,6 +2636,7 @@
     }
     function studioCard(np,i){
       var imgs=studio.images[np.key]||[];
+      var sharedReview=lastReceive&&lastReceive.po&&lastReceive.po.purchaseImageReview&&lastReceive.po.purchaseImageReview[np.key];
       var byType={}; imgs.forEach(function(x){ byType[x.type]=x; });
       var paidAttempts=(((lastReceive||{}).po||{}).openaiPilot||{}).attempts||[];
       var hasPaidAttempt=paidAttempts.some(function(a){return a.groupKey===np.key;});
@@ -2714,7 +2719,9 @@
       if(productOnly)grid='<div class="studio-controls-title" style="margin-top:12px">Product-only listing views · source is never posted</div><div class="muted" style="font-size:11px;margin-bottom:7px">Front, alternate angle and visible product detail are required. A back view requires a real back reference. Preserve original labels, packaging and hardware.</div><div class="studio-photo-grid">';
       var hasBackRef=!!studio.backRefs[np.key];
       var modelLabel=s.modelOrigin==='International'?'International':'Indian';
-      [['original','1 · Original references · never posted'],['front','2 · Product front'],['back','3 · Product back · if supplied']].concat(productOnly?[['alternate','4 · Product alternate angle'],['detail','5 · Product detail']]:np.audience==='Unisex'?[['female','4 · '+modelLabel+' female front'],['male','5 · '+modelLabel+' male front']]:[['model-front','4 · Styled '+modelLabel+' model front'],['model-side','5 · Styled three-quarter view']]).forEach(function(t){
+      var slots=[['original','1 · Original references · never posted'],['front','2 · Product front'],['back','3 · Product back · if supplied']].concat(productOnly?[['alternate','4 · Product alternate angle'],['detail','5 · Product detail']]:np.audience==='Unisex'?[['female','4 · '+modelLabel+' female front'],['male','5 · '+modelLabel+' male front']]:[['model-front','4 · Styled '+modelLabel+' model front'],['model-side','5 · Styled three-quarter view']]);
+      if(sharedReview){pair='';slots=[['original','Original reference · never posted'],['model-front','1 · Model front'],['detail','2 · Detail close-up'],['model-side','3 · Model 45°'],['model-back','4 · Model back'],['front','5 · Product-only front']];grid='<p>Five views managed in purchase Image Review. <a href="/purchase-image-review.html?poId='+encodeURIComponent(receiveId)+'" target="_blank" rel="noopener">Review or revise images</a></p><div class="studio-photo-grid">';}
+      slots.forEach(function(t){
         var im=byType[t[0]], isBack=t[0]==='back';
         var visibleWarnings=((im&&im.qa&&im.qa.warnings)||[]).filter(function(warning){return !/^modelMatch:\s*(?:Could not clearly verify|Cannot verify)/i.test(String(warning));});
         // "change back photo" link (only for the back slot once a ref exists)

@@ -102,7 +102,7 @@ test('original photo remains a private reference and posting requires approved v
   assert.match(js, /missing readable approved view/);
   assert.match(js, /recoverableLostFlatFront/);
   assert.match(js, /imageRecoveryHistory/);
-  assert.match(js, /np\.images = readableApproved/);
+  assert.match(js, /np\.images = purchaseImageReview\.reviewImages\(po,np\.key,readableApproved\)/);
   assert.match(js, /const variantConflicts = \[\.\.\.bySize\]/);
   assert.match(js, /Different SKUs have the same product, colour and size/);
 });

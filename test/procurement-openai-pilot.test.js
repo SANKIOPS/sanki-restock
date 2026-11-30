@@ -56,7 +56,7 @@ test('Unisex paid requests and rendered model slots contain only the two front v
  assert.deepEqual(pilot.pilotTypes(g,true),['front','back','female','male']);
  for(const type of ['female','male'])assert.match(pilot.imagePrompt(g,type),/front-facing full-body/);
  const vm=require('node:vm'),html=fs.readFileSync(path.join(__dirname,'../public/procurement.html'),'utf8');
- const start=html.indexOf("[['original','1 · Original references"),end=html.indexOf('.forEach(function(t)',start);
+ const start=html.indexOf("[['original','1 · Original references"),end=html.indexOf(';',start);
  const context={np:g,productOnly:false,modelLabel:'Indian'};vm.createContext(context);
  const slots=vm.runInContext(html.slice(start,end),context);
  assert.deepEqual(Array.from(slots,s=>s[0]),['original','front','back','female','male']);
@@ -483,7 +483,7 @@ test('audit purchase detail uses compact expandable work sections',()=>{
   const html=fs.readFileSync(path.join(__dirname,'../public/procurement.html'),'utf8');
   assert.match(html,/id="costCalculationFold"/);
   assert.match(html,/id="receivedProductsFold"/);
-  assert.match(html,/id="studioPanel"><summary>Listing images &amp; SEO/);
+  assert.match(html,/id="studioPanel"><summary>Earlier studio &amp; SEO/);
   assert.match(html,/class="po-fold-summary"/);
   assert.match(html,/\.po-fold\[open\]>summary:before/);
 });

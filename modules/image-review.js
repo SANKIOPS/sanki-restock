@@ -53,8 +53,9 @@ function statusFor(record, item) {
 }
 function createImageReviewRouter(options = {}) {
   const router = express.Router();
+  const apiBase=options.apiBase||'/api/image-review';
   const root = options.root || (process.env.DATA_PATH ? path.dirname(process.env.DATA_PATH) : path.join(__dirname,'..'));
-  const file = path.join(root,'image-review.json'), directory = path.join(root,'image-review-files');
+  const file = path.join(root,options.stateFile||'image-review.json'), directory = path.join(root,'image-review-files');
   const store = options.store || process.env.SHOPIFY_STORE || '';
   const client = options.client || shopifyClient;
   let cache = null, syncedAt = null, inFlight = null;
@@ -70,6 +71,7 @@ function createImageReviewRouter(options = {}) {
     fs.writeFileSync(temp,JSON.stringify(state,null,2));fs.renameSync(temp,file);
   };
   async function catalogue(refresh = false) {
+    if(options.catalogueProvider){syncedAt=new Date().toISOString();return options.catalogueProvider(refresh);}
     if (!refresh && cache && Date.now() - Date.parse(syncedAt) < 5*60*1000) return cache;
     if (inFlight) return inFlight;
     inFlight = (async () => {
@@ -84,19 +86,21 @@ function createImageReviewRouter(options = {}) {
     })();
     try { return await inFlight; } finally { inFlight=null; }
   }
-  const publicFile = f => ({ ...f, url:'/api/image-review/files/'+f.file });
+  const publicFile = f => ({ ...f, url:apiBase+'/files/'+f.file });
   function present(item, record) {
-    return { ...item, status:statusFor(record,item), review:{ job:record?.job||null, pendingViews:record?.pendingViews||null, revision:record?.revision || 0, notes:record?.notes || '', decision:record?.decision || '', reviewedAt:record?.reviewedAt || null, originals:(record?.originals || []).map(publicFile), proposals:(record?.proposals || []).map(publicFile), approvedAt:record?.approvedAt || null } };
+    return { ...item, status:statusFor(record,item), review:{ job:record?.job||null, pendingViews:record?.pendingViews||null, revision:record?.revision || 0, notes:record?.notes || '', decision:record?.decision || '', reviewedAt:record?.reviewedAt || null, originals:(record?.originals?.length?record.originals:(item.sourceOriginals||[])).map(f=>f.url?f:publicFile(f)), proposals:(record?.proposals || []).map(publicFile), approvedAt:record?.approvedAt || null } };
   }
   async function context(req, fresh = false) {
     let item = (await catalogue()).find(i => i.id === req.params.id);if (!item) { const error=new Error('Product colour not found. Refresh the catalogue.');error.status=404;throw error; }
-    if(fresh){
+    if(fresh&&options.catalogueProvider){item=(await catalogue(true)).find(i=>i.id===req.params.id);if(!item){const error=new Error('Purchase product changed. Reopen the purchase.');error.status=409;throw error;}}
+    if(fresh&&!options.catalogueProvider){
       const response=await client.request(`https://${store}/admin/api/2026-07/products/${encodeURIComponent(item.productId)}.json?fields=id,title,handle,status,published_at,product_type,tags,variants,images,options`);
       if(!response.ok){const error=new Error('Could not verify the current Shopify gallery. No review was saved.');error.status=409;throw error;}
       const body=await response.json();if(!body.product)throw new Error('Invalid Shopify product response.');
       const current=catalogueRows([body.product]);cache=cache.filter(i=>i.productId!==item.productId).concat(current).sort((a,b)=>String(b.publishedAt||'').localeCompare(String(a.publishedAt||'')));
       item=current.find(i=>i.id===req.params.id);if(!item){const error=new Error('The product colour changed. Refresh the catalogue.');error.status=409;throw error;}
     }
+    if(options.beforeMutation)await options.beforeMutation(item,req);
     const state=read(), previous=state.records[item.id];
     if (!Number.isInteger(Number(req.body.revision)) || Number(req.body.revision) !== (previous?.revision || 0)) { const error=new Error('This product was updated in another window. Reload it before saving.');error.status=409;throw error; }
     if (req.body.fingerprint !== item.fingerprint) { const error=new Error('The website gallery changed. Reload and review the current images.');error.status=409;throw error; }
@@ -109,24 +113,24 @@ function createImageReviewRouter(options = {}) {
     record.gallerySnapshots=record.gallerySnapshots||[];
     if(!record.gallerySnapshots.some(s=>s.fingerprint===item.fingerprint))record.gallerySnapshots.push({fingerprint:item.fingerprint,images:item.images,at:new Date().toISOString()});
     record.revision++;record.fingerprint=item.fingerprint;record.updatedAt=new Date().toISOString();record.updatedBy=req.user.username;
-    record.history.push({event,at:record.updatedAt,by:req.user.username});state.records[item.id]=record;save(state);return present(item,record);
+    record.history.push({event,at:record.updatedAt,by:req.user.username});state.records[item.id]=record;if(options.onPersist)options.onPersist(item,record,event,req);save(state);return present(item,record);
   }
   const wrap = fn => async (req,res,next) => { try { await fn(req,res); } catch(error) { next(error); } };
-  router.use('/api/image-review',(req,res,next) => require('./image-review-access').canAccess(req.user,req.originalUrl.split('?')[0],req.method) ? next() : res.status(403).json({success:false,error:'This action is restricted to the Owner.'}));
-  router.get('/api/image-review/catalogue',wrap(async(req,res) => {
+  router.use(apiBase+'',(req,res,next) => (options.canAccess?options.canAccess(req.user,req.originalUrl.split('?')[0],req.method):require('./image-review-access').canAccess(req.user,req.originalUrl.split('?')[0].replace(apiBase,'/api/image-review'),req.method)) ? next() : res.status(403).json({success:false,error:'This action is restricted to the Owner.'}));
+  router.get(apiBase+'/catalogue',wrap(async(req,res) => {
     const items=await catalogue(), state=read();
     const inCollection=items.filter(i=>!req.query.collection||i.collections.includes(req.query.collection));
     const inGender=inCollection.filter(i=>!req.query.gender||i.genders.includes(req.query.gender));
     const facets={collections:[...new Set(items.flatMap(i=>i.collections))].sort(),genders:[...new Set(inCollection.flatMap(i=>i.genders))].sort(),categories:[...new Set(inGender.map(i=>i.category))].sort()};
-    let filtered=inGender.filter(i=>!req.query.category||i.category===req.query.category);
+    let filtered=inGender.filter(i=>!req.query.poId||i.purchaseId===req.query.poId).filter(i=>!req.query.category||i.category===req.query.category);
     const search=String(req.query.search || '').toLowerCase();if(search)filtered=filtered.filter(i => [i.title,i.colour,i.handle,...i.variants.map(v=>v.sku)].join(' ').toLowerCase().includes(search));
     const summary={};for(const item of filtered){const status=statusFor(state.records[item.id],item);summary[status]=(summary[status]||0)+1;}
     if(req.query.status)filtered=filtered.filter(i=>statusFor(state.records[i.id],i)===req.query.status);
     const offset=Math.max(0,Math.floor(Number(req.query.offset)||0)), limit=Math.min(48,Math.max(1,Math.floor(Number(req.query.limit)||24)));
     res.json({success:true,canPublish:(req.user.roles||[req.user.role]).includes('owner'),syncedAt,facets,summary,total:filtered.length,items:filtered.slice(offset,offset+limit).map(i=>present(i,state.records[i.id]))});
   }));
-  router.post('/api/image-review/sync',wrap(async(req,res)=>{await catalogue(true);res.json({success:true,syncedAt});}));
-  router.patch('/api/image-review/items/:id',wrap(async(req,res)=>{
+  router.post(apiBase+'/sync',wrap(async(req,res)=>{await catalogue(true);res.json({success:true,syncedAt});}));
+  router.patch(apiBase+'/items/:id',wrap(async(req,res)=>{
     if(!['correct','needs_correction','unreviewed'].includes(req.body.decision))return res.status(400).json({success:false,error:'Choose a review decision.'});
     const {item,state,record}=await context(req,true);
     if(req.body.decision==='correct'&&!item.images.length)return res.status(400).json({success:false,error:'A product without website images cannot be marked correct.'});
@@ -136,7 +140,7 @@ function createImageReviewRouter(options = {}) {
     res.json({success:true,item:persist(item,state,record,req,'decision:'+record.decision)});
   }));
   const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1}});
-  router.post('/api/image-review/items/:id/photos',upload.single('image'),wrap(async(req,res)=>{
+  router.post(apiBase+'/items/:id/photos',upload.single('image'),wrap(async(req,res)=>{
     if(!(req.user.roles||[req.user.role]).includes('owner')&&req.body.kind!=='original')return res.status(403).json({success:false,error:'Image Reviewers can upload original references only.'});
     const kind=req.body.kind,view=String(req.body.view || '');
     if(!['original','proposal'].includes(kind)||!(kind==='original'?ORIGINAL_VIEWS:OUTPUT_VIEWS).includes(view))return res.status(400).json({success:false,error:'Choose original/proposal and front/back/detail.'});
@@ -161,7 +165,7 @@ function createImageReviewRouter(options = {}) {
     record.approvedProposalRevision=null;record.approvedAt=null;
     res.json({success:true,item:persist(item,state,record,req,'photo:'+kind+':'+view)});
   }));
-  router.post('/api/image-review/items/:id/approve',wrap(async(req,res)=>{
+  router.post(apiBase+'/items/:id/approve',wrap(async(req,res)=>{
     const {item,state,record}=await context(req,true);
     if(record.job)return res.status(409).json({success:false,error:'Use the queue review and publish controls.'});
     if(record.fingerprint!==item.fingerprint)return res.status(409).json({success:false,error:'Review the changed website gallery before approving.'});
@@ -170,16 +174,16 @@ function createImageReviewRouter(options = {}) {
     record.approvedProposalRevision=record.proposalRevision;record.approvedAt=new Date().toISOString();
     res.json({success:true,item:persist(item,state,record,req,'proposal-approved')});
   }));
-  require('./image-review-queue')({router,wrap,context,read,save,persist,present,catalogue,client,store,directory,fetchImage:options.fetchImage,updateProduct:product=>{const rows=catalogueRows([product]);cache=(cache||[]).filter(i=>i.productId!==String(product.id)).concat(rows).sort((a,b)=>String(b.publishedAt||'').localeCompare(String(a.publishedAt||'')));return rows;}});
-  router.get('/api/image-review/files/:name',wrap(async(req,res)=>{
+  require('./image-review-queue')({router,apiBase,wrap,context,read,save,persist,present,catalogue,client,store,directory,fetchImage:options.fetchImage,seedReferences:options.seedReferences,publishReviewed:options.publishReviewed,packetExtras:options.packetExtras,validateOutputs:options.validateOutputs,updateProduct:product=>{const rows=catalogueRows([product]);cache=(cache||[]).filter(i=>i.productId!==String(product.id)).concat(rows).sort((a,b)=>String(b.publishedAt||'').localeCompare(String(a.publishedAt||'')));return rows;}});
+  router.get(apiBase+'/files/:name',wrap(async(req,res)=>{
     const name=req.params.name;if(!/^[a-f0-9-]{36}\.(?:jpg|png|webp)$/.test(name))return res.sendStatus(404);
     const state=read();const linked=Object.values(state.records).some(r=>[...(r.originals||[]),...(r.proposals||[]),...(r.job?.references||[]),...(r.job?.receipts||[]).map(x=>x.backup).filter(Boolean),...(r.history||[]).flatMap(h=>[...(h.files||[]),...(h.job?.references||[]),...(h.job?.receipts||[]).map(x=>x.backup).filter(Boolean)])].some(f=>f.file===name));
     if(!linked)return res.sendStatus(404);res.set('Cache-Control','private, no-store');res.set('X-Content-Type-Options','nosniff');res.sendFile(path.join(directory,name));
   }));
-  router.get('/api/image-review/export',wrap(async(req,res)=>{
+  router.get(apiBase+'/export',wrap(async(req,res)=>{
     const items=await catalogue(),state=read();res.attachment('sanki-image-review.json').json({version:1,exportedAt:new Date().toISOString(),syncedAt,items:items.map(i=>({...present(i,state.records[i.id]),audit:state.records[i.id]?.history||[]})),note:'Review references, queue jobs, approved image publishing receipts and audit history.'});
   }));
-  router.use('/api/image-review',(error,req,res,next)=>{if(res.headersSent)return next(error);res.status(error.status||(error.code==='LIMIT_FILE_SIZE'?413:400)).json({success:false,item:error.item,error:error.code==='LIMIT_FILE_SIZE'?'Photo exceeds 20 MB.':error.message || 'Could not save review.'});});
+  router.use(apiBase+'',(error,req,res,next)=>{if(res.headersSent)return next(error);res.status(error.status||(error.code==='LIMIT_FILE_SIZE'?413:400)).json({success:false,item:error.item,error:error.code==='LIMIT_FILE_SIZE'?'Photo exceeds 20 MB.':error.message || 'Could not save review.'});});
   return router;
 }
 module.exports={router:createImageReviewRouter(),createImageReviewRouter,catalogueRows,statusFor};

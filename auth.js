@@ -173,6 +173,7 @@ function apiAllowedForUser(user, p, method='GET') {
     return allowed.some(prefix => p === prefix || p.startsWith(prefix));
   }
   const userRoles = rolesOf(user);
+  if(p==='/api/purchase-image-review'||p.startsWith('/api/purchase-image-review/'))return imageReviewAccess.canAccessPurchase(user,p,method);
   if(p==='/api/image-review'||p.startsWith('/api/image-review/'))return imageReviewAccess.canAccess(user,p,method);
   // Rack assignment, catalogue refresh and RIS synchronization are Owner-only.
   // Search itself stays available to the dedicated view-only Stylists role.
@@ -260,6 +261,7 @@ function gate(req, res, next) {
     return res.redirect(302, landingForUser(user));
   }
 
+  if(p==='/purchase-image-review.html')return imageReviewAccess.canReviewPurchase(user)?next():res.redirect(302,landingForUser(user));
   if(p==='/image-review.html'&&!imageReviewAccess.canReview(user))return res.redirect(302,landingForUser(user));
 
   // Never redirect a role-less account to the dashboard when the dashboard is
