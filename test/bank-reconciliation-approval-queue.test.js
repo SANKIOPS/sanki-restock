@@ -10,7 +10,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sanki-bank-approval-queue
 process.env.DATA_PATH = path.join(tempDir, 'data.json');
 const expenseFile = path.join(tempDir, 'expenses.json');
 fs.writeFileSync(expenseFile, '{}');
-const { router } = require('../modules/expenses');
+const { router, createBankReconciliationDraft } = require('../modules/expenses');
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const read = () => JSON.parse(fs.readFileSync(expenseFile, 'utf8'));
@@ -120,4 +120,34 @@ test('the ledger screen explains the non-blocking approval queue', () => {
   assert.match(html, /Waiting for Owner approval/);
   assert.match(html, /does not block the next statement/);
   assert.match(html, /Final posting remains oldest-first/);
+});
+
+test('a later personal-bank statement uploads as a separate draft while the previous period awaits approval', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0992';
+  const earlier = draft('BRD-PERSONAL-UPLOAD-EARLIER', nature, account, '2098-02-01', '2098-02-01');
+  const store = Object.assign(clone(baseline), {
+    expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
+    vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [],
+    bankStatements: {}, bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationDrafts: { [earlier.id]: earlier },
+    bankReconciliationApprovals: { 'BRA-PERSONAL-UPLOAD': { id: 'BRA-PERSONAL-UPLOAD', draftId: earlier.id,
+      nature, account, from: '2098-02-01', to: '2098-02-01', status: 'pending', requestedBy: reviewer.username,
+      requestedAt: '2098-02-01T12:00:00.000Z' } },
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0
+  });
+  write(store);
+  const csv = path.join(tempDir, 'personal-0992-next-day.csv');
+  fs.writeFileSync(csv, 'Date,Narration,Reference,Debit,Credit,Balance\n2098-02-02,Next day receipt,NEXT-001,,100,100\n');
+  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-next-day.csv',
+    account, nature, username: reviewer.username, device: 'Web' });
+  assert.equal(uploaded.success, true, JSON.stringify(uploaded));
+  assert.equal(uploaded.separateFromPendingApproval, true);
+  assert.deepEqual(uploaded.waitingForDraftIds, [earlier.id]);
+  const saved = read(), ids = Object.keys(saved.bankReconciliationDrafts);
+  assert.equal(ids.length, 2);
+  assert.deepEqual(saved.bankReconciliationDrafts[earlier.id], earlier, 'the submitted period remains byte-for-byte unchanged');
+  assert.equal(saved.bankReconciliationApprovals['BRA-PERSONAL-UPLOAD'].status, 'pending');
+  assert.equal(saved.bankReconciliationDrafts[uploaded.draft.id].summary.from, '2098-02-02');
+  assert.equal(saved.bankReconciliationDrafts[uploaded.draft.id].summary.to, '2098-02-02');
+  assert.deepEqual(saved.bankStatements, {}, 'uploading the next period does not post accounting');
 });

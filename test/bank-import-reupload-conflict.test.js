@@ -26,6 +26,7 @@ function section(start, end) {
 const implementation = [
   section('function reconciliationReference(', 'function reconciliationLegacyPriorCanMatch('),
   section('function reconciliationRowSetsHaveAmbiguousNarration(', 'function stagePaytmSettlementsFromAxisDraft('),
+  section('function bankReconciliationApprovalState(', "router.use('/api/expenses/bank-statements/finalize'"),
   section('function reconciliationDraftHasReviewState(', 'function extendPendingDraftThroughFinalizedCoverage('),
   section('async function createBankReconciliationDraft(', 'async function restoreApprovalTrimmedDraft('),
   section('const createSingleBankReconciliationDraft=', 'registerBankImportSourceRepair(router,')
@@ -144,7 +145,7 @@ test('identical correct unreviewed previews still merge without doubling their t
   assert.deepEqual(Object.keys(store.bankReconciliationDrafts), [first.id]);
 });
 
-for (const [name, setup] of [
+for (const [name, setup, expectedError] of [
   ['unreviewed stale amounts', () => {}],
   ['saved row decisions and matching exclusions', store => {
     const draft = store.bankReconciliationDrafts[draftId];
@@ -154,7 +155,7 @@ for (const [name, setup] of [
   }],
   ['pending Owner approval', store => {
     store.bankReconciliationApprovals.PENDING = { id: 'PENDING', draftId, status: 'pending', requestedBy: 'synthetic-reviewer' };
-  }],
+  }, /overlaps the reconciliation/],
   ['reviewed statement opening', store => {
     store.bankReconciliationDrafts[draftId].openingResolution = { amount: 8292.70, reason: 'Preserve existing reviewed opening' };
   }],
@@ -166,7 +167,7 @@ for (const [name, setup] of [
   const h = harness(before), result = await h.upload();
   assert.equal(h.parses, 1, 'same file hash must not silently reopen stale parsed amounts');
   assert.equal(result.success, false);
-  assert.match(result.error, /could not be combined safely/);
+  assert.match(result.error, expectedError || /could not be combined safely/);
   assert.equal(h.saves.length, 2, 'fresh candidate is created and safely cleaned up, never committed over old evidence');
   const staged = Object.values(h.saves[0].bankReconciliationDrafts).find(draft => draft.id !== draftId);
   assert.ok(staged); assert.equal(staged.transactions[9].debit, 490);
