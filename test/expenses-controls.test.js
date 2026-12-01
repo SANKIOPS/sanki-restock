@@ -2615,8 +2615,12 @@ test('ICICI 0992 reconciliation requires and persists the Sewak Park reporting p
   const wrongAccount=invoke('POST','/api/expenses/bank-statements/personal-historical-bulk',{role:'owner',body:{draftId:'BRD-NON-HOTEL-INCOME',rowIds:['bank-0'],direction:'credit',creditKind:'sewak_park_hotel_income'}});
   assert.equal(wrongAccount.status,400);assert.match(wrongAccount.body.error,/only in ICICI Bank 0992/i);
 
-  const income=invoke('POST','/api/expenses/bank-statements/create-incoming',{role:'owner',body:{draftId:'BRD-HOTEL-INCOME',rowId:'bank-0',sourceKind:'external',source:'Sewak Park guest',receiptType:'hotel_income',category:'Sewak Park Hotel Income',note:'Verified hotel income'}});
+  const hotelIncomeBody={draftId:'BRD-HOTEL-INCOME',rowId:'bank-0',sourceKind:'external',source:'Sewak Park guest',receiptType:'hotel_income',category:'Sewak Park Hotel Income',note:'Verified hotel income'};
+  const otherAdmin=invoke('POST','/api/expenses/bank-statements/create-incoming',{role:'admin',username:'other-admin',permissions:{personalAccounting:true},body:hotelIncomeBody});
+  assert.equal(otherAdmin.status,403,'ordinary admins do not inherit Prashant’s verified-income authority');
+  const income=invoke('POST','/api/expenses/bank-statements/create-incoming',{role:'admin',username:'prashant',permissions:{personalAccounting:true},body:hotelIncomeBody});
   assert.equal(income.status,200,JSON.stringify(income.body));
+  assert.equal(income.body.receipt.createdBy,'prashant');
   assert.deepEqual([income.body.receipt.reportingUnit,income.body.receipt.reportingTreatment,income.body.receipt.hotelName,income.body.receipt.hotelLocation,income.body.receipt.incomeSource],['SEWAK_PARK_HOTEL','operating_income','Sewak Park Hotel','Sewak Park','hotel_business']);
   assert.deepEqual([income.body.rows.find(row=>row.id==='bank-0').resolution.reportingUnit,income.body.rows.find(row=>row.id==='bank-0').resolution.reportingTreatment],['SEWAK_PARK_HOTEL','operating_income']);
 });

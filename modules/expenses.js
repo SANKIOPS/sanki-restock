@@ -7459,7 +7459,8 @@ router.post('/api/expenses/bank-statements/create-incoming',(req,res)=>{
     if(row.status!=='missing_in_app')return res.status(400).json({success:false,error:'Choose an incoming bank transaction that is missing in the app.'});
     if((draft.resolutions||{})[b.rowId])return res.status(409).json({success:false,error:'This incoming bank transaction has already been recorded.'});
     const source=String(b.source||'').trim(),receiptType=String(b.receiptType||'other_income').trim(),category=receiptType===expenseLoans.TYPE?expenseLoans.CATEGORY:String(b.category||'').trim();
-    if(!isOwner(req)&&!(['bank_interest',expenseLoans.TYPE].includes(receiptType)&&canApprove(req)))return res.status(403).json({success:false,error:'Only the Owner can classify external income. Accounting approvers may record verified bank interest or repayable loans.'});
+    const prashantVerifiedIncome=isPrashant(req)&&canApprove(req);
+    if(!isOwner(req)&&!prashantVerifiedIncome&&!(['bank_interest',expenseLoans.TYPE].includes(receiptType)&&canApprove(req)))return res.status(403).json({success:false,error:'Only the Owner or Prashant can classify verified external income. Other accounting approvers may record verified bank interest or repayable loans.'});
     if(!source)return res.status(400).json({success:false,error:'Enter the external person or company that sent the money.'});
     if(!RECEIPT_TYPES.includes(receiptType))return res.status(400).json({success:false,error:'Choose a valid receipt type.'});
     if(!RECEIPT_CATEGORIES.includes(category))return res.status(400).json({success:false,error:'Choose a valid income category.'});
