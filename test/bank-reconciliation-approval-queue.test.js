@@ -390,11 +390,17 @@ test('an offsetting first-row direction normalization does not hide exact late c
 test('a queued next period does not request the earlier pending period ledger rows again', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = { ...draft('BRD-PERSONAL-PRIOR-OWNERSHIP', nature, account, '2098-11-30', '2098-11-30'),
-    transactions: [{ date: '2098-11-30', description: 'AJAY KUMAR payment OLD-CUTOFF-200', reference: 'OLD-CUTOFF-200', debit: 0, credit: 200, balance: 23923.73 }],
-    summary: { from: '2098-11-30', to: '2098-11-30', openingBalance: 23723.73, closingBalance: 23923.73,
-      totalDebits: 0, totalCredits: 200, validated: true } };
+    transactions: [
+      { date: '2098-11-30', description: 'Unrelated bank narration', reference: 'OLD-CUTOFF-219', debit: 219, credit: 0, balance: 23723.73 },
+      { date: '2098-11-30', description: 'AJAY KUMAR payment OLD-CUTOFF-200', reference: 'OLD-CUTOFF-200', debit: 0, credit: 200, balance: 23923.73 }
+    ],
+    summary: { from: '2098-11-30', to: '2098-11-30', openingBalance: 23942.73, closingBalance: 23923.73,
+      totalDebits: 219, totalCredits: 200, validated: true } };
   const store = Object.assign(clone(baseline), {
-    expenses: {}, receipts: [{ id: 'REC-PRIOR-CUTOFF', nature, account, date: '2098-11-30', amount: 200,
+    expenses: { 'EX-PRIOR-CUTOFF': { id: 'EX-PRIOR-CUTOFF', nature, account, date: '2098-11-30', amount: 219,
+      requestedAmount: 219, paidAmount: 219, status: 'paid', approvedAt: '2098-11-30T08:00:00.000Z', vendor: 'Different supplier',
+      particulars: 'Different purchase description', ledger: 'Food & Drinks Expense', payments: [{ id: 'PAY-001', date: '2098-11-30', amount: 219, account }] } },
+    receipts: [{ id: 'REC-PRIOR-CUTOFF', nature, account, date: '2098-11-30', amount: 200,
       source: 'AJAY KUMAR payment OLD-CUTOFF-200', bankReference: 'OLD-CUTOFF-200' }], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
     vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [], bankStatements: {},
     bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationDrafts: { [earlier.id]: earlier },
@@ -408,6 +414,7 @@ test('a queued next period does not request the earlier pending period ledger ro
   const csv = path.join(tempDir, 'personal-0992-prior-owned-ledger.csv');
   fs.writeFileSync(csv, [
     'Date,Narration,Reference,Debit,Credit,Balance',
+    '2098-11-30,Unrelated bank narration,OLD-CUTOFF-219,219,,23723.73',
     '2098-11-30,AJAY KUMAR payment OLD-CUTOFF-200,OLD-CUTOFF-200,,200,23923.73',
     '2098-11-30,Late bank debit,LATE-250,250,,23673.73',
     '2098-12-01,New receipts,NEW-2400,,2400,26073.73'
@@ -416,6 +423,7 @@ test('a queued next period does not request the earlier pending period ledger ro
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.rows.some(row=>row.app&&row.app.id==='REC-PRIOR-CUTOFF'), false, 'the earlier period keeps its ledger counterpart');
+  assert.equal(uploaded.rows.some(row=>row.app&&row.app.id==='EX-PRIOR-CUTOFF/PAY-001'), false, 'an earlier unique automatic match remains with the waiting period even without matching narration');
   assert.equal(uploaded.summary.missing_in_bank||0, 0);
   assert.equal(uploaded.summary.missing_in_app, 2, 'only the genuinely late cutoff debit and next-day credit remain');
 });
