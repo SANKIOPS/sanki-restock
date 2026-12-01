@@ -180,7 +180,7 @@
     th,td { padding:5px 7px!important; }
     th { font-size:10px!important; }
     .expense-ledger-shell { overflow-x:auto; border:1px solid #d6ded4; border-radius:8px; background:#fbf8ef; }
-    .expense-ledger-head,.expense-ledger-card > summary { display:grid; grid-template-columns:118px 72px minmax(160px,1.55fr) minmax(112px,.9fr) minmax(130px,1fr) minmax(150px,1.25fr) 86px 104px; gap:0; min-width:1010px; align-items:stretch; }
+    .expense-ledger-head,.expense-ledger-card > summary { display:grid; grid-template-columns:118px 84px minmax(160px,1.55fr) minmax(112px,.9fr) minmax(130px,1fr) minmax(150px,1.25fr) 94px 104px; gap:0; min-width:1030px; align-items:stretch; }
     .expense-ledger-head { background:#006b4f; color:#fff; font-size:10px; font-weight:800; letter-spacing:.55px; text-transform:uppercase; }
     .expense-ledger-head > span { padding:9px 8px; display:flex; align-items:center; }
     .expense-ledger-head > span:last-child { justify-content:flex-end; }
@@ -197,9 +197,10 @@
     .expense-ledger-sub { margin-top:2px; color:#68776f; font-size:9.5px; font-weight:500; }
     .expense-ledger-amount { align-items:flex-end; font-size:13px; white-space:nowrap; font-variant-numeric:tabular-nums; }
     .expense-ledger-status { align-items:flex-start; }
+    .expense-ledger-status .badge,.expense-ledger-cell > .tag { white-space:nowrap; }
     .expense-ledger-toggle { display:inline-block; margin-left:4px; color:#006b4f; font-size:14px; font-weight:900; transform:rotate(90deg); transition:transform .15s ease; }
     .expense-ledger-card[open] .expense-ledger-toggle { transform:rotate(-90deg); }
-    .expense-ledger-card > .claim-detail { min-width:1010px; padding:10px 12px 12px; border-top:1px solid #cbd8ce; background:#fffdf7; color:#4f635b; }
+    .expense-ledger-card > .claim-detail { min-width:1030px; padding:10px 12px 12px; border-top:1px solid #cbd8ce; background:#fffdf7; color:#4f635b; }
     .expense-ledger-card > .claim-detail .claim-meta { padding:7px 8px; border:1px solid #e1e5da; border-radius:6px; background:#f8f7ef; }
     .expense-ledger-card > .claim-detail .expense-section { border-color:#dfe5dc; }
     .expense-ledger-card > .claim-detail .payment-entry { background:#fff; border-color:#dfe5dc; }
