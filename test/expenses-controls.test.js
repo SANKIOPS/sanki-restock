@@ -744,8 +744,9 @@ test('expense reference filter accepts partial numbers and compact rows are numb
   assert.ok(found.some(e=>e.id===created.id));
   const html=fs.readFileSync(path.join(__dirname,'..','public','expenses.html'),'utf8');
   assert.match(html,/Expense \/ bill no\./);
-  assert.match(html,/expenseCard\(e,i\+1\)/);
-  assert.match(html,/<b>#'\+\(vi\+1\)/);
+  assert.match(html,/expenseCard\(e,i\+1,\{compactLedger:true\}\)/);
+  assert.match(html,/expense-ledger-sub/);
+  assert.match(html,/rowNo\?'#'\+rowNo/);
 });
 
 test('bill remains mandatory at approval and payment proof is mandatory for cash', async () => {
@@ -1115,13 +1116,19 @@ test('expense deep links load only the selected record and normal lists are boun
   assert.match(server, /hasMore: totalCount > list\.length/);
 });
 
-test('expense history uses expandable compact rows for every role', () => {
+test('expense history uses an ivory and emerald table row with inline expandable evidence', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'expenses.html'), 'utf8');
   assert.match(html, /function expenseCard\(e,rowNo,options\)/);
-  assert.match(html, /<details class="claim-card"/);
-  assert.match(html, /<summary>/);
+  assert.match(html, /expense-ledger-shell/);
+  assert.match(html, /expense-ledger-head/);
+  assert.match(html, /Vendor \/ particulars/);
+  assert.match(html, />Group</);
+  assert.match(html, />Category</);
+  assert.match(html, /expense-ledger-card/);
+  assert.match(html, /function expenseLedgerSummary/);
   assert.match(html, /class="claim-detail"/);
-  assert.match(html, /d\.expenses\.map\(function\(e,i\)\{return expenseCard\(e,i\+1\);\}\)/);
+  assert.match(html, /d\.expenses\.map\(function\(e,i\)\{return expenseCard\(e,i\+1,\{compactLedger:true\}\);\}\)/);
+  assert.match(html, /Group: '\+esc\(e\.categoryGroup\|\|'Ungrouped'\)/);
   assert.match(html, /Payment history/);
 });
 

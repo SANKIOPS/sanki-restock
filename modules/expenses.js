@@ -3101,8 +3101,10 @@ function canEditExpenseMetadata(req,e) {
 }
 function decoratedEditableExpense(s,req,e,blockedReferences) {
   const refs=blockedReferences||unpayBlockedReferences(s),lock=expenseFinancialLock(s,e,{blockedReferences:refs});
+  const category=pickableLedgers(s,normalizedNature(e.nature)).find(item=>item.name===e.ledger);
   return expenseRefunds.decorateExpense(s,Object.assign({},e,{
     ...require('./expense-duplicate-links').decorate(s,req,e,canManageRestrictedExpense),
+    categoryGroup:e.categoryGroup||category&&category.group||'',
     canEditMetadata:!!s.expenses[e.id]&&canEditExpenseMetadata(req,e),
     canManageExpense:canApprove(req)&&canApproveExpenseNature(req,e),
     financialFieldsLocked:lock.locked,financialLockReason:lock.reason,
