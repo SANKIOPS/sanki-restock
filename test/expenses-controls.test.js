@@ -450,6 +450,8 @@ test('historical PERSONAL bulk controls expose the five credit choices and appro
   const html=fs.readFileSync(path.join(__dirname,'..','public','expenses.html'),'utf8');
   ['Sewak Park Hotel income','Rental income','Personal income','Transfer from other account','Home received','Other personal received'].forEach(label=>assert.match(html,new RegExp(label)));
   assert.match(html,/personal-historical-bulk/);assert.match(html,/0993, 0992 and 7883/);assert.match(html,/cfg&&cfg\.canManagePersonalAccounting&&\(bankNature==='PERSONAL'\|\|bankEntityTaggingActive\(\)\)/);assert.match(html,/Suggested groups:/);assert.match(html,/Possible:/);assert.match(html,/Confirm or correct the suggested vendor/);
+  ['personalSelectAllDebits','personalSelectAllCredits','personalHistoricalDebits','personalHistoricalCredits'].forEach(id=>assert.match(html,new RegExp('<button type="button"[^>]+id="'+id+'"')));
+  assert.match(html,/personalSelectAllCredits'\)\.onclick=function\(event\)\{if\(event\)event\.preventDefault\(\)/);
 });
 
 test('Prashant personal funding is linked to repayments without creating income or an expense',()=>{

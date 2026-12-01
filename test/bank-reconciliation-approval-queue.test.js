@@ -303,3 +303,43 @@ test('a revised cutoff balance saves the uncovered period for review without alt
   assert.deepEqual(saved.bankReconciliationApprovals.PROTECTED, store.bankReconciliationApprovals.PROTECTED);
   assert.deepEqual(saved.bankStatements, {});
 });
+
+test('an exact late bank row at the protected cutoff is carried forward once instead of becoming an opening difference', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0992';
+  const earlier = { ...draft('BRD-PERSONAL-LATE-CUTOFF-ROW', nature, account, '2098-08-30', '2098-11-30'),
+    transactions: [{ date: '2098-08-30', description: 'Opening receipt', reference: 'OLD-001', debit: 0, credit: 23923.73, balance: 23923.73 }],
+    summary: { from: '2098-08-30', to: '2098-11-30', openingBalance: 0, closingBalance: 23923.73,
+      totalDebits: 0, totalCredits: 23923.73, validated: true } };
+  const store = Object.assign(clone(baseline), {
+    expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
+    vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [], bankStatements: {},
+    bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationDrafts: { [earlier.id]: earlier },
+    bankReconciliationApprovals: { LATE: { id: 'LATE', draftId: earlier.id, nature, account,
+      from: '2098-08-30', to: '2098-11-30', status: 'pending', requestedBy: reviewer.username,
+      requestedAt: '2098-11-30T12:00:00.000Z' } },
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0
+  });
+  write(store);
+  const csv = path.join(tempDir, 'personal-0992-late-cutoff-row.csv');
+  fs.writeFileSync(csv, [
+    'Date,Narration,Reference,Debit,Credit,Balance',
+    '2098-08-30,Opening receipt,OLD-001,,23923.73,23923.73',
+    '2098-11-30,Late bank debit,LATE-250,250,,23673.73',
+    '2098-12-01,New receipts,NEW-2400,,2400,26073.73'
+  ].join('\n') + '\n');
+  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-late-cutoff-row.csv',
+    account, nature, username: reviewer.username, device: 'Web' });
+  assert.equal(uploaded.success, true, JSON.stringify(uploaded));
+  assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'late_cutoff_bank_rows');
+  assert.equal(uploaded.cumulativeStatementTrim.lateCutoffRows, 1);
+  assert.equal(uploaded.pendingCutoffConflict, null);
+  const saved = read(), queued = saved.bankReconciliationDrafts[uploaded.draft.id];
+  assert.deepEqual(saved.bankReconciliationDrafts[earlier.id], earlier, 'the submitted reconciliation stays immutable');
+  assert.deepEqual(queued.transactions.map(row=>[row.date,row.reference,row.debit,row.credit]), [
+    ['2098-11-30','LATE-250',250,0], ['2098-12-01','NEW-2400',0,2400]
+  ]);
+  assert.deepEqual({opening:queued.summary.openingBalance,debits:queued.summary.totalDebits,credits:queued.summary.totalCredits,closing:queued.summary.closingBalance},
+    {opening:23923.73,debits:250,credits:2400,closing:26073.73});
+  assert.equal(uploaded.reconciliationConflicts.some(conflict=>conflict.type==='pending_cutoff_balance_conflict'), false);
+});
