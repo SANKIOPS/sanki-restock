@@ -5987,7 +5987,14 @@ function resolutionLinkedAppIds(resolution){
   return ['accept_match','link_existing','opening_vendor_payable_split','split_allocation','link_multiple_bank_entries','create_transfer','create_receipt','create_expense','create_loan_repayment'].includes(resolution.action)&&resolution.appId?[resolution.appId]:[];
 }
 function otherDraftClaimedAppIds(s,draft,movements){
-  const ids=new Set();Object.values(s.bankReconciliationDrafts||{}).filter(x=>x.id!==draft.id&&x.account===draft.account&&(isSharedBankReconciliationAccount(draft.account)||normalizedNature(x.nature)===normalizedNature(draft.nature))).forEach(other=>Object.values(other.resolutions||{}).forEach(r=>resolutionLinkedAppIds(r).forEach(id=>{ids.add(id);const movement=(movements||[]).find(x=>x.id===id||(x.sourceIds||[]).includes(id));if(movement){ids.add(movement.id);(movement.sourceIds||[]).forEach(sourceId=>ids.add(sourceId));}})));return ids;
+  const ids=new Set(),queued=new Set(draft.queuedAfterApprovalDraftIds||[]),addMovement=movement=>{if(!movement)return;ids.add(movement.id);(movement.sourceIds||[]).forEach(sourceId=>ids.add(sourceId));};Object.values(s.bankReconciliationDrafts||{}).filter(x=>x.id!==draft.id&&x.account===draft.account&&(isSharedBankReconciliationAccount(draft.account)||normalizedNature(x.nature)===normalizedNature(draft.nature))).forEach(other=>{
+    Object.values(other.resolutions||{}).forEach(r=>resolutionLinkedAppIds(r).forEach(id=>{ids.add(id);addMovement((movements||[]).find(x=>x.id===id||(x.sourceIds||[]).includes(id)));}));
+    // A next-period workspace can start on the same cutoff date because the
+    // bank later exposed additional rows.  Ledger counterparts of rows owned
+    // by the waiting draft must remain there even when they were exact
+    // automatic matches and therefore had no explicit resolution object.
+    if(!queued.has(other.id))return;const used=new Set();(other.transactions||[]).forEach(bank=>{const candidates=(movements||[]).map((movement,index)=>({movement,index})).filter(item=>!used.has(item.index)&&String(item.movement&&item.movement.date||'')===String(bank&&bank.date||'')&&(num(item.movement&&item.movement.debit)>0)===(num(bank&&bank.debit)>0)&&(num(item.movement&&item.movement.credit)>0)===(num(bank&&bank.credit)>0)&&Math.abs(num(item.movement&&item.movement.debit)+num(item.movement&&item.movement.credit)-num(bank&&bank.debit)-num(bank&&bank.credit))<=.01&&reconciliationIdentityMatches(bank,item.movement));if(candidates.length!==1)return;used.add(candidates[0].index);addMovement(candidates[0].movement);});
+  });return ids;
 }
 function reconciliationDecisionConflicts(draft,movements){
   const claims=new Map(),conflicts=[];
@@ -6391,7 +6398,7 @@ function draftReconciliationBase(s,draft,options={}){
   // A retried/saved decision can already have a posted principal or fee. Exact
   // origin/bank-row evidence consumes it for matching and staging, not money.
   rows.forEach(row=>{if(!row.bank)return;postedForRow(row).forEach(movement=>{const index=appIndexForId(movement.id);if(index>=0)used.add(index);});});
-  app.forEach((a,i)=>{if(!used.has(i)){const id='app-'+i;rows.push({id,status:'missing_in_bank',app:a,resolution:draft.resolutions&&draft.resolutions[id]});}});
+  app.forEach((a,i)=>{if(!used.has(i)&&![a.id].concat(a.sourceIds||[]).some(id=>foreignClaims.has(id))){const id='app-'+i;rows.push({id,status:'missing_in_bank',app:a,resolution:draft.resolutions&&draft.resolutions[id]});}});
   gokwikPlan.items.forEach(item=>{
     const row=rows.find(x=>x.id===item.rowId);if(!row||row.status==='already_reconciled')return;
     Object.assign(row,{status:'matched',app:item.app,gokwikSettlementId:item.batch.id,matchExplanation:'Exact GoKwik report / 0437 date, UTR and net credit. Charges and transfer will post only with Owner bank finalization.',confidenceLabel:'exact'});
