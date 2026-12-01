@@ -10,7 +10,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sanki-bank-approval-queue
 process.env.DATA_PATH = path.join(tempDir, 'data.json');
 const expenseFile = path.join(tempDir, 'expenses.json');
 fs.writeFileSync(expenseFile, '{}');
-const { router, createBankReconciliationDraft } = require('../modules/expenses');
+const { router, createBankReconciliationDraft, appendPendingBankReconciliationContinuations } = require('../modules/expenses');
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const read = () => JSON.parse(fs.readFileSync(expenseFile, 'utf8'));
@@ -130,9 +130,12 @@ test('the ledger screen explains the non-blocking approval queue', () => {
   assert.match(html, /No adjustment was created; final posting is blocked/);
 });
 
-test('a later personal-bank statement uploads as a separate draft while the previous period awaits approval', async () => {
+test('a later personal-bank statement extends the same draft and preserves its reviewed decisions', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = draft('BRD-PERSONAL-UPLOAD-EARLIER', nature, account, '2098-02-01', '2098-02-01');
+  earlier.transactions = [{ date: '2098-02-01', description: 'Reviewed receipt', reference: 'OLD-001', debit: 0, credit: 50, balance: 50 }];
+  earlier.summary = { from: '2098-02-01', to: '2098-02-01', openingBalance: 0, closingBalance: 50, totalDebits: 0, totalCredits: 50, validated: true };
+  earlier.resolutions = { 'bank-0': { action: 'exclude', reason: 'Reviewed before the next statement', remark: 'Reviewed before the next statement', by: reviewer.username, at: '2098-02-01T11:00:00.000Z' } };
   const store = Object.assign(clone(baseline), {
     expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
     vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [],
@@ -145,19 +148,45 @@ test('a later personal-bank statement uploads as a separate draft while the prev
   });
   write(store);
   const csv = path.join(tempDir, 'personal-0992-next-day.csv');
-  fs.writeFileSync(csv, 'Date,Narration,Reference,Debit,Credit,Balance\n2098-02-02,Next day receipt,NEXT-001,,100,100\n');
+  fs.writeFileSync(csv, 'Date,Narration,Reference,Debit,Credit,Balance\n2098-02-02,Next day receipt,NEXT-001,,100,150\n');
   const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-next-day.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
-  assert.equal(uploaded.separateFromPendingApproval, true);
-  assert.deepEqual(uploaded.waitingForDraftIds, [earlier.id]);
+  assert.equal(uploaded.extendedPendingApproval, true);
+  assert.equal(uploaded.merged, true);
   const saved = read(), ids = Object.keys(saved.bankReconciliationDrafts);
-  assert.equal(ids.length, 2);
-  assert.deepEqual(saved.bankReconciliationDrafts[earlier.id], earlier, 'the submitted period remains byte-for-byte unchanged');
-  assert.equal(saved.bankReconciliationApprovals['BRA-PERSONAL-UPLOAD'].status, 'pending');
-  assert.equal(saved.bankReconciliationDrafts[uploaded.draft.id].summary.from, '2098-02-02');
-  assert.equal(saved.bankReconciliationDrafts[uploaded.draft.id].summary.to, '2098-02-02');
+  assert.deepEqual(ids, [earlier.id]);
+  const combined = saved.bankReconciliationDrafts[earlier.id];
+  assert.equal(combined.summary.from, '2098-02-01');
+  assert.equal(combined.summary.to, '2098-02-02');
+  assert.equal(combined.summary.closingBalance, 150);
+  assert.deepEqual(combined.transactions.map(row => row.reference), ['OLD-001', 'NEXT-001']);
+  assert.deepEqual(combined.resolutions['bank-0'], earlier.resolutions['bank-0'], 'the reviewed earlier row keeps the same row ID and decision');
+  assert.equal(saved.bankReconciliationApprovals['BRA-PERSONAL-UPLOAD'].status, 'superseded');
+  assert.match(saved.bankReconciliationApprovals['BRA-PERSONAL-UPLOAD'].supersededReason, /extended with a later verified statement period/i);
   assert.deepEqual(saved.bankStatements, {}, 'uploading the next period does not post accounting');
+});
+
+test('an existing split 7883-style queue is migrated into one continuous reviewed draft', () => {
+  const nature = 'SAMAST', account = 'IndusInd Bank 7883';
+  const earlier = { ...draft('BRD-7883-EARLIER', nature, account, '2098-11-28', '2098-11-29'),
+    transactions: [{ date: '2098-11-29', description: 'Reviewed household transfer', reference: 'OLD-10000', debit: 10000, credit: 0, balance: 16051.45 }],
+    resolutions: { 'bank-0': { action: 'create_internal_transfer', reason: 'For household expenses', otherAccount: 'ICICI Bank 0993', by: reviewer.username, at: '2098-11-30T09:00:00.000Z' } },
+    summary: { from: '2098-11-28', to: '2098-11-29', openingBalance: 26051.45, closingBalance: 16051.45, totalDebits: 10000, totalCredits: 0, validated: true } };
+  const later = { ...draft('BRD-7883-LATER', nature, account, '2098-11-30', '2098-11-30'),
+    transactions: [
+      { date: '2098-11-30', description: 'Chopra paints', reference: 'NEW-210', debit: 210, credit: 0, balance: 15841.45 },
+      { date: '2098-11-30', description: 'Porter', reference: 'NEW-165', debit: 165, credit: 0, balance: 15676.45 }
+    ], summary: { from: '2098-11-30', to: '2098-11-30', openingBalance: 16051.45, closingBalance: 15676.45, totalDebits: 375, totalCredits: 0, validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [], bankStatements: {}, bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationDrafts: { [earlier.id]: earlier, [later.id]: later }, bankReconciliationApprovals: { APPROVAL: { id: 'APPROVAL', draftId: earlier.id, nature, account, from: '2098-11-28', to: '2098-11-29', status: 'pending', requestedBy: reviewer.username, requestedAt: '2098-11-30T10:00:00.000Z' } }, auditLog: [], auditSeq: 0 });
+  const combined = appendPendingBankReconciliationContinuations(state, earlier, [later], 'system');
+  assert.equal(combined.id, earlier.id);
+  assert.deepEqual(Object.keys(state.bankReconciliationDrafts), [earlier.id]);
+  assert.deepEqual(combined.transactions.map(row => row.reference), ['OLD-10000', 'NEW-210', 'NEW-165']);
+  assert.deepEqual(combined.resolutions['bank-0'], earlier.resolutions['bank-0']);
+  assert.deepEqual(combined.summary, { from: '2098-11-28', to: '2098-11-30', openingBalance: 26051.45, closingBalance: 15676.45, totalDebits: 10375, totalCredits: 0, validated: true });
+  assert.equal(state.bankReconciliationApprovals.APPROVAL.status, 'superseded');
+  assert.ok(state.auditLog.some(event => event.action === 'BANK_RECONCILIATION_PENDING_PERIOD_EXTENDED'));
 });
 
 test('a cumulative 0992 statement verifies the repeated history and keeps only the uncovered next-day rows', async () => {
@@ -190,15 +219,16 @@ test('a cumulative 0992 statement verifies the repeated history and keeps only t
   const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-cumulative.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
-  assert.equal(uploaded.separateFromPendingApproval, true);
+  assert.equal(uploaded.extendedPendingApproval, true);
+  assert.equal(uploaded.merged, true);
   assert.equal(uploaded.cumulativeStatementTrim.verifiedRepeatedRows, 2);
   assert.equal(uploaded.cumulativeStatementTrim.retainedRows, 1);
-  const saved = read(), queued = saved.bankReconciliationDrafts[uploaded.draft.id];
-  assert.deepEqual(saved.bankReconciliationDrafts[earlier.id], earlier, 'the approval evidence is not rewritten');
-  assert.equal(queued.transactions.length, 1);
-  assert.equal(queued.transactions[0].date, '2098-12-01');
-  assert.deepEqual(queued.summary, { from: '2098-12-01', to: '2098-12-01', openingBalance: 80,
-    closingBalance: 130, totalDebits: 0, totalCredits: 50, validated: true, format: 'CSV' });
+  const saved = read(), combined = saved.bankReconciliationDrafts[earlier.id];
+  assert.deepEqual(Object.keys(saved.bankReconciliationDrafts), [earlier.id]);
+  assert.deepEqual(combined.transactions.map(row => row.date), ['2098-08-30', '2098-11-30', '2098-12-01']);
+  assert.deepEqual(combined.summary, { from: '2098-08-30', to: '2098-12-01', openingBalance: 0,
+    closingBalance: 130, totalDebits: 20, totalCredits: 150, validated: true, format: 'CSV' });
+  assert.equal(saved.bankReconciliationApprovals['BRA-PERSONAL-CUMULATIVE'].status, 'superseded');
   assert.deepEqual(saved.bankStatements, {}, 'verified trimming still posts no accounting');
 });
 
@@ -229,8 +259,12 @@ test('a cumulative statement accepts bank narration and reference reformatting w
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'financials_and_running_balance');
-  assert.deepEqual(read().bankReconciliationDrafts[earlier.id], earlier, 'submitted evidence remains immutable');
-  assert.equal(read().bankReconciliationDrafts[uploaded.draft.id].transactions[0].date, '2098-12-01');
+  const saved = read(), combined = saved.bankReconciliationDrafts[earlier.id];
+  assert.deepEqual(Object.keys(saved.bankReconciliationDrafts), [earlier.id]);
+  assert.deepEqual(combined.transactions.map(row => row.date), ['2098-08-30', '2098-12-01']);
+  assert.equal(combined.transactions[0].description, earlier.transactions[0].description, 'the retained earlier evidence is not replaced by reformatted narration');
+  assert.equal(combined.summary.closingBalance, 150);
+  assert.equal(saved.bankReconciliationApprovals.REFORMATTED.status, 'superseded');
 });
 
 test('a cumulative statement may use a different historical window when its protected cutoff closing and next opening agree', async () => {
@@ -263,11 +297,12 @@ test('a cumulative statement may use a different historical window when its prot
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'cutoff_closing_continuity');
-  assert.deepEqual(read().bankReconciliationDrafts[earlier.id], earlier, 'the waiting approval remains immutable');
-  const queued = read().bankReconciliationDrafts[uploaded.draft.id];
-  assert.deepEqual(queued.transactions.map(row => row.date), ['2098-12-01']);
-  assert.equal(queued.summary.openingBalance, 80);
-  assert.equal(queued.summary.closingBalance, 130);
+  const saved = read(), combined = saved.bankReconciliationDrafts[earlier.id];
+  assert.deepEqual(Object.keys(saved.bankReconciliationDrafts), [earlier.id]);
+  assert.deepEqual(combined.transactions.map(row => row.date), ['2098-08-30', '2098-11-30', '2098-12-01']);
+  assert.equal(combined.summary.openingBalance, 0);
+  assert.equal(combined.summary.closingBalance, 130);
+  assert.equal(saved.bankReconciliationApprovals.CUTOFF.status, 'superseded');
 });
 
 test('a revised cutoff balance saves the uncovered period for review without altering the pending approval', async () => {
@@ -340,13 +375,14 @@ test('an exact late bank row at the protected cutoff is carried forward once ins
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'late_cutoff_bank_rows');
   assert.equal(uploaded.cumulativeStatementTrim.lateCutoffRows, 1);
   assert.equal(uploaded.pendingCutoffConflict, null);
-  const saved = read(), queued = saved.bankReconciliationDrafts[uploaded.draft.id];
-  assert.deepEqual(saved.bankReconciliationDrafts[earlier.id], earlier, 'the submitted reconciliation stays immutable');
-  assert.deepEqual(queued.transactions.map(row=>[row.date,row.reference,row.debit,row.credit]), [
-    ['2098-11-30','LATE-250',250,0], ['2098-12-01','NEW-2400',0,2400]
+  const saved = read(), combined = saved.bankReconciliationDrafts[earlier.id];
+  assert.deepEqual(Object.keys(saved.bankReconciliationDrafts), [earlier.id]);
+  assert.deepEqual(combined.transactions.map(row=>[row.date,row.reference,row.debit,row.credit]), [
+    ['2098-08-30','OLD-001',0,23923.73], ['2098-11-30','LATE-250',250,0], ['2098-12-01','NEW-2400',0,2400]
   ]);
-  assert.deepEqual({opening:queued.summary.openingBalance,debits:queued.summary.totalDebits,credits:queued.summary.totalCredits,closing:queued.summary.closingBalance},
-    {opening:23923.73,debits:250,credits:2400,closing:26073.73});
+  assert.deepEqual({opening:combined.summary.openingBalance,debits:combined.summary.totalDebits,credits:combined.summary.totalCredits,closing:combined.summary.closingBalance},
+    {opening:0,debits:250,credits:26323.73,closing:26073.73});
+  assert.equal(saved.bankReconciliationApprovals.LATE.status, 'superseded');
   assert.equal(uploaded.reconciliationConflicts.some(conflict=>conflict.type==='pending_cutoff_balance_conflict'), false);
 });
 
@@ -385,12 +421,13 @@ test('an offsetting first-row direction normalization does not hide exact late c
   assert.equal(uploaded.cumulativeStatementTrim.lateCutoffRows, 1);
   assert.deepEqual(uploaded.cumulativeStatementTrim.cutoffBoundaryNormalization, { reference: 'boundary1000', date: '2098-09-01', amount: 1000,
     priorOpening: 23743.03, latestOpening: 25743.03, balance: 24743.03 });
-  const queued = read().bankReconciliationDrafts[uploaded.draft.id];
-  assert.deepEqual(queued.transactions.map(row=>[row.date,row.reference,row.debit,row.credit]), [
+  const combined = read().bankReconciliationDrafts[earlier.id];
+  assert.deepEqual(combined.transactions.map(row=>[row.date,row.reference,row.debit,row.credit]), [
+    ['2098-09-01','BOUNDARY-1000',0,1000], ['2098-11-30','EXISTING-819',819.30,0],
     ['2098-11-30','LATE-250',250,0], ['2098-12-01','NEW-2400',0,2400]
   ]);
-  assert.deepEqual({opening:queued.summary.openingBalance,debits:queued.summary.totalDebits,credits:queued.summary.totalCredits,closing:queued.summary.closingBalance},
-    {opening:23923.73,debits:250,credits:2400,closing:26073.73});
+  assert.deepEqual({opening:combined.summary.openingBalance,debits:combined.summary.totalDebits,credits:combined.summary.totalCredits,closing:combined.summary.closingBalance},
+    {opening:23743.03,debits:1069.30,credits:3400,closing:26073.73});
 });
 
 test('a queued next period does not request the earlier pending period ledger rows again', async () => {
@@ -428,8 +465,8 @@ test('a queued next period does not request the earlier pending period ledger ro
   const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-prior-owned-ledger.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
-  assert.equal(uploaded.rows.some(row=>row.app&&row.app.id==='REC-PRIOR-CUTOFF'), false, 'the earlier period keeps its ledger counterpart');
-  assert.equal(uploaded.rows.some(row=>row.app&&row.app.id==='EX-PRIOR-CUTOFF/PAY-001'), false, 'an earlier unique automatic match remains with the waiting period even without matching narration');
+  assert.equal(uploaded.rows.filter(row=>row.app&&row.app.id==='REC-PRIOR-CUTOFF').length, 1, 'the earlier receipt remains matched once inside the combined reconciliation');
+  assert.equal(uploaded.rows.filter(row=>row.app&&row.app.id==='EX-PRIOR-CUTOFF/PAY-001').length, 1, 'the earlier unique automatic match remains present once inside the combined reconciliation');
   assert.equal(uploaded.summary.missing_in_bank||0, 0);
   assert.equal(uploaded.summary.missing_in_app, 2, 'only the genuinely late cutoff debit and next-day credit remain');
 });
