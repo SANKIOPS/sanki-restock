@@ -56,6 +56,7 @@ function click(h, id) { const node = h.context.el(id); return node.listeners.cli
 
 test('only reconciliation expense entity becomes an authorized selector; incoming transfer has one account picker', () => {
   assert.match(page, /<select id="beNature"/); assert.doesNotMatch(page, /<(?:input|select)[^>]*id="biFromNature"/);
+  assert.match(page, /<select id="beVendorSourceNature"><option value="PERSONAL">PERSONAL<\/option><option value="SAMAST">SAMAST<\/option><option value="SANKI">SANKI<\/option><\/select>/);
   assert.match(page, /<select id="biFromAccount"/); assert.match(page, /id="beDate"[^>]*readonly/); assert.match(page, /id="beAmount"[^>]*readonly/);
   assert.doesNotMatch(page, /<select id="tr_(?:from|to)_nature"/); assert.match(page, /<select id="tr_from"/); assert.match(page, /<select id="tr_to"/);
 });
@@ -77,11 +78,12 @@ test('switching expense entity clears its stale category without discarding the 
 test('expense save validates and uploads the selected entity and snapshots its payload during upload', async () => {
   let release; const h = harness({ uploadFile(input, nature) { h.uploads.push(nature); return new Promise(resolve => { release = resolve; }); } });
   h.expense(); h.context.openBankExpense('bank-1');
-  fields(h, { f_nature: 'SANKI', beNature: 'SAMAST', beLedger: 'SAMAST Category', beVendor: 'Selected Vendor', beParticulars: 'Selected particulars', beRemark: 'Bank verified expense', beBill: 'printed', bePaymentType: 'UPI' }); h.context.el('beBillPhoto').files = [{}];
+  fields(h, { f_nature: 'SANKI', beNature: 'SAMAST', beVendorSourceNature: 'SAMAST', beLedger: 'SAMAST Category', beVendor: 'Selected Vendor', beParticulars: 'Selected particulars', beRemark: 'Bank verified expense', beBill: 'printed', bePaymentType: 'UPI' }); h.context.el('beBillPhoto').files = [{}];
   click(h, 'beSave'); assert.deepEqual(h.uploads, ['SAMAST']); assert.equal(h.nodes.beNature.disabled, true);
   click(h, 'beSave'); assert.deepEqual(h.uploads, ['SAMAST'], 'a second click cannot queue another bill/payment');
   fields(h, { beNature: 'SANKI', beVendor: 'Changed after click', beLedger: 'SANKI Category' }); release('/synthetic-proof.jpg'); await flush();
   assert.equal(h.calls.length, 1); assert.equal(h.calls[0].body.nature, 'SAMAST'); assert.equal(h.calls[0].body.vendor, 'Selected Vendor'); assert.equal(h.calls[0].body.ledger, 'SAMAST Category');
+  assert.equal(h.calls[0].body.vendorSourceNature, 'SAMAST');
   assert.equal(h.calls[0].body.rowId, 'bank-1'); assert.equal(h.calls[0].body.draftId, 'TEST-DRAFT'); assert.equal(h.nodes.beNature.disabled, false);
 });
 test('an unauthorized or stale category cannot upload a bill or send a create-expense request', () => {
@@ -203,7 +205,7 @@ test('changing incoming source clears a stale salary advance and refreshes its c
 });
 test('Counter Cash shortcut still selects the encoded cash source and records no transaction merely by opening', () => {
   const h = harness(); h.incoming(); h.context.bankReconView.rows[0].bank = { date: '2098-06-01', debit: 0, credit: 100, reference: 'CASH-DEPOSIT', description: 'Cash deposit' };
-  h.run(line('window.openBankIncoming=function')); h.run(line('window.openCounterCashBankTransfer=function')); h.context.openCounterCashBankTransfer('bank-1');
+  h.run(section('    window.openBankIncoming=function(rowId){', "    el('biSourceKind').addEventListener")); h.run(line('window.openCounterCashBankTransfer=function')); h.context.openCounterCashBankTransfer('bank-1');
   assert.equal(h.nodes.biFromAccount.value, 'SANKI|Counter Cash'); assert.equal(h.nodes.biClassification.value, 'internal_transfer'); assert.equal(h.nodes.biSourceKind.value, 'internal'); assert.equal(h.calls.length, 0);
   assert.ok(!h.nodes.biFromNature);
 });
