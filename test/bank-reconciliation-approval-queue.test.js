@@ -194,7 +194,38 @@ test('a cumulative 0992 statement verifies the repeated history and keeps only t
   assert.deepEqual(saved.bankStatements, {}, 'verified trimming still posts no accounting');
 });
 
-test('a cumulative statement with changed repeated history is rejected without altering the pending approval', async () => {
+test('a cumulative statement accepts bank narration and reference reformatting when every financial fact and running balance agrees', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0992';
+  const earlier = { ...draft('BRD-PERSONAL-CUMULATIVE-REFORMATTED', nature, account, '2098-08-30', '2098-11-30'),
+    transactions: [{ date: '2098-08-30', description: 'Opening receipt', reference: 'OLD-001', debit: 0, credit: 100, balance: 100 }],
+    summary: { from: '2098-08-30', to: '2098-11-30', openingBalance: 0, closingBalance: 100,
+      totalDebits: 0, totalCredits: 100, validated: true } };
+  const store = Object.assign(clone(baseline), {
+    expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
+    vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [], bankStatements: {},
+    bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationDrafts: { [earlier.id]: earlier },
+    bankReconciliationApprovals: { REFORMATTED: { id: 'REFORMATTED', draftId: earlier.id, nature, account,
+      from: '2098-08-30', to: '2098-11-30', status: 'pending', requestedBy: reviewer.username,
+      requestedAt: '2098-11-30T12:00:00.000Z' } },
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0
+  });
+  write(store);
+  const csv = path.join(tempDir, 'personal-0992-reformatted-history.csv');
+  fs.writeFileSync(csv, [
+    'Date,Narration,Reference,Debit,Credit,Balance',
+    '2098-08-30,Refreshed cumulative statement wording,REFRESHED-REFERENCE,,100,100',
+    '2098-12-01,New receipt,NEW-001,,50,150'
+  ].join('\n') + '\n');
+  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-reformatted-history.csv',
+    account, nature, username: reviewer.username, device: 'Web' });
+  assert.equal(uploaded.success, true, JSON.stringify(uploaded));
+  assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'financials_and_running_balance');
+  assert.deepEqual(read().bankReconciliationDrafts[earlier.id], earlier, 'submitted evidence remains immutable');
+  assert.equal(read().bankReconciliationDrafts[uploaded.draft.id].transactions[0].date, '2098-12-01');
+});
+
+test('a cumulative statement with changed repeated money is rejected without altering the pending approval', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = { ...draft('BRD-PERSONAL-CUMULATIVE-PROTECTED', nature, account, '2098-08-30', '2098-11-30'),
     transactions: [{ date: '2098-08-30', description: 'Opening receipt', reference: 'OLD-001', debit: 0, credit: 100, balance: 100 }],
@@ -214,13 +245,13 @@ test('a cumulative statement with changed repeated history is rejected without a
   const csv = path.join(tempDir, 'personal-0992-changed-history.csv');
   fs.writeFileSync(csv, [
     'Date,Narration,Reference,Debit,Credit,Balance',
-    '2098-08-30,Changed historical receipt,OLD-001,,100,100',
-    '2098-12-01,New receipt,NEW-001,,50,150'
+    '2098-08-30,Opening receipt,OLD-001,,99,99',
+    '2098-12-01,New receipt,NEW-001,,50,149'
   ].join('\n') + '\n');
   const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-changed-history.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, false);
-  assert.match(uploaded.error, /does not exactly match/);
+  assert.match(uploaded.error, /different dates, debit\/credit amounts, or running balances/);
   const saved = read();
   assert.deepEqual(saved.bankReconciliationDrafts, { [earlier.id]: earlier });
   assert.deepEqual(saved.bankReconciliationApprovals.PROTECTED, store.bankReconciliationApprovals.PROTECTED);

@@ -5852,6 +5852,7 @@ function reconciliationReference(value){return String(value||'').toLowerCase().r
 function reconciliationBankSignature(row){const ref=reconciliationReference(row&&row.reference),description=String(row&&row.description||'').toLowerCase().replace(/\s+/g,' ').trim();return[String(row&&row.date||''),num(row&&row.debit).toFixed(2),num(row&&row.credit).toFixed(2),ref||description].join('|');}
 function reconciliationBankStrongSignature(row){return[String(row&&row.date||''),num(row&&row.debit).toFixed(2),num(row&&row.credit).toFixed(2),reconciliationReference(row&&row.reference),String(row&&row.description||'').toLowerCase().replace(/\s+/g,' ').trim(),row&&row.balance!=null&&Number.isFinite(Number(row.balance))?num(row.balance).toFixed(2):''].join('|');}
 function reconciliationBankReferenceSignature(row){return[String(row&&row.date||''),num(row&&row.debit).toFixed(2),num(row&&row.credit).toFixed(2),reconciliationReference(row&&row.reference),row&&row.balance!=null&&Number.isFinite(Number(row.balance))?num(row.balance).toFixed(2):''].join('|');}
+function reconciliationBankFinancialSignature(row){return[String(row&&row.date||''),num(row&&row.debit).toFixed(2),num(row&&row.credit).toFixed(2),row&&row.balance!=null&&Number.isFinite(Number(row.balance))?num(row.balance).toFixed(2):''].join('|');}
 function reconciliationLegacyPriorCanMatch(prior,incoming){
   const priorDescription=String(prior&&prior.description||'').toLowerCase().replace(/\s+/g,' ').trim(),hasPriorBalance=prior&&prior.balance!=null&&prior.balance!==''&&Number.isFinite(Number(prior.balance));
   if(priorDescription&&hasPriorBalance)return false;
@@ -6701,19 +6702,32 @@ const createSingleBankReconciliationDraft=createBankReconciliationDraft;
 function removeUncommittedBankDraft(s,draft){
   if(!draft)return;const sourceFiles=new Set([draft.temporaryFile,...(draft.sourceStatements||[]).map(source=>source&&source.temporaryFile)].filter(Boolean));sourceFiles.forEach(value=>{const file=reconciliationFile(STATEMENT_DRAFT_DIR,value);if(file)try{if(fs.existsSync(file))fs.unlinkSync(file);}catch{}});s.paytmSettlements=(s.paytmSettlements||[]).filter(x=>!(x.provisional&&x.reconciliationDraft===draft.id));Object.entries(s.bankDateOverrides||{}).forEach(([id,value])=>{if(value&&value.provisional&&value.reconciliationDraft===draft.id)delete s.bankDateOverrides[id];});Object.entries(s.bankReconciliationLinks||{}).forEach(([id,value])=>{if(value&&value.provisional&&value.reconciliationDraft===draft.id)delete s.bankReconciliationLinks[id];});Object.entries(s.bankReconciliationApprovals||{}).forEach(([id,value])=>{if(value&&value.draftId===draft.id&&value.status==='pending')delete s.bankReconciliationApprovals[id];});delete s.bankReconciliationDrafts[draft.id];
 }
-function exactBankRowSetsAgree(left,right){
-  if((left||[]).length!==(right||[]).length)return false;const counts=new Map();(left||[]).forEach(row=>{const key=reconciliationBankStrongSignature(row);counts.set(key,(counts.get(key)||0)+1);});for(const row of right||[]){const key=reconciliationBankStrongSignature(row),count=counts.get(key)||0;if(!count)return false;if(count===1)counts.delete(key);else counts.set(key,count-1);}return counts.size===0;
+function bankRowMultisetsAgree(left,right,signature){
+  if((left||[]).length!==(right||[]).length)return false;const counts=new Map();(left||[]).forEach(row=>{const key=signature(row);counts.set(key,(counts.get(key)||0)+1);});for(const row of right||[]){const key=signature(row),count=counts.get(key)||0;if(!count)return false;if(count===1)counts.delete(key);else counts.set(key,count-1);}return counts.size===0;
+}
+function repeatedBankRowMatchBasis(left,right){
+  const rows=[...(left||[]),...(right||[])];
+  if(!rows.length||(left||[]).length!==(right||[]).length)return'';
+  if(bankRowMultisetsAgree(left,right,reconciliationBankStrongSignature))return'exact';
+  const completeBalances=rows.every(row=>row&&row.balance!=null&&row.balance!==''&&Number.isFinite(Number(row.balance))&&String(row.date||''));
+  if(!completeBalances)return'';
+  const completeReferences=rows.every(row=>reconciliationReference(row&&row.reference).length>=5);
+  if(completeReferences&&bankRowMultisetsAgree(left,right,reconciliationBankReferenceSignature))return'reference_and_financials';
+  const validMovements=rows.every(row=>(num(row&&row.debit)>0)!==(num(row&&row.credit)>0));
+  if(validMovements&&bankRowMultisetsAgree(left,right,reconciliationBankFinancialSignature))return'financials_and_running_balance';
+  return'';
 }
 function trimCumulativeDraftAfterPendingApproval(draft,pendingDrafts){
   const sourceSummary=Object.assign({},draft&&draft.summary||{}),sourceFrom=String(sourceSummary.from||''),sourceTo=String(sourceSummary.to||''),cutoff=pendingDrafts.map(item=>String(item.summary&&item.summary.to||'')).sort().at(-1)||'';
   if(!draft||!cutoff||!sourceTo||sourceTo<=cutoff)return{success:false,error:'This upload does not contain a later uncovered statement period.'};
   const ordered=(draft.transactions||[]).map((row,index)=>({row,index})).sort((a,b)=>String(a.row&&a.row.date||'').localeCompare(String(b.row&&b.row.date||''))||String(a.row&&a.row.timestamp||'').localeCompare(String(b.row&&b.row.timestamp||''))||a.index-b.index),covered=ordered.filter(item=>String(item.row&&item.row.date||'')<=cutoff).map(item=>item.row),tail=ordered.filter(item=>String(item.row&&item.row.date||'')>cutoff).map(item=>item.row),pendingCovered=pendingDrafts.flatMap(item=>(item.transactions||[]).filter(row=>(!sourceFrom||String(row&&row.date||'')>=sourceFrom)&&String(row&&row.date||'')<=cutoff));
   if(!tail.length)return{success:false,error:'This upload does not contain any bank transaction after '+cutoff+'.'};
-  if(!exactBankRowSetsAgree(pendingCovered,covered))return{success:false,error:'The repeated portion of this cumulative statement does not exactly match the period awaiting Owner approval. The earlier preview was not changed; review the source before continuing.'};
+  const repeatedMatchBasis=repeatedBankRowMatchBasis(pendingCovered,covered);
+  if(!repeatedMatchBasis)return{success:false,error:'The repeated portion of this cumulative statement has different dates, debit/credit amounts, or running balances from the period awaiting Owner approval. The earlier preview was not changed; review the source before continuing.'};
   const first=tail[0],last=tail.at(-1),opening=roundMoney(num(first.balance)+num(first.debit)-num(first.credit)),totalDebits=roundMoney(tail.reduce((sum,row)=>sum+num(row.debit),0)),totalCredits=roundMoney(tail.reduce((sum,row)=>sum+num(row.credit),0)),closing=roundMoney(num(last.balance)),expected=roundMoney(opening+totalCredits-totalDebits);
   if(!Number.isFinite(opening)||!Number.isFinite(closing)||Math.abs(expected-closing)>.01||sourceSummary.closingBalance!=null&&Math.abs(num(sourceSummary.closingBalance)-closing)>.01)return{success:false,error:'The new uncovered portion could not be validated against the cumulative statement running balance. Nothing was changed.'};
-  draft.transactions=tail;draft.summary=Object.assign({},sourceSummary,{from:String(first.date||''),to:String(last.date||sourceTo),openingBalance:opening,closingBalance:closing,totalDebits,totalCredits,validated:true});draft.cumulativeStatementTrim={at:new Date().toISOString(),sourceFrom,sourceTo,cutoff,sourceRows:ordered.length,verifiedRepeatedRows:covered.length,retainedRows:tail.length,pendingDraftIds:pendingDrafts.map(item=>item.id)};
-  return{success:true,trimmed:true,cutoff,sourceFrom,sourceTo,retainedFrom:draft.summary.from,retainedTo:draft.summary.to,verifiedRepeatedRows:covered.length,retainedRows:tail.length};
+  draft.transactions=tail;draft.summary=Object.assign({},sourceSummary,{from:String(first.date||''),to:String(last.date||sourceTo),openingBalance:opening,closingBalance:closing,totalDebits,totalCredits,validated:true});draft.cumulativeStatementTrim={at:new Date().toISOString(),sourceFrom,sourceTo,cutoff,sourceRows:ordered.length,verifiedRepeatedRows:covered.length,repeatedMatchBasis,retainedRows:tail.length,pendingDraftIds:pendingDrafts.map(item=>item.id)};
+  return{success:true,trimmed:true,cutoff,sourceFrom,sourceTo,retainedFrom:draft.summary.from,retainedTo:draft.summary.to,verifiedRepeatedRows:covered.length,repeatedMatchBasis,retainedRows:tail.length};
 }
 createBankReconciliationDraft=async function(input){const created=await createSingleBankReconciliationDraft(input);if(!created.success)return created;const s=loadStore(),drafts=Object.values(s.bankReconciliationDrafts||{}).filter(x=>x.account===String(input.account||'')&&normalizedNature(x.nature)===normalizedNature(input.nature)),createdDraft=s.bankReconciliationDrafts&&s.bankReconciliationDrafts[created.draft.id],otherDrafts=drafts.filter(draft=>draft.id!==created.draft.id),pendingDrafts=otherDrafts.filter(draft=>bankReconciliationApprovalState(s,draft.id).pending),unsubmittedDrafts=otherDrafts.filter(draft=>!bankReconciliationApprovalState(s,draft.id).pending);
   // A submitted period is intentionally immutable while it waits for Owner
