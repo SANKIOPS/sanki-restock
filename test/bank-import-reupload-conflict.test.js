@@ -155,7 +155,7 @@ for (const [name, setup, expectedError] of [
   }],
   ['pending Owner approval', store => {
     store.bankReconciliationApprovals.PENDING = { id: 'PENDING', draftId, status: 'pending', requestedBy: 'synthetic-reviewer' };
-  }, /overlaps the reconciliation/],
+  }, /does not contain a later uncovered statement period/],
   ['reviewed statement opening', store => {
     store.bankReconciliationDrafts[draftId].openingResolution = { amount: 8292.70, reason: 'Preserve existing reviewed opening' };
   }],
