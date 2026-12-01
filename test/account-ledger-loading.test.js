@@ -27,7 +27,7 @@ function pendingDraft() {
 function bankResponse(account = bankAccount, withDraft = true) {
   return { success: true, account, nature: 'PERSONAL', transactions: [], imports: [],
     closingBalance: account === cashAccount ? 8000 : 1250.33,
-    draftOptions: withDraft ? [{ draftId, from: '2026-08-22', to: '2026-10-19', resolved: 42, rows: 177 }] : [],
+    draftOptions: withDraft ? [{ draftId, from: '2026-08-22', to: '2026-10-19', resolved: 42, rows: 177, status: 'waiting_approval' }] : [],
     draft: withDraft ? pendingDraft() : null };
 }
 function ledgerResponse(account = bankAccount) { return { success: true, account, entries: [], balance: account === cashAccount ? 8000 : 1250.33 }; }
@@ -41,7 +41,7 @@ function harness({ account = bankAccount, owner = false, reconcile = false, url 
     URL, URLSearchParams, Date, console,
     location: new URL(url || 'https://example.test/expenses.html?tab=cash&nature=PERSONAL&ledgerFrom=2026-10-01&ledgerTo=2026-10-26'),
     selectedNature: 'PERSONAL', bankNature: 'PERSONAL', ledgerLoadedAccount: '',
-    bankStatementLoadGeneration: 0, bankStatementPendingLoad: null, bankDraftId: '', bankReconView: null, bankDraftOptions: [],
+    bankStatementLoadGeneration: 0, bankStatementPendingLoad: null, bankDraftId: '', bankReconView: null, bankDraftOptions: [], bankDraftQueue: [],
     cfg: { isOwner: owner, isAdmin: true, canManagePersonalAccounting: true },
     el: id => nodes[id] || null, esc: String, fmt: String, fmtBank: String,
     bankAccountsForNature: () => [bankAccount],
@@ -59,7 +59,9 @@ function harness({ account = bankAccount, owner = false, reconcile = false, url 
   vm.createContext(context); vm.runInContext(navigation, context);
   vm.runInContext([
     section('    function loadAccountLedger(){', "    var bankDraftId='"),
+    line('function bankDraftStatusLabel(status){'),
     line('function bankDraftSwitcher(){'),
+    section('    function bankDraftQueueView(){', '    function loadBankStatement('),
     section('    function loadBankStatement(', '    function uploadBankStatement('),
     section('    function renderBankReconciliation(d){', '    function bankOpeningEvidenceAmount(')
   ].join('\n'), context);
@@ -172,7 +174,7 @@ for (const owner of [false, true]) test((owner ? 'Owner' : 'Admin') + ' deep lin
   assert.equal(JSON.stringify(saved), before, 'read-only rendering preserves statement and approval data');
   assert.equal(ui.context.bankDraftId, draftId); assert.equal(ui.context.bankReconView.finalizationApproval.status, 'pending'); assert.equal(ui.context.bankReconView.balanceDifference, 0);
   assert.match(ui.nodes.bs_table.innerHTML, /Awaiting Owner approval/);
-  assert.match(ui.nodes.bs_table.innerHTML, /2026-08-22 to 2026-10-19 · 42 reviewed · 177 bank entries/);
+  assert.match(ui.nodes.bs_table.innerHTML, /2026-08-22 to 2026-10-19 · Waiting for Owner approval · 42 reviewed · 177 bank entries/);
   assert.match(ui.nodes.ledgerTable.innerHTML, /Usable balance · ICICI Bank 0993/);
   assert.equal(ui.nodes.bs_finalize.disabled, !owner); assert.equal(ui.nodes.bs_finalize.textContent, owner ? 'Approve & finalize reconciliation' : 'Awaiting Owner approval');
   assert.equal(ui.nodes.lg_from.value, '2026-09-14'); assert.equal(ui.nodes.lg_to.value, '2026-10-26'); assert.equal(ui.calls.length, 2);
@@ -246,6 +248,25 @@ test('quiet refresh joins manually selected period B while the URL still contain
   assert.equal(ui.context.bankDraftId, periodB);
   assert.equal(ui.context.location.searchParams.get('draft'), periodB);
   assert.match(ui.nodes.bs_table.innerHTML, /BRD-MANUAL-PERIOD-B/);
+});
+
+test('unfinished periods render together while the selected period remains editable below', () => {
+  const ui = harness();
+  ui.context.bankDraftId = 'BRD-LATEST';
+  ui.context.bankDraftQueue = [
+    { draftId: 'BRD-EARLIER', from: '2026-11-28', to: '2026-11-29', rows: 1, status: 'waiting_approval', inlineView: { rows: [
+      { id: 'bank-0', status: 'resolved', bank: { date: '2026-11-29', description: 'Earlier reviewed payment', reference: 'UTR-1', debit: 375, credit: 0 }, app: { id: 'EX-1', description: 'Earlier ledger entry', debit: 375, credit: 0 } }
+    ] } },
+    { draftId: 'BRD-LATEST', from: '2026-11-30', to: '2026-11-30', rows: 2, status: 'in_progress', inlineView: null }
+  ];
+  const html = ui.context.bankDraftQueueView();
+  assert.match(html, /Combined unfinished reconciliation/);
+  assert.match(html, /3 bank entries/);
+  assert.match(html, /Earlier reviewed payment/);
+  assert.match(html, /Waiting for Owner approval/);
+  assert.match(html, /2026-11-30 to 2026-11-30/);
+  assert.match(html, /open below/);
+  assert.match(html, /nothing is discarded/);
 });
 
 test('selected nonempty expense entity is encoded from its own request snapshot', async () => {

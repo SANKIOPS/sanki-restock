@@ -90,6 +90,10 @@ for (const scope of [
     assert.equal(view.status, 200, JSON.stringify(view.body));
     assert.equal(view.body.draft.workflowStatus, 'waiting_approval');
     assert.deepEqual(view.body.draftOptions.map(item => item.status), ['waiting_approval', 'waiting_approval']);
+    assert.equal(view.body.draftQueue.length, 2);
+    const queuedEarlier = view.body.draftQueue.find(item => item.draftId === earlier.id);
+    assert.ok(queuedEarlier.inlineView, 'the earlier unfinished period is included inline with the selected period');
+    assert.equal(queuedEarlier.inlineView.rows.length, 0);
 
     const outOfOrder = await invoke('POST', '/api/expenses/bank-statements/finalize', {
       body: { draftId: later.id, approveRequestId: second.body.approval.id, approveCurrentState: true }, user: owner
@@ -120,6 +124,8 @@ test('the ledger screen explains the non-blocking approval queue', () => {
   assert.match(html, /Waiting for Owner approval/);
   assert.match(html, /does not block the next statement/);
   assert.match(html, /Final posting remains oldest-first/);
+  assert.match(html, /Combined unfinished reconciliation/);
+  assert.match(html, /All unfinished periods are shown together; nothing is discarded/);
   assert.match(html, /Cutoff balance needs resolution/);
   assert.match(html, /No adjustment was created; final posting is blocked/);
 });
