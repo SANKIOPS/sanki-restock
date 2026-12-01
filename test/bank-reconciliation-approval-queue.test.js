@@ -343,3 +343,46 @@ test('an exact late bank row at the protected cutoff is carried forward once ins
     {opening:23923.73,debits:250,credits:2400,closing:26073.73});
   assert.equal(uploaded.reconciliationConflicts.some(conflict=>conflict.type==='pending_cutoff_balance_conflict'), false);
 });
+
+test('an offsetting first-row direction normalization does not hide exact late cutoff rows', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0992';
+  const earlier = { ...draft('BRD-PERSONAL-BOUNDARY-NORMALIZATION', nature, account, '2098-09-01', '2098-11-30'),
+    transactions: [
+      { date: '2098-09-01', description: 'Boundary movement', reference: 'BOUNDARY-1000', debit: 0, credit: 1000, balance: 24743.03 },
+      { date: '2098-11-30', description: 'Existing debit', reference: 'EXISTING-819', debit: 819.30, credit: 0, balance: 23923.73 }
+    ],
+    summary: { from: '2098-09-01', to: '2098-11-30', openingBalance: 23743.03, closingBalance: 23923.73,
+      totalDebits: 819.30, totalCredits: 1000, validated: true } };
+  const store = Object.assign(clone(baseline), {
+    expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
+    vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [], bankStatements: {},
+    bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationDrafts: { [earlier.id]: earlier },
+    bankReconciliationApprovals: { NORMALIZED: { id: 'NORMALIZED', draftId: earlier.id, nature, account,
+      from: '2098-09-01', to: '2098-11-30', status: 'pending', requestedBy: reviewer.username,
+      requestedAt: '2098-11-30T12:00:00.000Z' } },
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0
+  });
+  write(store);
+  const csv = path.join(tempDir, 'personal-0992-boundary-normalized.csv');
+  fs.writeFileSync(csv, [
+    'Date,Narration,Reference,Debit,Credit,Balance',
+    '2098-09-01,Boundary movement,BOUNDARY-1000,1000,,24743.03',
+    '2098-11-30,Existing debit,EXISTING-819,819.30,,23923.73',
+    '2098-11-30,Late bank debit,LATE-250,250,,23673.73',
+    '2098-12-01,New receipts,NEW-2400,,2400,26073.73'
+  ].join('\n') + '\n');
+  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-boundary-normalized.csv',
+    account, nature, username: reviewer.username, device: 'Web' });
+  assert.equal(uploaded.success, true, JSON.stringify(uploaded));
+  assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'late_cutoff_bank_rows');
+  assert.equal(uploaded.cumulativeStatementTrim.lateCutoffRows, 1);
+  assert.deepEqual(uploaded.cumulativeStatementTrim.cutoffBoundaryNormalization, { reference: 'boundary1000', date: '2098-09-01', amount: 1000,
+    priorOpening: 23743.03, latestOpening: 25743.03, balance: 24743.03 });
+  const queued = read().bankReconciliationDrafts[uploaded.draft.id];
+  assert.deepEqual(queued.transactions.map(row=>[row.date,row.reference,row.debit,row.credit]), [
+    ['2098-11-30','LATE-250',250,0], ['2098-12-01','NEW-2400',0,2400]
+  ]);
+  assert.deepEqual({opening:queued.summary.openingBalance,debits:queued.summary.totalDebits,credits:queued.summary.totalCredits,closing:queued.summary.closingBalance},
+    {opening:23923.73,debits:250,credits:2400,closing:26073.73});
+});
