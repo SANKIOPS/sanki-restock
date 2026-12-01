@@ -120,6 +120,8 @@ test('the ledger screen explains the non-blocking approval queue', () => {
   assert.match(html, /Waiting for Owner approval/);
   assert.match(html, /does not block the next statement/);
   assert.match(html, /Final posting remains oldest-first/);
+  assert.match(html, /Cutoff balance needs resolution/);
+  assert.match(html, /No adjustment was created; final posting is blocked/);
 });
 
 test('a later personal-bank statement uploads as a separate draft while the previous period awaits approval', async () => {
@@ -262,12 +264,12 @@ test('a cumulative statement may use a different historical window when its prot
   assert.equal(queued.summary.closingBalance, 130);
 });
 
-test('a cumulative statement with changed repeated money is rejected without altering the pending approval', async () => {
+test('a revised cutoff balance saves the uncovered period for review without altering the pending approval', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = { ...draft('BRD-PERSONAL-CUMULATIVE-PROTECTED', nature, account, '2098-08-30', '2098-11-30'),
-    transactions: [{ date: '2098-08-30', description: 'Opening receipt', reference: 'OLD-001', debit: 0, credit: 100, balance: 100 }],
-    summary: { from: '2098-08-30', to: '2098-11-30', openingBalance: 0, closingBalance: 100,
-      totalDebits: 0, totalCredits: 100, validated: true } };
+    transactions: [{ date: '2098-08-30', description: 'Opening receipt', reference: 'OLD-001', debit: 0, credit: 23923.73, balance: 23923.73 }],
+    summary: { from: '2098-08-30', to: '2098-11-30', openingBalance: 0, closingBalance: 23923.73,
+      totalDebits: 0, totalCredits: 23923.73, validated: true } };
   const store = Object.assign(clone(baseline), {
     expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
     vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [], bankStatements: {},
@@ -282,15 +284,22 @@ test('a cumulative statement with changed repeated money is rejected without alt
   const csv = path.join(tempDir, 'personal-0992-changed-history.csv');
   fs.writeFileSync(csv, [
     'Date,Narration,Reference,Debit,Credit,Balance',
-    '2098-08-30,Opening receipt,OLD-001,,99,99',
-    '2098-12-01,New receipt,NEW-001,,50,149'
+    '2098-08-30,Opening receipt,OLD-001,,23673.73,23673.73',
+    '2098-12-01,New receipt,NEW-001,,50,23723.73'
   ].join('\n') + '\n');
   const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-changed-history.csv',
     account, nature, username: reviewer.username, device: 'Web' });
-  assert.equal(uploaded.success, false);
-  assert.match(uploaded.error, /does not join the waiting reconciliation/);
+  assert.equal(uploaded.success, true, JSON.stringify(uploaded));
+  assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'cutoff_balance_conflict');
+  assert.equal(uploaded.pendingCutoffConflict.waitingClosing, 23923.73);
+  assert.equal(uploaded.pendingCutoffConflict.uploadedCutoffClosing, 23673.73);
+  assert.equal(uploaded.pendingCutoffConflict.newPeriodOpening, 23673.73);
+  assert.equal(uploaded.pendingCutoffConflict.difference, -250);
+  assert.equal(uploaded.reconciliationConflicts.some(conflict=>conflict.type==='pending_cutoff_balance_conflict'), true);
+  assert.equal(uploaded.canFinalizeTransactions, false);
   const saved = read();
-  assert.deepEqual(saved.bankReconciliationDrafts, { [earlier.id]: earlier });
+  assert.deepEqual(saved.bankReconciliationDrafts[earlier.id], earlier);
+  assert.deepEqual(saved.bankReconciliationDrafts[uploaded.draft.id].transactions.map(row=>row.date), ['2098-12-01']);
   assert.deepEqual(saved.bankReconciliationApprovals.PROTECTED, store.bankReconciliationApprovals.PROTECTED);
   assert.deepEqual(saved.bankStatements, {});
 });
