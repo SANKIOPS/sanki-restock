@@ -188,6 +188,31 @@ test('a previously combined 7883-style record is restored into separate protecte
   assert.equal(restoreCombinedPendingReconciliationPeriods(state, 'system').length, 0, 'the repair is idempotent');
 });
 
+test('a legacy 7883 combined record is restored from its immutable approval cutoff', () => {
+  const nature = 'SAMAST', account = 'IndusInd Bank 7883', draftId = 'BRD-7883-LEGACY';
+  const combined = { ...draft(draftId, nature, account, '2098-11-28', '2098-11-30'),
+    transactions: [
+      { date: '2098-11-29', description: 'Reviewed household transfer', reference: 'OLD-10000', debit: 10000, credit: 0, balance: 16051.45 },
+      { date: '2098-11-30', description: 'Chopra paints', reference: 'NEW-210', debit: 210, credit: 0, balance: 15841.45 },
+      { date: '2098-11-30', description: 'Porter', reference: 'NEW-165', debit: 165, credit: 0, balance: 15676.45 }
+    ],
+    resolutions: { 'bank-0': { action: 'create_internal_transfer', reason: 'For household expenses', otherAccount: 'ICICI Bank 0993', by: reviewer.username, at: '2098-11-30T09:00:00.000Z' } },
+    summary: { from: '2098-11-28', to: '2098-11-30', openingBalance: 26051.45, closingBalance: 15676.45, totalDebits: 10375, totalCredits: 0, validated: true },
+    sourceStatements: [{ originalName: 'combined.csv', from: '2098-11-28', to: '2098-11-30' }]
+  };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [], bankStatements: {}, bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationDrafts: { [draftId]: combined }, bankReconciliationApprovals: { APPROVAL: { id: 'APPROVAL', draftId, nature, account, from: '2098-11-28', to: '2098-11-29', status: 'pending', requestedBy: reviewer.username, requestedAt: '2098-11-30T10:00:00.000Z' } }, auditLog: [], auditSeq: 0 });
+  const restored = restoreCombinedPendingReconciliationPeriods(state, 'system');
+  assert.equal(restored.length, 1);
+  const continuationId = draftId + '-CONT-20981129';
+  assert.deepEqual(state.bankReconciliationDrafts[draftId].transactions.map(row => row.reference), ['OLD-10000']);
+  assert.deepEqual(state.bankReconciliationDrafts[draftId].summary, { from: '2098-11-28', to: '2098-11-29', openingBalance: 26051.45, closingBalance: 16051.45, totalDebits: 10000, totalCredits: 0, validated: true });
+  assert.deepEqual(state.bankReconciliationDrafts[draftId].resolutions['bank-0'], combined.resolutions['bank-0']);
+  assert.deepEqual(state.bankReconciliationDrafts[continuationId].transactions.map(row => row.reference), ['NEW-210', 'NEW-165']);
+  assert.deepEqual(state.bankReconciliationDrafts[continuationId].summary, { from: '2098-11-30', to: '2098-11-30', openingBalance: 16051.45, closingBalance: 15676.45, totalDebits: 375, totalCredits: 0, validated: true });
+  assert.equal(state.bankReconciliationApprovals.APPROVAL.status, 'pending');
+  assert.equal(restoreCombinedPendingReconciliationPeriods(state, 'system').length, 0, 'the approval-boundary repair is idempotent');
+});
+
 test('a cumulative 0992 statement verifies the repeated history and keeps only the uncovered next-day rows', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const repeatedRows = [
