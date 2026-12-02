@@ -674,7 +674,8 @@
     <div class="grid">
       <div class="fld full" id="phDebitWrap"><label>Expense category</label><select id="phDebitCategory"></select></div>
       <div class="fld full" id="phHotelTreatmentWrap" style="display:none"><label>What were these 0992 payments for? — required</label><select id="phHotelTreatment"><option value="">Choose purpose</option><option value="operating_expense">Sewak Park Hotel operating expense</option><option value="personal_use">Personal expenses using hotel money</option></select><div class="hint">Only group rows with the same purpose. Transfers must use the transfer workflow.</div></div>
-      <div class="fld full" id="phVendorWrap"><label>Vendor / payee</label><input id="phVendor" placeholder="Confirm or correct the suggested vendor"><div class="hint">Saved with these rows and used to suggest similar historical transactions later.</div></div>
+      <div class="fld" id="phVendorSourceWrap"><label for="phVendorSourceNature">Find vendor under</label><select id="phVendorSourceNature"><option value="PERSONAL">PERSONAL</option><option value="SAMAST">SAMAST</option><option value="SANKI">SANKI</option></select><div class="hint">This chooses only the vendor list. The expense remains PERSONAL.</div></div>
+      <div class="fld combo-wrap" id="phVendorWrap"><label for="phVendor">Vendor / payee — required</label><div class="vendor-input"><input id="phVendor" placeholder="Search or enter a vendor" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="phVendorSuggestions" aria-expanded="false"><button type="button" class="btn ghost" id="phVendorDropdown" aria-label="Show vendors for historical PERSONAL classification">▾</button></div><div id="phVendorSuggestions" class="combo-menu" role="listbox" aria-label="Historical PERSONAL vendor suggestions"></div><div class="hint">Choose from the selected vendor list or type a new name. Saved with these rows and used to suggest similar historical transactions later.</div></div>
       <div class="fld full" id="phCreditWrap"><label>Money received as</label><select id="phCreditKind"><option value="sewak_park_hotel_income">Sewak Park Hotel income</option><option value="rental_income">Rental income</option><option value="personal_income">Personal income</option><option value="internal_transfer">Transfer from other account</option><option value="home_received">Home received</option><option value="other_personal_received">Other personal received</option></select><div class="hint">Select one credit, several credits, or use “Select all credits”. Each selected bank row remains separately traceable.</div></div>
       <div class="fld full" id="phFromAccountWrap" style="display:none"><label>Transferred from</label><select id="phFromAccount"></select></div>
     </div>
@@ -1153,15 +1154,15 @@
         el('seAmount').value='';el('seProof').value='';el('seReference').value='';el('seNote').value='';
       }).catch(function(e){btn.disabled=false;el('seState').textContent='';setMsg(e.message||'Could not upload proof.',false);});
     }
-    var vendorPickers={f_vendor:{menu:'vendorSuggestions',button:'vendorDropdown'},approveVendor:{menu:'approveVendorSuggestions',button:'approveVendorDropdown'},editVendor:{menu:'editVendorSuggestions',button:'editVendorDropdown'},beVendor:{menu:'beVendorSuggestions',button:'beVendorDropdown'}};
-    function vendorPickerNature(inputId){if(inputId==='beVendor'){var nature=el('beVendorSourceNature').value;return ['PERSONAL','SAMAST','SANKI'].includes(nature)?nature:'';}return inputId==='approveVendor'?(expensesById[approveId]||{}).nature||selectedNature:inputId==='editVendor'?el('editNature').value:el('f_nature')?el('f_nature').value:selectedNature;}
+    var vendorPickers={f_vendor:{menu:'vendorSuggestions',button:'vendorDropdown'},approveVendor:{menu:'approveVendorSuggestions',button:'approveVendorDropdown'},editVendor:{menu:'editVendorSuggestions',button:'editVendorDropdown'},beVendor:{menu:'beVendorSuggestions',button:'beVendorDropdown'},phVendor:{menu:'phVendorSuggestions',button:'phVendorDropdown'}};
+    function vendorPickerNature(inputId){if(inputId==='beVendor'||inputId==='phVendor'){var sourceId=inputId==='beVendor'?'beVendorSourceNature':'phVendorSourceNature',nature=el(sourceId).value;return ['PERSONAL','SAMAST','SANKI'].includes(nature)?nature:'';}return inputId==='approveVendor'?(expensesById[approveId]||{}).nature||selectedNature:inputId==='editVendor'?el('editNature').value:el('f_nature')?el('f_nature').value:selectedNature;}
     function hideVendorSuggestions(inputId){var picker=vendorPickers[inputId],input=el(inputId),menu=picker&&el(picker.menu);if(menu)menu.classList.remove('open');if(input)input.setAttribute('aria-expanded','false');}
     function renderVendorSuggestions(inputId,showAll){
       inputId=typeof inputId==='string'?inputId:'f_vendor';
       var picker=vendorPickers[inputId],input=el(inputId),menu=picker&&el(picker.menu);if(!cfg||!input||!menu)return;
       Object.keys(vendorPickers).forEach(function(id){if(id!==inputId)hideVendorSuggestions(id);});
       var q=showAll?'':input.value.trim().toLowerCase(),nature=vendorPickerNature(inputId);
-      if(inputId==='beVendor'&&!nature){menu.innerHTML='<div class="combo-option" role="option" aria-disabled="true">Choose an allowed expense entity to see its approved vendors.</div>';menu.classList.add('open');input.setAttribute('aria-expanded','true');return;}
+      if((inputId==='beVendor'||inputId==='phVendor')&&!nature){menu.innerHTML='<div class="combo-option" role="option" aria-disabled="true">Choose PERSONAL, SAMAST or SANKI to see its approved vendors.</div>';menu.classList.add('open');input.setAttribute('aria-expanded','true');return;}
       var vendors=cfg.vendorsByNature?cfg.vendorsByNature[nature]||[]:(nature==='SANKI'?cfg.vendors||[]:[]);
       var matches=vendors.filter(function(v){return !q||v.toLowerCase().includes(q);}).slice(0,20);
       if(!matches.length){
@@ -1191,10 +1192,12 @@
       el(picker.button).addEventListener('click',function(){input.focus();renderVendorSuggestions(inputId,true);});
     }
     function closeVendorSuggestions(ev){Object.keys(vendorPickers).forEach(function(id){var picker=vendorPickers[id],menu=el(picker.menu);if(menu&&!menu.contains(ev.target)&&ev.target!==el(id)&&ev.target!==el(picker.button))hideVendorSuggestions(id);});}
-    bindVendorPicker('approveVendor');bindVendorPicker('editVendor');bindVendorPicker('beVendor');
+    bindVendorPicker('approveVendor');bindVendorPicker('editVendor');bindVendorPicker('beVendor');bindVendorPicker('phVendor');
     if(el('beNature'))el('beNature').addEventListener('change',function(){hideVendorSuggestions('beVendor');});
     if(el('beVendorSourceNature'))el('beVendorSourceNature').addEventListener('change',function(){el('beVendor').value='';hideVendorSuggestions('beVendor');el('beVendor').focus();renderVendorSuggestions('beVendor',true);});
+    if(el('phVendorSourceNature'))el('phVendorSourceNature').addEventListener('change',function(){el('phVendor').value='';hideVendorSuggestions('phVendor');el('phVendor').focus();renderVendorSuggestions('phVendor',true);});
     if(el('bankExpenseDlg'))el('bankExpenseDlg').addEventListener('close',function(){hideVendorSuggestions('beVendor');});
+    if(el('personalHistoricalDlg'))el('personalHistoricalDlg').addEventListener('close',function(){hideVendorSuggestions('phVendor');});
     el('editNature').addEventListener('change',function(){hideVendorSuggestions('editVendor');syncEditReportingTreatment();});
     el('editDlg').addEventListener('close',function(){hideVendorSuggestions('editVendor');});
     el('approveDlg').addEventListener('close',function(){hideVendorSuggestions('approveVendor');});
@@ -3092,12 +3095,15 @@
       el('personalHistoricalTitle').textContent=direction==='debit'?'Classify historical PERSONAL expenses':'Classify historical PERSONAL money received';
       el('personalHistoricalSummary').textContent=rows.length+' selected row'+(rows.length===1?'':'s')+' · total '+fmt(total)+' · '+(bankReconView.account||'');
       el('phDebitWrap').style.display=direction==='debit'?'flex':'none';
+      el('phVendorSourceWrap').style.display=direction==='debit'?'flex':'none';
       el('phVendorWrap').style.display=direction==='debit'?'flex':'none';
       el('phHotelTreatmentWrap').style.display=direction==='debit'&&hotel0992?'flex':'none';
       el('phHotelTreatment').value='';
       el('phCreditWrap').style.display=direction==='credit'?'flex':'none';
       el('phDebitCategory').innerHTML=categoryChoices('PERSONAL').map(function(item){return '<option value="'+esc(item.name)+'">'+esc(item.name)+'</option>';}).join('');
+      el('phVendorSourceNature').value=suggestion&&['PERSONAL','SAMAST','SANKI'].includes(suggestion.vendorSourceNature)?suggestion.vendorSourceNature:'PERSONAL';
       if(suggestion){el('phDebitCategory').value=suggestion.category;el('phVendor').value=suggestion.vendor;}else el('phVendor').value='';
+      hideVendorSuggestions('phVendor');
       el('phFromAccount').innerHTML='<option value="">Choose source account</option>'+transferAccountsForNature('PERSONAL').filter(function(account){return account!==bankReconView.account;}).map(function(account){return '<option value="'+esc(account)+'">'+esc(account)+'</option>';}).join('');
       var creditKind=el('phCreditKind'),hotelIncomeOption=creditKind&&creditKind.querySelector?creditKind.querySelector('option[value="sewak_park_hotel_income"]'):null;
       if(hotelIncomeOption){hotelIncomeOption.hidden=!hotel0992;hotelIncomeOption.disabled=!hotel0992;}
@@ -3109,9 +3115,10 @@
     window.usePersonalHistoricalSuggestion=function(rowId){var row=bankReconRow(rowId);if(!row||!row.personalSuggestion)return;Array.from(document.querySelectorAll('.personal-history-row')).forEach(function(box){box.checked=box.value===rowId;});updatePersonalHistoricalToolbar();openPersonalHistoricalBulk('debit',row.personalSuggestion);};
     el('phCreditKind').addEventListener('change',function(){el('phFromAccountWrap').style.display=this.value==='internal_transfer'?'flex':'none';});el('personalHistoricalCancel').addEventListener('click',function(){el('personalHistoricalDlg').close();});
     el('personalHistoricalSave').addEventListener('click',function(){
-      var direction=personalHistoricalSelection.direction,hotel0992=String(bankReconView.account||'').replace(/\D/g,'').slice(-4)==='0992',payload={draftId:bankDraftId,rowIds:personalHistoricalSelection.rowIds,direction:direction,category:el('phDebitCategory').value,vendor:el('phVendor').value.trim(),hotelTreatment:el('phHotelTreatment').value,creditKind:el('phCreditKind').value,fromAccount:el('phFromAccount').value},total=personalHistoricalSelection.rowIds.reduce(function(sum,id){var row=bankReconRow(id);return sum+Number(direction==='debit'?row.bank.debit:row.bank.credit||0);},0);
+      var direction=personalHistoricalSelection.direction,hotel0992=String(bankReconView.account||'').replace(/\D/g,'').slice(-4)==='0992',payload={draftId:bankDraftId,rowIds:personalHistoricalSelection.rowIds,direction:direction,category:el('phDebitCategory').value,vendor:el('phVendor').value.trim(),vendorSourceNature:el('phVendorSourceNature').value,hotelTreatment:el('phHotelTreatment').value,creditKind:el('phCreditKind').value,fromAccount:el('phFromAccount').value},total=personalHistoricalSelection.rowIds.reduce(function(sum,id){var row=bankReconRow(id);return sum+Number(direction==='debit'?row.bank.debit:row.bank.credit||0);},0);
       if(direction==='credit'&&payload.creditKind==='internal_transfer'&&!payload.fromAccount){el('personalHistoricalMsg').textContent='Choose the source account.';return;}
       if(direction==='debit'&&!payload.vendor){el('personalHistoricalMsg').textContent='Confirm or enter the vendor/payee for these selected debits.';return;}
+      if(direction==='debit'&&!['PERSONAL','SAMAST','SANKI'].includes(payload.vendorSourceNature)){el('personalHistoricalMsg').textContent='Choose PERSONAL, SAMAST or SANKI as the vendor list.';return;}
       if(direction==='debit'&&hotel0992&&!payload.hotelTreatment){el('personalHistoricalMsg').textContent='Choose whether these payments were hotel operating expenses or personal use of hotel money.';return;}
       if(!confirm('Record '+payload.rowIds.length+' historical '+direction+' row(s), total '+fmt(total)+'? Each row will create its own ledger record.'))return;
       var button=this;button.disabled=true;

@@ -37,7 +37,8 @@ function ui(overrides = {}) {
     if (id) nodes[id] = item;
     return item;
   }
-  ['beNature', 'beVendor', 'beVendorSuggestions', 'beVendorDropdown', 'bankExpenseDlg', 'editNature', 'editDlg', 'approveDlg', 'beLedger', 'beLedgerList', 'beMsg', 'bankExpenseSummary', 'beAccount', 'beDate', 'beAmount', 'beParticulars', 'beBillPhoto', 'beRemark', 'beSave', 'beCancel', 'beBill', 'bePaymentType', 'bs_msg'].forEach(node);
+  ['beNature', 'beVendorSourceNature', 'beVendor', 'beVendorSuggestions', 'beVendorDropdown', 'bankExpenseDlg', 'phVendorSourceNature', 'phVendor', 'phVendorSuggestions', 'phVendorDropdown', 'personalHistoricalDlg', 'editNature', 'editDlg', 'approveDlg', 'beLedger', 'beLedgerList', 'beMsg', 'bankExpenseSummary', 'beAccount', 'beDate', 'beAmount', 'beParticulars', 'beBillPhoto', 'beRemark', 'beSave', 'beCancel', 'beBill', 'bePaymentType', 'bs_msg'].forEach(node);
+  nodes.beVendorSourceNature.value = 'PERSONAL'; nodes.phVendorSourceNature.value = 'PERSONAL';
   context = {
     cfg: { isAdmin: true, isOwner: false, approvalNatures: ['SANKI', 'SAMAST', 'PERSONAL'], vendors: ['Sanki Legacy Vendor'], vendorsByNature: { SANKI: ['Sanki Supplier'], SAMAST: ['Meta', 'Samast Supplier', '<Vendor "quoted">'], PERSONAL: ['Private Supplier'] } },
     selectedNature: 'SANKI', bankNature: 'PERSONAL', bankDraftId: 'DRAFT-1', bankExpenseRowId: '', bankExpenseNature: '',
@@ -77,9 +78,26 @@ test('bank-expense vendor markup uses the application combobox rather than brows
   assert.equal(nodes.beVendor.attrs['aria-controls'], 'beVendorSuggestions');
 });
 
-test('bank vendor suggestions use the selected expense entity, not the bank or logging-form entity', () => {
+test('historical PERSONAL classifier can search PERSONAL, SAMAST, and SANKI vendor lists', () => {
+  assert.match(html, /id="phVendor"[^>]*autocomplete="off"[^>]*role="combobox"[^>]*aria-controls="phVendorSuggestions"/);
+  assert.match(html, /id="phVendorSourceNature"/);
   const { context, nodes } = ui();
-  nodes.beNature.value = 'SAMAST'; nodes.beVendor.value = 'META'; nodes.beVendor.fire('input');
+  assert.equal(nodes.phVendor.dataset.vendorPickerBound, 'true');
+  nodes.phVendorDropdown.fire('click');
+  assert.deepEqual(nodes.phVendorSuggestions.options.map(option => option.dataset.vendor), ['Private Supplier']);
+  nodes.phVendor.value = 'Old value'; nodes.phVendorSourceNature.value = 'SAMAST'; nodes.phVendorSourceNature.fire('change');
+  assert.equal(nodes.phVendor.value, '');
+  assert.equal(context.vendorPickerNature('phVendor'), 'SAMAST');
+  assert.deepEqual(nodes.phVendorSuggestions.options.map(option => option.dataset.vendor), ['Meta', 'Samast Supplier', '<Vendor "quoted">']);
+  nodes.phVendorSuggestions.options[1].fire('click');
+  assert.equal(nodes.phVendor.value, 'Samast Supplier');
+  nodes.phVendorSourceNature.value = 'SANKI'; nodes.phVendorSourceNature.fire('change');
+  assert.deepEqual(nodes.phVendorSuggestions.options.map(option => option.dataset.vendor), ['Sanki Supplier']);
+});
+
+test('bank vendor suggestions use the selected vendor list, not the bank or logging-form entity', () => {
+  const { context, nodes } = ui();
+  nodes.beNature.value = 'SAMAST'; nodes.beVendorSourceNature.value = 'SAMAST'; nodes.beVendor.value = 'META'; nodes.beVendor.fire('input');
   assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Meta']);
   nodes.beVendorDropdown.fire('click');
   assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Meta', 'Samast Supplier', '<Vendor "quoted">']);
@@ -93,6 +111,7 @@ test('authorized direct SANKI expenses from 7883 use SANKI vendors without expos
   context.openBankExpense('bank-1');
   assert.match(nodes.beNature.innerHTML, /value="SANKI"/);
   nodes.beNature.value = 'SANKI'; nodes.beNature.fire('change');
+  nodes.beVendorSourceNature.value = 'SANKI';
   nodes.beVendorDropdown.fire('click');
   assert.equal(context.vendorPickerNature('beVendor'), 'SANKI');
   assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Sanki Supplier']);
@@ -104,26 +123,23 @@ test('authorized direct SANKI expenses from 7883 use SANKI vendors without expos
   assert.equal(calls[0].body.vendor, 'Sanki Supplier'); assert.equal(calls[0].body.ledger, 'SANKI Category');
   context.cfg.vendorPaymentAccountsByNature.SANKI = [];
   nodes.beVendorDropdown.fire('click');
-  assert.equal(nodes.beVendorSuggestions.options.length, 0);
-  assert.match(nodes.beVendorSuggestions.innerHTML, /Choose an allowed expense entity/);
+  assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Sanki Supplier'],'vendor-list browsing is independent from the account that may fund the expense');
 });
 
-test('blank or unauthorized expense entity cannot leak another entity vendor list', () => {
-  const { context, nodes } = ui();
-  for (const nature of ['', 'SANKI']) {
-    nodes.beNature.value = nature; nodes.beVendorDropdown.fire('click');
+test('blank vendor source cannot leak a list and each source stays isolated', () => {
+  const { nodes } = ui();
+  nodes.beVendorSourceNature.value = ''; nodes.beVendorDropdown.fire('click');
     assert.equal(nodes.beVendorSuggestions.options.length, 0);
-    assert.match(nodes.beVendorSuggestions.innerHTML, /Choose an allowed expense entity/);
+    assert.match(nodes.beVendorSuggestions.innerHTML, /Choose PERSONAL, SAMAST or SANKI/);
     assert.doesNotMatch(nodes.beVendorSuggestions.innerHTML, /Private Supplier|Sanki Supplier|Samast Supplier/);
-  }
-  context.cfg.approvalNatures = ['SAMAST']; nodes.beNature.value = 'PERSONAL'; nodes.beVendorDropdown.fire('click');
-  assert.equal(nodes.beVendorSuggestions.options.length, 0);
-  assert.doesNotMatch(nodes.beVendorSuggestions.innerHTML, /Private Supplier/);
+  nodes.beVendorSourceNature.value = 'SANKI'; nodes.beVendorDropdown.fire('click');
+  assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Sanki Supplier']);
+  assert.doesNotMatch(nodes.beVendorSuggestions.innerHTML, /Private Supplier|Samast Supplier/);
 });
 
 test('authorized PERSONAL list is supported, without fallback when that entity has no vendors', () => {
   const { context, nodes } = ui();
-  nodes.beNature.value = 'PERSONAL'; nodes.beVendorDropdown.fire('click');
+  nodes.beVendorSourceNature.value = 'PERSONAL'; nodes.beVendorDropdown.fire('click');
   assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Private Supplier']);
   context.cfg.vendorsByNature.PERSONAL = []; nodes.beVendorDropdown.fire('click');
   assert.equal(nodes.beVendorSuggestions.options.length, 0);
@@ -135,7 +151,7 @@ test('authorized PERSONAL list is supported, without fallback when that entity h
 test('approved vendors can be chosen by click or keyboard and dropdown lists alternatives for prefilled text', () => {
   for (const method of ['click', 'keyboard']) {
     const { context, nodes } = ui();
-    nodes.beNature.value = 'SAMAST'; nodes.beVendor.value = 'Different prefill'; nodes.beVendorDropdown.fire('click');
+    nodes.beVendorSourceNature.value = 'SAMAST'; nodes.beVendor.value = 'Different prefill'; nodes.beVendorDropdown.fire('click');
     assert.equal(nodes.beVendorSuggestions.options.length, 3);
     const option = nodes.beVendorSuggestions.options[1];
     if (method === 'click') option.fire('click'); else option.fire('keydown', { key: 'Enter' });
@@ -146,21 +162,21 @@ test('approved vendors can be chosen by click or keyboard and dropdown lists alt
   }
 });
 
-test('changing expense entity preserves typed vendor text but closes stale options and refreshes its next list', () => {
+test('changing expense entity preserves the separately selected vendor list', () => {
   const { nodes } = ui();
-  nodes.beNature.value = 'SAMAST'; nodes.beVendor.value = 'Typed vendor'; nodes.beVendorDropdown.fire('click');
+  nodes.beNature.value = 'SAMAST'; nodes.beVendorSourceNature.value = 'SAMAST'; nodes.beVendor.value = 'Typed vendor'; nodes.beVendorDropdown.fire('click');
   assert.equal(nodes.beVendorSuggestions.classList.contains('open'), true);
   nodes.beNature.value = 'PERSONAL'; nodes.beNature.fire('change');
   assert.equal(nodes.beVendor.value, 'Typed vendor');
   assert.equal(nodes.beVendorSuggestions.classList.contains('open'), false);
   assert.equal(nodes.beLedger.value, '');
   nodes.beVendorDropdown.fire('click');
-  assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Private Supplier']);
+  assert.deepEqual(nodes.beVendorSuggestions.options.map(option => option.dataset.vendor), ['Meta', 'Samast Supplier', '<Vendor "quoted">']);
 });
 
 test('new vendor names remain allowed under the existing submission policy and are safely escaped', () => {
   const { nodes } = ui();
-  nodes.beNature.value = 'SAMAST'; nodes.beVendor.value = '<New "Vendor">'; nodes.beVendor.fire('input');
+  nodes.beVendorSourceNature.value = 'SAMAST'; nodes.beVendor.value = '<New "Vendor">'; nodes.beVendor.fire('input');
   assert.equal(nodes.beVendor.value, '<New "Vendor">');
   assert.equal(nodes.beVendorSuggestions.options.length, 0);
   assert.match(nodes.beVendorSuggestions.innerHTML, /will be submitted as a new vendor/);
@@ -174,7 +190,7 @@ test('vendor menu supports keyboard focus, Escape, outside click, dialog close, 
   const { context, nodes, documentListeners, node } = ui();
   const listenerCount = nodes.beVendor.listeners.input.length;
   context.bindVendorPicker('beVendor'); assert.equal(nodes.beVendor.listeners.input.length, listenerCount);
-  nodes.beNature.value = 'SAMAST'; nodes.beVendor.value = 'Meta'; nodes.beVendor.fire('keydown', { key: 'ArrowDown' });
+  nodes.beVendorSourceNature.value = 'SAMAST'; nodes.beVendor.value = 'Meta'; nodes.beVendor.fire('keydown', { key: 'ArrowDown' });
   assert.equal(context.document.activeElement, nodes.beVendorSuggestions.options[0]);
   nodes.beVendorSuggestions.options[0].fire('keydown', { key: 'Escape' });
   assert.equal(nodes.beVendorSuggestions.classList.contains('open'), false);
@@ -199,12 +215,14 @@ test('choosing an approved vendor retains the existing create-expense payload an
   const { context, nodes, calls } = ui();
   context.openBankExpense('bank-1');
   nodes.beNature.value = 'SAMAST'; nodes.beNature.fire('change');
+  nodes.beVendorSourceNature.value = 'SAMAST';
   nodes.beVendor.value = 'meta'; nodes.beVendor.fire('input'); nodes.beVendorSuggestions.options[0].fire('click');
   nodes.beLedger.value = 'SAMAST Category'; nodes.beBillPhoto.files = [{}]; nodes.beBill.value = 'printed'; nodes.bePaymentType.value = 'UPI';
   nodes.beSave.fire('click'); await flush();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, '/api/expenses/bank-statements/create-expense');
   assert.equal(calls[0].body.vendor, 'Meta');
+  assert.equal(calls[0].body.vendorSourceNature, 'SAMAST');
   assert.equal(calls[0].body.nature, 'SAMAST');
   assert.equal(calls[0].body.ledger, 'SAMAST Category');
   assert.equal(calls[0].body.rowId, 'bank-1');
