@@ -44,6 +44,14 @@ test('unrelated approvals and explicitly completed approvals do not lock',()=>{
   const s={bankReconciliationApprovals:{A:{account:'Different Bank',status:'pending',from:day,to:otherDay},B:{account,status:'approved',from:day,to:otherDay},C:{account,status:'pending',from:'2098-08-01',to:'2098-08-31'}},cashReconciliations:[{account,status:'approved',verifiedThrough:'2098-06-01'}]};
   assert.doesNotThrow(()=>assertUnlocked(s,options()));
 });
+test('Owner-approved finalized-entry reopening exempts only the exact source and account while its draft remains active',()=>{
+  const row={id:'bank-0',reopenedAt:'2098-07-15T10:00:00.000Z',reopenedDraftId:'BRD-REOPEN-1',linkedRecordIds:[],undoHistory:[{before:{linkedRecordIds:[id]}}]};
+  const store={bankStatements:{['SAMAST|'+account]:{account,nature:'SAMAST',reconciledThrough:otherDay,imports:[{reconciliationRows:[row]}]}},bankReconciliationDrafts:{'BRD-REOPEN-1':{id:'BRD-REOPEN-1',account,nature:'SAMAST',resolutions:{}}}};
+  assert.doesNotThrow(()=>assertUnlocked(store,options()));
+  assert.throws(()=>assertUnlocked(store,{...options(),ids:['TR-UNRELATED']}),{status:409});
+  delete store.bankReconciliationDrafts['BRD-REOPEN-1'];
+  assert.throws(()=>assertUnlocked(store,options()),{status:409});
+});
 test('reference indexing finds values and keys without substring matching',()=>{const index=references({[id]:['CCP-SYNTHETIC',{sourceIds:['R-SYNTHETIC']}],note:'prefix XX suffix'});assert.ok(index.has(id));assert.ok(index.has('CCP-SYNTHETIC'));assert.ok(index.has('R-SYNTHETIC'));assert.equal(index.has('XX'),false);});
 test('dates reject impossible calendar days',()=>{assert.equal(validDate('2098-02-29'),false);assert.equal(validDate('2096-02-29'),true);assert.equal(validDate(day),true);});
 test('shared commit invariant disallows changes outside explicit source collections',()=>{

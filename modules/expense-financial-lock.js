@@ -43,6 +43,15 @@ const refsFor = (expense, payment, reimbursement = false) => {
   if (reimbursement && reference) refs.add(reference + '/RECEIVED');
   return refs;
 };
+const reopenedReferences = store => {
+  const result = new Map(),drafts=store.bankReconciliationDrafts||{};
+  values(store.bankStatements).forEach(book=>list(book&&book.imports).forEach(record=>[...list(record&&record.reconciliationRows),...list(record&&record.carriedReconciliationRows)].forEach(row=>{
+    if(!row||!row.reopenedAt||!row.reopenedDraftId||!drafts[row.reopenedDraftId])return;
+    const history=list(row.undoHistory).at(-1),ids=list(history&&history.before&&history.before.linkedRecordIds);
+    ids.map(text).filter(Boolean).forEach(id=>result.set(id,{draftId:row.reopenedDraftId}));
+  })));
+  return result;
+};
 
 function reconciliationEvidence(store, supplied) {
   const refs = new Map(), activeDrafts = store.bankReconciliationDrafts || {};
@@ -97,6 +106,7 @@ function expenseFinancialLock(store, expense, options = {}) {
   // Record-specific evidence stays local: a shared prepared map is read-only.
   const evidence = options.reconciliationEvidence instanceof Map
     ? options.reconciliationEvidence : reconciliationEvidence(store, options.blockedReferences);
+  const reopened=reopenedReferences(store);
   const localEvidence = new Map(), movements = [];
   const allExpenses = values(store.expenses), ownId = text(expense.id);
   const addMovement = (payment, reimbursement = false) => {
@@ -153,9 +163,10 @@ function expenseFinancialLock(store, expense, options = {}) {
   }
   const blocked = new Set(), reasons = [], correctionDates = [date(expense.date), ...movements.map(item => item.date)];
   movements.forEach(movement => {
+    const correctionReopened=[...movement.refs].some(id=>reopened.has(id));
     movement.refs.forEach(id => {
       const source=localEvidence.has(id)?localEvidence:evidence;
-      if (source.has(id)) { blocked.add(id); reasons.push(source.get(id)); }
+      if (source.has(id)&&!correctionReopened) { blocked.add(id); reasons.push(source.get(id)); }
     });
     const closedCash = list(store.cashReconciliations).filter(record => record && record.status === 'approved' &&
       text(record.account).toLowerCase() === movement.account.toLowerCase() && movement.account &&
@@ -170,7 +181,7 @@ function expenseFinancialLock(store, expense, options = {}) {
     // complete date set here so the editor never offers a save the server must
     // reject only after submission.
     const closedBank = finalizedBankPeriod(store, movement.account, correctionDates);
-    if (closedBank) {
+    if (closedBank&&!correctionReopened) {
       if (movement.reference) blocked.add(movement.reference);
       const through = date(closedBank.book.reconciledThrough);
       reasons.push('This expense has a payment in a finalized bank period' + (through ? ' through ' + through : '') + '. Its amount and date cannot be changed.');

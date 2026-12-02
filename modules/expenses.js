@@ -3094,20 +3094,36 @@ router.post('/api/expenses', (req, res) => {
 
 // ── Edit ─────────────────────────────────────────────────────────
 const EXPENSE_METADATA_FIELDS = new Set(['vendor','particulars','ledger','type','reportingUnit','sourceReportingUnit','reportingTreatment','editReason']);
+const EXPENSE_CORRECTION_CONTROL_FIELDS = new Set(['reopenReconciliation','reconciliationReopenReason']);
 function canEditExpenseMetadata(req,e) {
   if(e.rentalFeeId)return false;
   if(e.nonExpenseReimbursement||e.salaryAdvanceId)return false;
   return isAdmin(req) || e.status==='pending' && canApprove(req);
 }
+function expenseHasActiveReconciliationDecision(s,e){
+  const ids=new Set(expenseCorrectionSourceIds(e));
+  return Object.values(s.bankReconciliationDrafts||{}).some(draft=>Object.values(draft&&draft.resolutions||{}).some(resolution=>ids.has(String(resolution&&resolution.appId||''))||(resolution&&resolution.appIds||[]).some(id=>ids.has(String(id)))));
+}
+function expenseFinalizedReconciliationTargets(s,e){
+  const ids=new Set(expenseCorrectionSourceIds(e)),targets=[];
+  for(const [bookKey,book] of Object.entries(s.bankStatements||{}))for(const record of book&&book.imports||[])for(const row of [...(record.reconciliationRows||[]),...(record.carriedReconciliationRows||[])]){
+    if(!row||row.reopenedAt||!(row.linkedRecordIds||[]).some(id=>ids.has(String(id))))continue;
+    const account=String(book.account||bookKey).replace(/^(?:PERSONAL|SAMAST|SANKI)\|/i,''),nature=normalizedNature(book.nature||row.entityTag&&row.entityTag.nature||e.nature),allowed=finalizedEntryUndo&&finalizedEntryUndo.eligibility(s,record,row),request=Object.values(s.bankReconciliationUndoRequests||{}).find(item=>item&&item.recordId===record.id&&item.rowId===row.id&&item.status==='pending');
+    targets.push({nature,account,recordId:record.id,rowId:row.id,available:!!(allowed&&allowed.available),reason:allowed&&allowed.reason||'',request:request?{id:request.id,requestedBy:request.requestedBy,requestedAt:request.requestedAt}:null});
+  }
+  return targets;
+}
 function decoratedEditableExpense(s,req,e,blockedReferences) {
   const refs=blockedReferences||unpayBlockedReferences(s),lock=expenseFinancialLock(s,e,{blockedReferences:refs});
   const category=pickableLedgers(s,normalizedNature(e.nature)).find(item=>item.name===e.ledger);
+  const financialFieldsReopenable=lock.locked&&canEditExpenseFinancials(req)&&expenseHasActiveReconciliationDecision(s,e);
+  const finalizedReconciliationTargets=lock.locked&&(isOwner(req)||isPrashant(req))?expenseFinalizedReconciliationTargets(s,e):[];
   return expenseRefunds.decorateExpense(s,Object.assign({},e,{
     ...require('./expense-duplicate-links').decorate(s,req,e,canManageRestrictedExpense),
     categoryGroup:e.categoryGroup||category&&category.group||'',
     canEditMetadata:!!s.expenses[e.id]&&canEditExpenseMetadata(req,e),
     canManageExpense:canApprove(req)&&canApproveExpenseNature(req,e),
-    financialFieldsLocked:lock.locked,financialLockReason:lock.reason,
+    financialFieldsLocked:lock.locked&&!financialFieldsReopenable,financialFieldsReopenable,financialLockReason:lock.reason,finalizedReconciliationTargets,
     payments:(e.payments||[]).map(p=>Object.assign({},p,{unpayBlockedReason:expenseRefunds.hasSource(s,e.id)?'Reverse the linked refund before removing this payment.':unpayBlockedReason(e,p,refs)}))
   }));
 }
@@ -3122,7 +3138,7 @@ function reconciledExpensePayloadChanged(e,b) {
     purchasePaymentProof:e.purchasePaymentProof||'',purchasePaymentProofs:e.purchasePaymentProofs||[e.purchasePaymentProof].filter(Boolean)
   });
   return Object.entries(b).some(([key,value])=>{
-    if(EXPENSE_METADATA_FIELDS.has(key))return false;
+    if(EXPENSE_METADATA_FIELDS.has(key)||EXPENSE_CORRECTION_CONTROL_FIELDS.has(key))return false;
     if(['amount','requestedAmount'].includes(key))return num(value)!==num(expected[key]);
     if(['paidAlready','isInstallment'].includes(key))return(value===true||value==='true')!==!!expected[key];
     if(key==='date')return String(value||'').slice(0,10)!==String(e.date||'').slice(0,10);
@@ -3131,9 +3147,41 @@ function reconciledExpensePayloadChanged(e,b) {
   });
 }
 function validExpenseCorrectionMoney(value){return ['string','number'].includes(typeof value)&&/^\d+(?:\.\d{1,2})?$/.test(String(value))&&Number(value)>0&&Number.isSafeInteger(Math.round(Number(value)*100));}
+function expenseCorrectionSourceIds(e){
+  const expenseId=String(e&&e.id||'').trim(),ids=[expenseId];
+  for(const payment of e&&e.payments||[]){const id=String(payment&&payment.id||'').trim();if(id)ids.push(id.startsWith(expenseId+'/')?id:expenseId+'/'+id);}
+  return Array.from(new Set(ids.filter(Boolean)));
+}
+function pendingApprovalTouchesCorrection(store,approval,scopes,dates){
+  if(!approval||approval.status!=='pending')return false;
+  const draft=(store.bankReconciliationDrafts||{})[approval.draftId]||{},approvalNature=normalizedNature(approval.nature||draft.nature),approvalAccount=canonicalAccountName(approval.account||draft.account),summary=draft.summary||{},from=String(approval.from||summary.from||''),to=String(approval.to||summary.to||'');
+  if(!dates.some(date=>(!from||date>=from)&&(!to||date<=to)))return false;
+  return scopes.some(scope=>scope.nonMonetary?normalizedNature(scope.nature)===approvalNature:canonicalAccountName(scope.account).toLowerCase()===approvalAccount.toLowerCase());
+}
+function reopenExpenseReconciliationState(store,{sourceIds,scopes,dates,actor,reason}){
+  const wanted=new Set(sourceIds),draftChanges=[],approvalChanges=[],now=new Date().toISOString(),drafts=store.bankReconciliationDrafts||{};
+  const claims=(resolution,id)=>String(resolution&&resolution.appId||'')===id||(resolution&&resolution.appIds||[]).map(String).includes(id);
+  for(const draft of Object.values(drafts)){
+    if(!draft||typeof draft!=='object')continue;
+    const resolutions=draft.resolutions||{},remove=new Set();
+    for(const [rowId,resolution] of Object.entries(resolutions))if(Array.from(wanted).some(id=>claims(resolution,id))){remove.add(rowId);if(resolution.groupId)for(const [peerId,peer] of Object.entries(resolutions))if(peer&&peer.groupId===resolution.groupId)remove.add(peerId);for(const peerId of resolution.bankRowIds||[])remove.add(String(peerId));if(resolution.linkedRowId)remove.add(String(resolution.linkedRowId));}
+    if(!remove.size)continue;
+    const before={};for(const rowId of remove)if(resolutions[rowId]){before[rowId]=JSON.parse(JSON.stringify(resolutions[rowId]));delete resolutions[rowId];}
+    for(const mapName of ['bankDateOverrides','bankReconciliationLinks'])for(const id of wanted){const value=(store[mapName]||{})[id];if(value&&String(value.reconciliationDraft||value.draftId||'')===String(draft.id||''))delete store[mapName][id];}
+    draft.decisionAudit=Array.isArray(draft.decisionAudit)?draft.decisionAudit:[];draft.decisionAudit.push({action:'reopen_for_expense_correction',rowIds:Array.from(remove),reason,by:actor,at:now});
+    draftChanges.push({draftId:draft.id,rowIds:Array.from(remove),before});
+  }
+  store.bankReconciliationApprovals=store.bankReconciliationApprovals||{};
+  for(const approval of Object.values(store.bankReconciliationApprovals)){
+    if(!approval||approval.status!=='pending')continue;
+    if(!draftChanges.some(change=>change.draftId===approval.draftId)&&!pendingApprovalTouchesCorrection(store,approval,scopes,dates))continue;
+    const before=JSON.parse(JSON.stringify(approval));approval.status='superseded';approval.supersededAt=now;approval.supersededBy=actor;approval.supersededReason='Expense correction reopened the affected reconciliation. Reviewed bank evidence remains saved and must be resubmitted for Owner approval. '+reason;approvalChanges.push({id:approval.id,before,after:JSON.parse(JSON.stringify(approval))});
+  }
+  return{changed:!!(draftChanges.length||approvalChanges.length),draftChanges,approvalChanges};
+}
 function assertExpenseFinancialCorrection(snapshot,req,e,b){
   const guards=require('./source-correction-guards'),fail=(message,status=409)=>{const error=new Error(message);error.status=status;throw error;};
-  const editable=new Set(['nature','date','amount','requestedAmount','isInstallment','paidAlready','paymentType','paymentAccount','personalAccount','account','billPhoto','billPhotos','qrPhoto','personalPaymentProof','personalPaymentProofs','purchasePaymentProof','purchasePaymentProofs','bill','billNote','fundedBy','channel','exceptionEvidence','exceptionReason',...EXPENSE_METADATA_FIELDS]);
+  const editable=new Set(['nature','date','amount','requestedAmount','isInstallment','paidAlready','paymentType','paymentAccount','personalAccount','account','billPhoto','billPhotos','qrPhoto','personalPaymentProof','personalPaymentProofs','purchasePaymentProof','purchasePaymentProofs','bill','billNote','fundedBy','channel','exceptionEvidence','exceptionReason',...EXPENSE_METADATA_FIELDS,...EXPENSE_CORRECTION_CONTROL_FIELDS]);
   if(Object.keys(b).some(key=>!editable.has(key)))fail('Only expense correction fields are accepted.',400);
   for(const key of ['amount','requestedAmount'])if(b[key]!=null&&!validExpenseCorrectionMoney(b[key]))fail('Enter positive amounts with no more than two decimal places.',400);
   const nextAmount=b.amount==null?num(e.amount):Number(b.amount),nextRequested=b.requestedAmount==null?num(e.requestedAmount||e.amount):Number(b.requestedAmount);
@@ -3146,7 +3194,7 @@ function assertExpenseFinancialCorrection(snapshot,req,e,b){
   const personallyPaid=b.paidAlready==null?e.paidAlready:b.paidAlready===true||b.paidAlready==='true';
   if(e.reconciliationSource||e.creditCardId||e.creditCardStatementId||personallyPaid&&(b.paymentType||e.paymentType)==='Credit'||payments.some(p=>p.creditCardId)||reimbursements.length||num(e.reimbursementAmount)>0||(e.vendorAdvanceApplications||[]).length||payments.filter(p=>p.personalFunds).length>1)fail('This expense has a linked card, advance or reimbursement workflow. Correct that source workflow first.');
   if(e.paidAlready&&(payments.length!==1||!payments[0].personalFunds||!validExpenseCorrectionMoney(payments[0].amount)||num(payments[0].amount)!==num(e.requestedAmount||e.amount)||num(e.personalPaidAmount)!==num(payments[0].amount)||num(e.paidAmount)!==num(payments[0].amount)))fail('The existing personal expense/payment totals disagree. Review the source graph before correcting it; no payment is silently rebuilt.');
-  const sourceIds=[e.id,...payments.map(p=>e.id+'/'+p.id)];
+  const sourceIds=expenseCorrectionSourceIds(e);
   if(!e.id||payments.some(p=>!p.id)||new Set(sourceIds).size!==sourceIds.length)fail('The expense/payment identity is missing or ambiguous.');
   const currentNature=normalizedNature(e.nature),nextNature=b.nature||currentNature,personal=payments.find(p=>p.personalFunds),lastCompany=payments.filter(p=>!p.personalFunds).at(-1);
   const nextPaidAlready=personallyPaid,nextPaymentType=b.paymentType||e.paymentType;
@@ -3181,12 +3229,20 @@ function assertExpenseFinancialCorrection(snapshot,req,e,b){
   if(nextPaidAlready&&nextPaymentType==='Cash')addScope(nextNature,(e.claimant||e.createdBy)+' Cash',!personal||personal.account!==(e.claimant||e.createdBy)+' Cash');
   if(nextNature!==currentNature&&!scopes.some(scope=>scope.nature===nextNature))addScope(nextNature,'');
   guards.assertAudit(snapshot.store);
-  guards.assertUnlocked(snapshot.store,{ids:sourceIds,scopes,dates,records:[e,...payments],external:snapshot.external,bookKey:bankStatementBookKey,canonicalAccount:canonicalAccountName});
+  const unlockOptions={ids:sourceIds,scopes,dates,records:[e,...payments],external:snapshot.external,bookKey:bankStatementBookKey,canonicalAccount:canonicalAccountName};
+  try{guards.assertUnlocked(snapshot.store,unlockOptions);return{reopenPlan:null};}catch(originalError){
+    const reason=String(b.reconciliationReopenReason||b.editReason||'').trim(),candidate=JSON.parse(snapshot.raw),plan=reopenExpenseReconciliationState(candidate,{sourceIds,scopes,dates,actor:req.user&&req.user.username||'system',reason:reason||'Expense correction requested'});
+    if(!plan.changed)throw originalError;
+    try{guards.assertUnlocked(candidate,unlockOptions);}catch{throw originalError;}
+    if(b.reopenReconciliation!==true){const error=new Error('This expense is inside a reconciliation awaiting Owner approval. Continue to reopen only the affected decision and supersede that approval; all reviewed bank evidence will remain saved.');error.status=409;error.reopenReconciliationRequired=true;error.reconciliationImpact={drafts:plan.draftChanges.length,approvals:plan.approvalChanges.length};throw error;}
+    if(reason.length<10)fail('Enter a clear reason of at least 10 characters for reopening the reconciliation.',400);
+    return{reopenPlan:{sourceIds,scopes,dates,reason,expectedDraftIds:plan.draftChanges.map(change=>change.draftId),expectedApprovalIds:plan.approvalChanges.map(change=>change.id)}};
+  }
 }
-function commitExpenseFinancialCorrection(snapshot,s,id){
+function commitExpenseFinancialCorrection(snapshot,s,id,allowedKeys=[]){
   const guards=require('./source-correction-guards'),before=JSON.parse(snapshot.raw),current=readLedgerEditSnapshot();
   if(current.raw!==snapshot.raw||JSON.stringify(current.externalRaw)!==JSON.stringify(snapshot.externalRaw))throw new Error('The expense or accounting evidence changed while saving. Reload and review it again.');
-  guards.assertPreserved(before,s,['expenses','auditLog','auditSeq']);
+  guards.assertPreserved(before,s,['expenses','auditLog','auditSeq',...allowedKeys]);
   for(const key of new Set([...Object.keys(before.expenses||{}),...Object.keys(s.expenses||{})]))if(key!==id&&JSON.stringify(before.expenses[key])!==JSON.stringify(s.expenses[key]))throw new Error('This correction cannot change another expense. Use its source workflow.');
   bankAuthorityTransaction.commit(DATA_DIR,[{fileName:'expenses.json',before:snapshot.raw,after:JSON.stringify(s)}]);
 }
@@ -3255,7 +3311,8 @@ router.post('/api/expenses/:id', (req, res, next) => {
   if(['amount','requestedAmount'].some(key=>b[key]!=null&&!validExpenseCorrectionMoney(b[key])))return res.status(400).json({success:false,error:'Enter positive amounts with no more than two decimal places.'});
   const finalized = e.status !== 'pending';
   const financialLock=expenseFinancialLock(s,e,{blockedReferences:unpayBlockedReferences(s)});
-  if(financialLock.locked&&reconciledExpensePayloadChanged(e,b))return res.status(409).json({success:false,error:'This expense has a reconciled payment. Its amount, date and payment details are locked for every role, including the Owner. Only vendor, particulars and category/type may be edited.',financialFieldsLocked:true,financialLockReason:financialLock.reason});
+  const activeReconciliationReopenable=financialLock.locked&&canEditExpenseFinancials(req)&&expenseHasActiveReconciliationDecision(s,e);
+  if(financialLock.locked&&!activeReconciliationReopenable&&reconciledExpensePayloadChanged(e,b))return res.status(409).json({success:false,error:'This expense has a finalized or source-locked payment. Reopen that exact finalized entry through its Owner-approved undo before changing financial fields. Vendor, particulars and category/type remain editable.',financialFieldsLocked:true,financialLockReason:financialLock.reason});
   if(b.vendor!=null&&sharedVendorIdentityKey(b.vendor)!==sharedVendorIdentityKey(e.vendor)&&(e.vendorAdvanceApplications||[]).some(application=>!application.accountingExcluded&&num(application.amount)>0))return res.status(409).json({success:false,error:'This expense uses an existing vendor advance. Rename or merge the shared vendor ledger to correct its identity, or reverse the advance application in its source workflow before moving this bill to a different vendor. Particulars and category remain editable.'});
   if (expenseRefunds.hasSource(s,e.id)||expenseRefunds.hasCreditApplication(s,e.id)) {
     const lastCompany=(e.payments||[]).filter(p=>!p.personalFunds).at(-1),personal=(e.payments||[]).find(p=>p.personalFunds),accountingFields=['amount','date','nature','vendor','paidAlready','paymentType','fundedBy','account','isInstallment'];
@@ -3268,13 +3325,14 @@ router.post('/api/expenses/:id', (req, res, next) => {
   if (finalized && !isAdmin(req)) return res.status(403).json({ success:false, error:'Only Owner or Admin can edit an approved or paid expense.' });
   const editReason = String(b.editReason || '').trim();
   if (finalized && !editReason) return res.status(400).json({ success:false, error:'Reason for editing an approved or paid expense is required.' });
-  if(financialLock.locked||!reconciledExpensePayloadChanged(e,b)){
+  if(!reconciledExpensePayloadChanged(e,b)){
     const result=editExpenseMetadata(s,req,e,b,editReason);
     if(result.error)return res.status(result.status).json({success:false,error:result.error});
     if(result.changed)saveStore(s);
     return res.json({success:true,expense:decoratedEditableExpense(s,req,e)});
   }
-  try{assertExpenseFinancialCorrection(snapshot,req,e,b);}catch(error){return res.status(error.status||409).json({success:false,error:error.message});}
+  let correction;
+  try{correction=assertExpenseFinancialCorrection(snapshot,req,e,b);}catch(error){return res.status(error.status||409).json({success:false,error:error.message,...(error.reopenReconciliationRequired?{reopenReconciliationRequired:true,reconciliationImpact:error.reconciliationImpact}:financialLock.locked?{financialFieldsLocked:true,financialLockReason:financialLock.reason}:{})});}
   const priorAudit=(s.auditLog||[]).slice(),beforeEdit = JSON.parse(JSON.stringify(e));
   const hasCompanyPayments=(e.payments||[]).some(p=>!p.personalFunds),hasReimbursements=(e.reimbursementPayments||[]).length>0||num(e.reimbursementAmount)>0;
   // A personally-paid amount is one accounting fact represented in the
@@ -3309,7 +3367,7 @@ router.post('/api/expenses/:id', (req, res, next) => {
       if (!approvalNatures(req).includes(nextNature)) return res.status(403).json({ success:false, error:'You cannot move this expense to that accounting entity.' });
       const hasCompanyPayments = (e.payments || []).some(p => !p.personalFunds);
       const hasReimbursements = (e.reimbursementPayments || []).length > 0 || num(e.reimbursementAmount) > 0;
-      if (hasCompanyPayments || hasReimbursements) return res.status(400).json({ success:false, error:'Entity cannot be changed after a company payment or reimbursement has been recorded.' });
+      if (hasReimbursements || hasCompanyPayments&&!(correction&&correction.reopenPlan)) return res.status(400).json({ success:false, error:'Entity cannot be changed after a company payment or reimbursement has been recorded unless its active reconciliation is reopened for this correction.' });
       e.nature = nextNature;
     }
   }
@@ -3395,8 +3453,15 @@ router.post('/api/expenses/:id', (req, res, next) => {
     audit(s,req,'EDITED','expense',e.id,{nature:e.nature,before:beforeEdit,after:e,note:editReason||'Pending expense correction'});
   }
   if((s.auditLog||[]).length!==priorAudit.length+(changes.length?1:0))s.auditLog=priorAudit.concat(changes.length?s.auditLog.at(-1):[]);
-  try{commitExpenseFinancialCorrection(snapshot,s,e.id);}catch(error){return res.status(409).json({success:false,error:error.message});}
-  res.json({ success: true, expense: e });
+  let reopened=null;
+  if(correction&&correction.reopenPlan){
+    const plan=correction.reopenPlan;reopened=reopenExpenseReconciliationState(s,{sourceIds:plan.sourceIds,scopes:plan.scopes,dates:plan.dates,actor:req.user&&req.user.username||'system',reason:plan.reason});
+    const actualDraftIds=reopened.draftChanges.map(change=>change.draftId).sort(),actualApprovalIds=reopened.approvalChanges.map(change=>change.id).sort();
+    if(JSON.stringify(actualDraftIds)!==JSON.stringify(plan.expectedDraftIds.slice().sort())||JSON.stringify(actualApprovalIds)!==JSON.stringify(plan.expectedApprovalIds.slice().sort()))return res.status(409).json({success:false,error:'The reconciliation changed while this correction was being prepared. Reload the expense and review it again; nothing was saved.'});
+    audit(s,req,'EXPENSE_RECONCILIATION_REOPENED','expense',e.id,{nature:e.nature,before:{drafts:reopened.draftChanges.map(change=>({draftId:change.draftId,rowIds:change.rowIds,resolutions:change.before})),approvals:reopened.approvalChanges.map(change=>change.before)},after:{drafts:reopened.draftChanges.map(change=>({draftId:change.draftId,reopenedRowIds:change.rowIds})),approvals:reopened.approvalChanges.map(change=>change.after)},note:plan.reason});
+  }
+  try{commitExpenseFinancialCorrection(snapshot,s,e.id,reopened?['bankReconciliationDrafts','bankReconciliationApprovals','bankDateOverrides','bankReconciliationLinks']:[]);}catch(error){return res.status(409).json({success:false,error:error.message});}
+  res.json({ success: true, expense: decoratedEditableExpense(s,req,e),reconciliationReopened:reopened?{drafts:reopened.draftChanges.length,approvals:reopened.approvalChanges.length}:null });
 });
 
 // ── Approve (GATE 1: bill, or admin-only claimant-paid exception) ─

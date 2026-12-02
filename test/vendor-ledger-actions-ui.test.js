@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const html=fs.readFileSync(path.join(__dirname,'../public/expenses.html'),'utf8');
+const reopenReason='Correct from retained bill evidence';
 const esc=value=>String(value==null?'':value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const section=(from,to)=>html.slice(html.indexOf(from),html.indexOf(to));
 const editCode=section('    var expenseEditorGeneration=','    window.quickEdit =');
@@ -17,7 +18,7 @@ function harness({owner=false,admin=true,manager=false,financialCapability=owner
     setMsg:(...args)=>messages.push(args),hideVendorSuggestions:()=>{},loadConfig:()=>Promise.resolve(),loadVendors:()=>loads.push('vendors'),loadSpendingDashboard:()=>loads.push('spending'),loadList:()=>loads.push('list'),
     uploadFiles:()=>{throw Error('No uploads expected');},uploadFile:()=>{throw Error('No uploads expected');},
     api:(url,options={})=>{calls.push({url,...options});return Promise.resolve(response?response(url,options):options.method==='POST'?{success:true,expense:e,updatedExpenses:1}:{success:true,expense:e});},
-    setTimeout:fn=>fn(),confirm:message=>{confirms.push(message);return true;},procurementCostHtml:()=>'',vendorBalanceHtml:String,proofGallery:()=>''};
+    setTimeout:fn=>fn(),confirm:message=>{confirms.push(message);return true;},prompt:()=>reopenReason,procurementCostHtml:()=>'',vendorBalanceHtml:String,proofGallery:()=>''};
   ['editNature','editPaymentType','editType'].forEach(id=>node(id).value=id==='editNature'?'SANKI':id==='editPaymentType'?'UPI':'variable');
   vm.createContext(s);vm.runInContext(editCode+ledgerCode+managerCode+spendingCode,s);
   return {s,nodes,calls,messages,loads,confirms,e,node};
@@ -112,6 +113,28 @@ test('unpaid entity correction clears and omits the old entity paying account',a
   assert.equal(h.nodes.editLedger.attrs.list,'approvalLedgerList_SAMAST');assert.equal(h.nodes.editPayingAccount.value,'');
   h.nodes.editDate.value='2026-08-29';h.nodes.editGo.onclick();await flush();const payload=JSON.parse(h.calls.find(x=>x.method==='POST').body);
   assert.equal(payload.nature,'SAMAST');assert.equal(Object.hasOwn(payload,'paymentAccount'),false);assert.equal(Object.hasOwn(payload,'personalAccount'),false);
+});
+
+test('waiting reconciliation correction is confirmed, reopened and resubmitted automatically',async()=>{
+  let posts=0;const h=harness({owner:true,expense:{financialFieldsLocked:false},response:(url,options)=>{if(options.method!=='POST')return{success:true,expense:h.e};posts++;return posts===1?{success:false,reopenReconciliationRequired:true,reconciliationImpact:{drafts:1,approvals:1},error:'Reopen required'}:{success:true,expense:h.e,reconciliationReopened:{drafts:1,approvals:1}};}});
+  await h.s.window.editExpense(h.e.id);h.nodes.editAmount.value='19999';h.nodes.editReason.value='Correct from retained bill evidence';h.nodes.editGo.onclick();await flush();await flush();
+  const requests=h.calls.filter(call=>call.method==='POST').map(call=>JSON.parse(call.body));assert.equal(requests.length,2);assert.equal(requests[0].reopenReconciliation,undefined);assert.equal(requests[1].reopenReconciliation,true);assert.equal(requests[1].reconciliationReopenReason,reopenReason);assert.equal(h.confirms.length,1);assert.equal(h.nodes.editDlg.open,false);assert.match(h.messages.at(-1)[0],/reopened/);
+});
+
+test('Owner can reopen the exact finalized row from the expense editor and continue editing',async()=>{
+  const target={nature:'SANKI',account:'Axis',recordId:'BST-1',rowId:'bank-0',available:true};let stage=0;const h=harness({owner:true,expense:{financialFieldsLocked:true,finalizedReconciliationTargets:[target]},response:(url,options)=>{
+    if(url.endsWith('/finalized-entry-undo/request')){stage=1;return{success:true,request:{id:'BRU-1'}};}
+    if(url.endsWith('/finalized-entry-undo/decision')){stage=2;return{success:true,reopened:true,draftId:'BRD-REOPEN-1'};}
+    return stage<2?{success:true,expense:h.e}:{success:true,expense:{...h.e,financialFieldsLocked:false,financialFieldsReopenable:false,finalizedReconciliationTargets:[]}};
+  }});
+  await h.s.window.editExpense(h.e.id);assert.match(h.nodes.editReconciliationActions.innerHTML,/Reopen finalized entry and edit/);assert.equal(h.nodes.editAmount.disabled,true);
+  await h.s.window.reopenFinalizedExpense(0,false);await flush();assert.equal(stage,2);assert.equal(h.nodes.editAmount.disabled,false);assert.match(h.nodes.editMsg.textContent,/reopened/i);
+  const posts=h.calls.filter(call=>call.method==='POST');assert.equal(posts.length,2);assert.deepEqual(JSON.parse(posts[0].body),{nature:'SANKI',account:'Axis',recordId:'BST-1',rowId:'bank-0',reason:reopenReason});assert.equal(JSON.parse(posts[1].body).requestId,'BRU-1');
+});
+
+test('Prashant can request finalized-row reopening without bypassing Owner approval',async()=>{
+  const target={nature:'SANKI',account:'Axis',recordId:'BST-1',rowId:'bank-0',available:true};const h=harness({owner:false,financialCapability:true,expense:{financialFieldsLocked:true,finalizedReconciliationTargets:[target]},response:(url,options)=>options.method==='POST'?{success:true,approvalPending:true,request:{id:'BRU-1'}}:{success:true,expense:h.e}});
+  await h.s.window.editExpense(h.e.id);await h.s.window.reopenFinalizedExpense(0,false);await flush();assert.equal(h.calls.filter(call=>call.method==='POST').length,1);assert.match(h.nodes.editMsg.textContent,/sent to the Owner/);assert.equal(h.nodes.editAmount.disabled,true);
 });
 
 test('selecting replacement proof prevents metadata-only optimization and preserves file uploads',async()=>{

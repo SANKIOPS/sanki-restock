@@ -46,6 +46,16 @@ test('direct finalized linkedRecordIds freeze amount/date', () => {
   assert.equal(result.locked, true); assert.match(result.reason, /finalized reconciliation/); assert.deepEqual(result.references, [ref]);
 });
 
+test('Owner-approved finalized-entry reopening unlocks only its exact expense while the reopened draft exists', () => {
+  const row={id:'bank-0',reopenedAt:'2026-10-13T10:00:00.000Z',reopenedDraftId:'BRD-REOPEN-1',linkedRecordIds:[],undoHistory:[{before:{linkedRecordIds:[ref]}}]};
+  const store={...finalized(row),bankReconciliationDrafts:{'BRD-REOPEN-1':{id:'BRD-REOPEN-1',account:'Axis Bank 3448',nature:'SANKI',transactions:[],resolutions:{}}}};
+  store.bankStatements.BANK.account='Axis Bank 3448';store.bankStatements.BANK.reconciledThrough='2026-10-12';
+  assert.equal(expenseFinancialLock(store,expense()).locked,false,'the exact reopened source is editable');
+  assert.equal(expenseFinancialLock(store,expense({id:'EX-OTHER',payments:[payment({id:'PAY-OTHER'})]})).locked,true,'another movement in the finalized period stays locked');
+  delete store.bankReconciliationDrafts['BRD-REOPEN-1'];
+  assert.equal(expenseFinancialLock(store,expense()).locked,true,'the exception expires when the reopened review no longer exists');
+});
+
 test('finalized ledger snapshots and carried reconciliation links freeze payments', () => {
   for (const field of ['reconciliationRows', 'carriedReconciliationRows']) {
     const store = { bankStatements: { BANK: { imports: [{ [field]: [{ ledger: { id: ref } }] }] } } };

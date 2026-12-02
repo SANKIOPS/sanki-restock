@@ -34,8 +34,14 @@ function assertUnlocked(store, options = {}) {
     if (record.accountingExcluded || record.active === false || record.historicalSettlement || record.provisional || record.voidedAt || record.deletedAt || record.reversedAt || record.supersededBy || ['voided', 'cancelled', 'canceled', 'reversed', 'rejected', 'deleted'].includes(record.status)) fail('Excluded, historical, voided or provisional movements cannot be corrected here.');
     if (forbidden.some(field => !!record[field]) || list(record.batchPaymentIds).length || list(record.reimbursementAllocations).length) fail('This source movement has protected reconciliation or another workflow evidence. Correct that workflow first.');
   }
+  const reopened=new Map(),activeDrafts=store.bankReconciliationDrafts||{};
+  for(const [bookKeyValue,book] of Object.entries(store.bankStatements||{}))for(const record of list(book&&book.imports))for(const row of [...list(record&&record.reconciliationRows),...list(record&&record.carriedReconciliationRows)]){
+    if(!row||!row.reopenedAt||!row.reopenedDraftId||!activeDrafts[row.reopenedDraftId])continue;
+    const history=list(row.undoHistory).at(-1),account=text(book&&book.account||bookKeyValue).replace(/^(PERSONAL|SAMAST|SANKI)\|/i,'');
+    list(history&&history.before&&history.before.linkedRecordIds).map(text).filter(Boolean).forEach(id=>reopened.set(id,{account,nature:text(book&&book.nature||row.entityTag&&row.entityTag.nature)}));
+  }
   const bank = references([store.bankDateOverrides, store.bankReconciliationLinks, store.bankStatements, store.bankReconciliationDrafts, store.bankMovementAuthority, store.bankAmountAuthorityApplications, store.bankAmountAuthorityProposals]);
-  if ([...ids].some(id => bank.has(id))) fail('This movement is reconciled or linked to an active bank review. Its existing reconciliation must be handled through the normal workflow first.');
+  if ([...ids].some(id => bank.has(id)&&!reopened.has(id))) fail('This movement is reconciled or linked to an active bank review. Its existing reconciliation must be handled through the normal workflow first.');
   // Only the exact owned graph is exempt. A separate receipt, reimbursement,
   // loan, settlement or refund that refers to it remains an independent lock.
   const foreign = new Set();
@@ -54,14 +60,14 @@ function assertUnlocked(store, options = {}) {
   for (const scope of scopes) {
     const account = text(scope && scope.account), nature = text(scope && scope.nature), nonMonetary = !account && scope && scope.nonMonetary === true;
     if (!account && !nonMonetary || !['SANKI', 'SAMAST', 'PERSONAL'].includes(nature)) fail('The saved account/entity scope is invalid.');
-    const books = store.bankStatements || {}, keys = new Set([bookAccountKey(bookKey(nature, account)), accountKey(account)]);
+    const books = store.bankStatements || {}, keys = new Set([bookAccountKey(bookKey(nature, account)), accountKey(account)]),reopenedForScope=[...ids].some(id=>{const item=reopened.get(id);return item&&(!account||accountKey(item.account)===accountKey(account));});
     // Physical account evidence is shared even when a row is shown in another
     // Results entity. Changing its display context cannot evade a closed book.
     for (const [key, book] of Object.entries(books)) {
       if (!book || typeof book !== 'object' || Array.isArray(book)) fail('Saved bank-period evidence is invalid.');
       if (book.imports != null && !Array.isArray(book.imports)) fail('Saved bank import evidence is invalid.');
       if (nonMonetary ? book.nature && book.nature !== nature || key.toUpperCase().startsWith('PERSONAL|') && nature !== 'PERSONAL' : !keys.has(bookAccountKey(key)) && accountKey(book.account) !== accountKey(account)) continue;
-      if (book.reconciledThrough && (!validDate(book.reconciledThrough) || dates.some(date => date <= book.reconciledThrough))) fail('This movement touches a finalized bank period. Its amount and date are locked.');
+      if (!reopenedForScope&&book.reconciledThrough && (!validDate(book.reconciledThrough) || dates.some(date => date <= book.reconciledThrough))) fail('This movement touches a finalized bank period. Its amount and date are locked.');
     }
     const openings = [store.openingBalanceDates || {}, ...values(store.openingBalanceDatesByNature)];
     if (!nonMonetary && openings.some(map => Object.entries(map || {}).some(([key,date])=>accountKey(key)===accountKey(account)&&date&&(!validDate(date)||dates.some(value=>value<date))))) fail('This correction would affect a period before the account opening.');
