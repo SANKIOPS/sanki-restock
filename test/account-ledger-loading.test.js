@@ -61,7 +61,7 @@ function harness({ account = bankAccount, owner = false, reconcile = false, url 
     section('    function loadAccountLedger(){', "    var bankDraftId='"),
     line('function bankDraftStatusLabel(status){'),
     line('function bankDraftSwitcher(){'),
-    section('    function bankDraftQueueView(){', '    function loadBankStatement('),
+    section('    function bankDraftCombinedSummary(){', '    function loadBankStatement('),
     section('    function loadBankStatement(', '    function uploadBankStatement('),
     section('    function renderBankReconciliation(d){', '    function bankOpeningEvidenceAmount(')
   ].join('\n'), context);
@@ -254,19 +254,29 @@ test('unfinished periods render together while the selected period remains edita
   const ui = harness();
   ui.context.bankDraftId = 'BRD-LATEST';
   ui.context.bankDraftQueue = [
-    { draftId: 'BRD-EARLIER', from: '2026-11-28', to: '2026-11-29', rows: 1, status: 'waiting_approval', inlineView: { rows: [
-      { id: 'bank-0', status: 'resolved', bank: { date: '2026-11-29', description: 'Earlier reviewed payment', reference: 'UTR-1', debit: 375, credit: 0 }, app: { id: 'EX-1', description: 'Earlier ledger entry', debit: 375, credit: 0 } }
+    { draftId: 'BRD-EARLIER', from: '2026-11-28', to: '2026-11-29', rows: 1, openingBalance: 26051.45, closingBalance: 16051.45, totalDebits: 10000, totalCredits: 0, status: 'waiting_approval', inlineView: { rows: [
+      { id: 'bank-0', status: 'resolved', bank: { date: '2026-11-29', description: 'Earlier reviewed payment', reference: 'UTR-1', debit: 10000, credit: 0 }, app: { id: 'EX-1', date: '2026-11-29', description: 'Earlier ledger entry', debit: 10000, credit: 0 }, resolution: { action: 'match', remark: 'Verified earlier' } }
     ] } },
-    { draftId: 'BRD-LATEST', from: '2026-11-30', to: '2026-11-30', rows: 2, status: 'in_progress', inlineView: null }
+    { draftId: 'BRD-LATEST', from: '2026-11-30', to: '2026-11-30', rows: 2, openingBalance: 16051.45, closingBalance: 15676.45, totalDebits: 375, totalCredits: 0, status: 'in_progress', inlineView: null }
   ];
-  const html = ui.context.bankDraftQueueView();
-  assert.match(html, /Combined unfinished reconciliation/);
-  assert.match(html, /3 bank entries/);
-  assert.match(html, /Earlier reviewed payment/);
-  assert.match(html, /Waiting for Owner approval/);
-  assert.match(html, /2026-11-30 to 2026-11-30/);
-  assert.match(html, /open below/);
-  assert.match(html, /nothing is discarded/);
+  const summary = ui.context.bankDraftQueueView(), earlierRows = ui.context.bankDraftReadonlyRows();
+  assert.match(summary, /Combined unfinished reconciliation/);
+  assert.match(summary, /2026-11-28 to 2026-11-30/);
+  assert.match(summary, /3 bank entries/);
+  assert.match(summary, /Opening 26051.45/);
+  assert.match(summary, /Debits 10375/);
+  assert.match(summary, /Closing 15676.45/);
+  assert.match(summary, /1 cutoff waiting for Owner approval/);
+  assert.match(summary, /one continuous table/);
+  assert.match(summary, /Nothing is discarded or reviewed twice/);
+  assert.doesNotMatch(summary, /<details/);
+  assert.equal(ui.context.bankDraftSwitcher(), '', 'multiple periods must not be presented as separate selectable reconciliations');
+  assert.match(earlierRows, /Earlier reviewed payment/);
+  assert.match(earlierRows, /Earlier ledger entry/);
+  assert.match(earlierRows, /Verified earlier/);
+  assert.match(earlierRows, /Waiting for Owner approval/);
+  assert.match(earlierRows, /Review \/ approve/);
+  assert.match(earlierRows, /BRD-EARLIER/);
 });
 
 test('selected nonempty expense entity is encoded from its own request snapshot', async () => {

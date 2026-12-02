@@ -119,8 +119,11 @@ test('the ledger screen explains the non-blocking approval queue', () => {
   assert.match(html, /Waiting for Owner approval/);
   assert.match(html, /does not block the next statement/);
   assert.match(html, /Final posting remains oldest-first/);
-  assert.match(html, /Continuous reconciliation queue/);
-  assert.match(html, /no period is merged, replaced or discarded/);
+  assert.match(html, /Combined unfinished reconciliation/);
+  assert.match(html, /one continuous table/);
+  assert.match(html, /Nothing is discarded or reviewed twice/);
+  assert.doesNotMatch(html, /Continuous reconciliation queue/);
+  assert.doesNotMatch(html, /separate protected periods/);
   assert.match(html, /Cutoff balance needs resolution/);
   assert.match(html, /No adjustment was created; final posting is blocked/);
 });
