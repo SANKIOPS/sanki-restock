@@ -1,9 +1,17 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily SOP · SANKI</title>
-<link rel="stylesheet" href="/daily-sop.css?v=20261130"></head><body>
-<main class="sop"><header><div><p class="eyebrow">PRASHANT</p><h1>Daily SOP</h1></div><label>Date <input type="date" id="date"></label></header>
+<link rel="stylesheet" href="/daily-sop.css?v=20261202"></head><body>
+<main class="sop"><header><div><p class="eyebrow">PRASHANT</p><h1>Daily SOP</h1></div><div class="header-actions"><button type="button" id="add-task" hidden aria-expanded="false" aria-controls="add-task-form">+ Add Task</button><label>Date <input type="date" id="date"></label></div></header>
+<form id="add-task-form" hidden>
+<label class="task-name">Task name<input id="task-name" name="title" type="text" maxlength="120" required></label>
+<label>Complete By (IST)<input id="task-time" name="time" type="time" required></label>
+<label>Verified by Sir<select id="task-verification" name="verification" aria-label="Verified by Sir"><option value="no">No</option><option value="yes">Yes</option></select></label>
+<div class="form-actions"><button type="submit" id="save-task">Save Task</button><button type="button" id="cancel-task" class="secondary">Cancel</button></div>
+<p class="note">Repeats daily, starting today.</p>
+</form>
+<p id="task-saved" role="status" hidden></p>
 <p id="summary" role="status">Loading…</p>
 <p id="error" role="alert" hidden></p>
 <div class="table-wrap"><table><thead><tr><th>Task</th><th>Complete By</th><th>Status</th></tr></thead><tbody id="tasks"></tbody></table></div>
 <p class="note">All times IST. Sir verifies the marked tasks. Pending reminders repeat every 30 minutes while the portal is open.</p>
-</main><script src="/sidebar.js"></script><script src="/daily-sop.js?v=20261130"></script></body></html>
+</main><script src="/sidebar.js"></script><script src="/daily-sop.js?v=20261202"></script></body></html>
