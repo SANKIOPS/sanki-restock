@@ -41,7 +41,7 @@
     .fld input,.fld select,.fld textarea{ width:100%; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
     .fld input:focus,.fld select:focus,.fld textarea:focus{ outline:2px solid var(--emerald-l); outline-offset:-1px; }
     .fld textarea{ resize:vertical; min-height:44px; }
-    .lineform{ display:grid; grid-template-columns:repeat(12,minmax(104px,1fr)); gap:7px; align-items:end; overflow-x:auto; padding-bottom:2px; }
+    .lineform{ display:grid; grid-template-columns:150px 126px 124px 104px 112px 104px 94px 94px 82px 106px 112px 164px 210px 94px; gap:6px; align-items:end; min-width:1700px; padding-bottom:2px; }
     .lineform .fld.wide{ grid-column:span 2; }
     .settingsgrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; align-items:end; }
     table{ width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:12px; overflow:hidden; font-size:12.5px; }
@@ -106,10 +106,11 @@
     .tab.active{ background:var(--panel); color:var(--emerald-d); }
     .rolebadge{ font-size:11px; font-weight:700; padding:4px 10px; border-radius:999px; background:#ecfdf5; color:var(--emerald-d); border:1px solid #a7f3d0; }
     .photocell{ display:flex; align-items:center; gap:8px; }
-    .polist{ display:grid; gap:8px; }
-    .porow{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; cursor:pointer; }
-    .porow:hover{ border-color:var(--emerald-l); background:#f9fdfb; }
-    .porow.active{ border-color:var(--emerald-d); background:#eefdf6; box-shadow:0 0 0 2px var(--emerald-l) inset; }
+    .polist{ display:block; overflow-x:auto; }
+    .porow{ cursor:pointer; }
+    .porow:nth-child(even){ background:#faf8ee; }
+    .porow:hover{ background:#edf4e9; }
+    .porow.active{ background:#def4e8; box-shadow:inset 3px 0 var(--emerald-d); }
     .ow-toolbar{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
     .ow-switch{ display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; background:#fff; }
     .ow-switch button{ border:0; border-radius:0; background:#fff; color:var(--muted); }
@@ -138,7 +139,7 @@
     .purchase-payment-button{font:inherit;border:0;border-radius:999px;padding:4px 9px;cursor:pointer;background:#f1f5f9;color:#334155;white-space:nowrap}
     .purchase-table-record:hover{background:#f7faf9}
     .purchase-primary{background:linear-gradient(135deg,#fffdf6 0%,#f4fbf7 100%)}
-    .purchase-header-grid{display:grid;grid-template-columns:130px minmax(180px,1.5fr) 150px 130px minmax(150px,1fr);gap:8px;align-items:end}
+    .purchase-header-grid{display:grid;grid-template-columns:92px minmax(220px,1.7fr) 132px 96px minmax(150px,1fr);gap:6px;align-items:end;min-width:820px}
     .po-number-card{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#f2faf6;min-height:34px;font:700 13px ui-monospace,Menlo,monospace;color:var(--emerald-d)}
     .purchase-notices{position:relative;margin-top:7px}
     .purchase-notice-count{display:inline-flex;min-width:18px;height:18px;padding:0 5px;align-items:center;justify-content:center;border-radius:999px;background:#b42318;color:#fff;font-size:10px;font-weight:800}
@@ -146,7 +147,34 @@
     .purchase-notice-item{display:block;width:100%;border:0;border-bottom:1px solid var(--line);background:#fff;color:var(--ink);text-align:left;padding:10px;border-radius:7px;cursor:pointer}
     .purchase-notice-item:hover{background:#f2faf6}.purchase-notice-item:last-child{border-bottom:0}
     .compact-scroll{overflow-x:auto}
-    @media(max-width:980px){.purchase-header-grid{grid-template-columns:repeat(2,minmax(150px,1fr))}.lineform{grid-template-columns:repeat(6,minmax(112px,1fr));min-width:920px}}
+    /* Purchases follows the same dense ledger language as Content & Posting. */
+    .purchase-ledger{background:var(--ivory2);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:8px}
+    .purchase-ledger-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px;padding:7px 10px;background:var(--emerald-d);color:#fffdf6;font-size:10px;font-weight:800;letter-spacing:.75px;text-transform:uppercase}
+    .purchase-ledger-head .muted{color:#d8f2e7;font-size:10px;font-weight:500;letter-spacing:0;text-transform:none}
+    .purchase-ledger-body{padding:7px 9px;overflow-x:auto}
+    .purchase-ledger .fld label{font-size:9px;line-height:1.15;margin-bottom:3px;letter-spacing:.55px}
+    .purchase-ledger .fld input,.purchase-ledger .fld select{height:31px;padding:5px 7px;border-radius:5px;font-size:11.5px}
+    .purchase-ledger .btn{min-height:31px;padding:6px 10px;border-radius:6px;font-size:11.5px}
+    .invoice-compact-row{display:grid;grid-template-columns:minmax(250px,1.2fr) 190px minmax(180px,1fr);gap:7px;align-items:center;min-width:760px}
+    .invoice-compact-row input[type=file]{min-width:0;font-size:11px}
+    .invoice-compact-row .sub{margin:0;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ledger-actions{display:flex;align-items:center;gap:5px;white-space:nowrap}
+    .ledger-actions .btn{min-height:29px;padding:5px 9px}
+    .purchase-lines-ledger .purchase-ledger-body{padding:0}
+    .purchase-lines-ledger #linesHost{margin:0!important}
+    .purchase-filter-row{display:grid;grid-template-columns:minmax(220px,1.35fr) 1fr 1fr 1fr auto;gap:7px;align-items:end;min-width:900px}
+    .on-way-ledger>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;background:var(--emerald-d);color:#fffdf6;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.7px}
+    .on-way-ledger>summary::-webkit-details-marker{display:none}.on-way-ledger>summary:after{content:'+';font-size:16px}.on-way-ledger[open]>summary:after{content:'−'}
+    .on-way-body{padding:8px 10px;background:var(--ivory2)}
+    .po-ledger-table{width:100%;min-width:1050px;table-layout:fixed;border:0;border-radius:0;font-size:11.5px}
+    .po-ledger-table th{background:var(--emerald-d);color:#fffdf6;font-size:9px;letter-spacing:.65px;padding:8px 7px}
+    .po-ledger-table td{padding:7px;vertical-align:middle;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .po-ledger-table th:nth-child(1){width:42px}.po-ledger-table th:nth-child(2){width:92px}.po-ledger-table th:nth-child(3){width:170px}.po-ledger-table th:nth-child(4){width:130px}.po-ledger-table th:nth-child(5){width:104px}.po-ledger-table th:nth-child(6){width:150px}.po-ledger-table th:nth-child(7){width:64px}.po-ledger-table th:nth-child(8){width:148px}.po-ledger-table th:nth-child(9){width:190px}
+    .po-ledger-table .poLineSel{width:100%;min-width:0;height:27px;font-size:10.5px!important;padding:3px 5px!important;margin:0!important;border-radius:5px!important}
+    .po-ledger-table .pill{font-size:9.5px;white-space:nowrap}
+    .po-ledger-table .po-id{font-weight:800;color:var(--emerald-d)}
+    .po-ledger-table .eta-overdue{color:var(--err);font-weight:700}.po-ledger-table .eta-ok{color:var(--emerald-d);font-weight:700}
+    @media(max-width:980px){.purchase-header-grid{min-width:820px}.lineform{min-width:1700px}}
   </style>
 </head>
 <body>
@@ -178,14 +206,13 @@
         <span>Editing <b id="editingPoLabel"></b> — change any detail below, then <b>Update PO</b>. Size, colour and product changes update the SKU automatically.</span>
         <button class="btn ghost sm" id="cancelEditPo">Cancel edit</button>
       </div>
-      <div class="panel purchase-primary">
-        <h2 style="margin-top:0">Auto-fill from invoice <span class="muted" style="font-size:12px;font-weight:400">— upload the vendor invoice (Chinese OK); we read it &amp; fill the lines for you to review</span></h2>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div class="purchase-ledger purchase-primary">
+        <div class="purchase-ledger-head"><span>Invoice auto-fill</span><span class="muted">Chinese invoices translated · totals checked before save</span></div>
+        <div class="purchase-ledger-body invoice-compact-row">
           <input id="invoiceFile" type="file" accept="image/*,application/pdf" style="font-size:12px" />
           <button class="btn" id="parseInvoiceBtn">Read invoice &amp; fill lines</button>
-          <span class="muted" id="invoiceNote" style="font-size:12px"></span>
+          <span class="sub" id="invoiceNote">Upload a bill to fill editable product rows.</span>
         </div>
-        <p class="sub">Upload the bill first. Invoice vision reads Chinese receipt cards, size grids and product tables, translates them, and fills reviewable lines. Printed totals are checked against the extracted lines before you save.</p>
       </div>
 
       <div class="panel hidden" aria-hidden="true">
@@ -199,9 +226,9 @@
         <p class="sub" id="settingsNote"></p>
       </div>
 
-      <div class="panel purchase-primary">
-        <h2 style="margin-top:0">Purchase details <span class="muted" style="font-size:12px;font-weight:400">— entered once for this PO</span></h2>
-        <div class="purchase-header-grid">
+      <div class="purchase-ledger purchase-primary">
+        <div class="purchase-ledger-head"><span>Purchase details</span><span class="muted">Entered once for this PO</span></div>
+        <div class="purchase-ledger-body"><div class="purchase-header-grid">
           <div class="fld"><label>PO number</label><div class="po-number-card" id="nextPoNumber">Assigning…</div></div>
           <div class="fld"><label>Vendor name <span style="color:var(--err)">*</span></label><select id="b_vendor"><option value="">Select vendor…</option><option value="__new__">+ Add new vendor…</option></select></div>
           <div class="fld"><label>Bill date <span style="color:var(--err)">*</span></label><input id="b_datePurchase" type="date" /></div>
@@ -211,13 +238,13 @@
           <div class="fld" id="sourceBatchWrap" style="display:none"><label>Fresh Procurement batch</label><select id="b_sourceBatch"><option value="">Not linked</option></select></div>
           <div class="fld hidden"><label>Sourced from</label><select id="b_origin"><option value="china" selected>China</option></select></div>
           <div class="fld" id="transportWrap" style="display:none"><label>Total transport ₹ <span class="muted" style="font-weight:400;text-transform:none">(split by pieces)</span></label><input id="b_transportTotal" type="number" min="0" step="0.01" placeholder="whole shipment" /></div>
-        </div>
+        </div></div>
         <p class="sub" id="etaNote" style="margin:6px 2px 0"></p>
       </div>
 
-      <div class="panel">
-        <h2 style="margin-top:0">Add product details <span class="muted" style="font-size:12px;font-weight:400">— one compact row · minimum one reference photo required</span></h2>
-        <div class="lineform">
+      <div class="purchase-ledger">
+        <div class="purchase-ledger-head"><span>Add product details</span><span class="muted">One row · minimum one reference photo required</span></div>
+        <div class="purchase-ledger-body"><div class="lineform">
           <div class="fld"><label>Product name</label><input id="f_designName" placeholder="e.g. Glowing" /></div>
           <div class="fld"><label>Group</label><select id="f_group"><option value="">Select</option><option value="casuals">SANKI Casuals</option><option value="funky">SANKI Funky</option></select></div>
           <div class="fld"><label>Category</label><select id="f_productType"></select></div>
@@ -234,14 +261,14 @@
             <div class="photocell"><input id="f_photo" type="file" accept="image/*" style="font-size:12px" /><img id="f_photoThumb" class="thumb thumb-lg hidden" title="Click to enlarge" alt="" /></div>
           </div>
           <div class="fld"><label>&nbsp;</label><button class="btn" id="addLine">Add product</button></div>
-        </div>
+        </div></div>
         <p class="sub" id="photoNote"></p>
       </div>
 
-      <div class="panel">
-        <div class="lines-hdr" style="display:flex; justify-content:space-between; align-items:center; position:sticky; top:0; z-index:20; background:var(--ivory,#fbfaf7); padding:8px 2px; margin:-4px 0 4px; border-bottom:1px solid var(--line);">
-          <h2 style="margin:0">Lines <span class="muted" id="lineCount"></span> <span id="linesVendor" style="font-size:13px;font-weight:600;color:var(--emerald-d,#047857)"></span></h2>
-          <div>
+      <div class="purchase-ledger purchase-lines-ledger">
+        <div class="purchase-ledger-head lines-hdr">
+          <span>Lines <span id="lineCount"></span> <span id="linesVendor"></span></span>
+          <div class="ledger-actions">
             <button class="btn ghost" id="editAllLinesBtn">Edit entire table</button>
             <button class="btn hidden" id="saveAllLinesBtn">Save all table changes</button>
             <button class="btn ghost hidden" id="cancelAllLinesBtn">Cancel edits</button>
@@ -250,14 +277,15 @@
             <button class="btn warn hidden" id="updatePoBtn">Update PO →</button>
           </div>
         </div>
-        <div id="linesHost" style="margin-top:10px;overflow-x:auto"></div>
-        <div id="advanceResult"></div>
+        <div class="purchase-ledger-body"><div id="linesHost" style="margin-top:10px;overflow-x:auto"></div><div id="advanceResult"></div></div>
       </div>
     </div>
 
     <!-- ══════════ VIEW 2: RECEIVE & POST ══════════ -->
     <div id="viewReceive" class="hidden">
-      <div class="panel" id="onWayPanel">
+      <details class="purchase-ledger on-way-ledger" id="onWayPanel">
+        <summary>What is on the way? <span class="muted">Open arrivals overview</span></summary>
+        <div class="on-way-body">
         <div class="ow-toolbar">
           <div>
             <h2 style="margin:0">What is on the way?</h2>
@@ -284,28 +312,29 @@
         </div>
         <div id="owTotals"><p class="sub" style="margin-top:12px">Loading on-the-way purchases…</p></div>
         <div id="owGroups"></div>
-      </div>
-      <div class="panel">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <h2 style="margin:0">Saved purchases</h2>
+        </div>
+      </details>
+      <div class="purchase-ledger">
+        <div class="purchase-ledger-head">
+          <span>Posted purchases</span>
           <button class="btn ghost sm" id="refreshPos">Refresh</button>
         </div>
-        <p class="sub">Open a purchase once goods arrive: enter each garment's weight → landed cost is computed → save the received purchase.</p>
-        <div class="settingsgrid" id="poFilterBar" style="margin-top:6px">
+        <div class="purchase-ledger-body"><div class="purchase-filter-row" id="poFilterBar">
           <div class="fld"><label>Search <span class="muted" style="font-weight:400;text-transform:none">PO / vendor / bill / design</span></label><input id="poSearch" type="search" placeholder="Type to filter…" autocomplete="off"></div>
           <div class="fld"><label>Vendor</label><select id="poVendorFilter"><option value="">All vendors</option></select></div>
           <div class="fld"><label>Status</label><select id="poStatusFilter"><option value="all" selected>All</option><option value="open">Open (not posted)</option><option value="advance">Advance</option><option value="received">Received</option><option value="posted">Posted</option></select></div>
           <div class="fld"><label>Source</label><select id="poOriginFilter"><option value="">Any source</option><option value="china">China</option><option value="india">India</option></select></div>
-        </div>
-        <p class="sub" id="poFilterNote" style="margin:4px 2px 0"></p>
-        <div id="poListHost" class="polist" style="margin-top:10px"></div>
+          <p class="sub" id="poFilterNote" style="margin:0 0 6px;align-self:end;white-space:nowrap"></p>
+        </div></div>
+        <div id="poListHost" class="polist"></div>
       </div>
       <div id="poDetailHost"></div>
     </div>
 
     <!-- ══════════ VIEW 3: PURCHASES SUMMARY ══════════ -->
-    <div id="viewSummary" class="hidden">
-      <div class="panel">
+    <details id="viewSummary" class="purchase-ledger on-way-ledger hidden">
+      <summary>Purchase summary &amp; history <span class="muted">Reports and payment analysis</span></summary>
+      <div class="on-way-body">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <h2 style="margin:0">Purchase history</h2>
           <button class="btn ghost sm" id="refreshSummary">Refresh</button>
@@ -332,7 +361,7 @@
         <div id="sumHost" style="margin-top:14px"></div>
         <section id="vendorPaymentSummary" style="margin-top:26px"></section>
       </div>
-    </div>
+    </details>
   </div>
 
   <script src="/sidebar.js"></script>
@@ -1733,7 +1762,6 @@
     function renderPoList(){
       var matched=allPos.filter(poMatches);
       var pos=matched.filter(function(p){ return p.status!=='posted'; });
-      var posted=matched.filter(function(p){ return p.status==='posted'; });
       var html='';
       if(!matched.length){
         html='<p class="muted">'+(allPos.length?'No purchases match your search / filters.':'No open purchases. Create one under “New advance purchase”.')+'</p>';
@@ -1742,11 +1770,10 @@
         if(pos.length){
           html='<div id="poBulkBar" style="display:none;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;padding:8px 10px;background:var(--ivory2);border:1px solid var(--line);border-radius:8px">'+
             '<span class="muted" id="poSelCount" style="font-size:13px">0 selected</span>'+
-            '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="poEditSel">Edit</button><button class="btn danger sm" id="poDelSel">Delete selected</button></div></div>'+
-            pos.map(poRow).join('');
+            '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="poEditSel">Edit</button><button class="btn danger sm" id="poDelSel">Delete selected</button></div></div>';
         }
+        html+='<table class="po-ledger-table"><thead><tr><th>Select</th><th>PO</th><th>Vendor</th><th>Bill</th><th>Purchased</th><th>Expected / received</th><th>Items</th><th>Group</th><th>Status</th></tr></thead><tbody>'+matched.map(poRow).join('')+'</tbody></table>';
         el('poListHost').innerHTML=html;
-        if(posted.length){ el('poListHost').innerHTML+='<h2>Posted'+((el('poStatusFilter')&&el('poStatusFilter').value)==='posted'?'':' history')+'</h2>'+posted.map(poRow).join(''); }
       }
       // count note
       var note=el('poFilterNote'); if(note){ note.textContent = allPos.length ? ('Showing '+matched.length+' of '+allPos.length+' purchase(s).') : ''; }
@@ -1785,21 +1812,21 @@
       else if(p.workflowState==='awaiting_weight_approval')m=['rec','Weight approval awaited'];
       else if(p.workflowState==='awaiting_final_landed_cost')m=['rec','Final landed cost awaited'];
       var n=(p.lines||[]).length;
-      var eta='';
+      var eta='—';
       if(p.status!=='posted' && p.expectedReceiveDate){
         var lbl=etaLabel(p.expectedReceiveDate), overdue=(daysUntil(p.expectedReceiveDate)||0)<0;
-        eta='<div class="muted" style="font-size:12px;margin-top:3px">Expected: '+esc(fmtDate(p.expectedReceiveDate))+' <span style="color:'+(overdue?'var(--err)':'var(--emerald-d)')+';font-weight:600">('+esc(lbl)+')</span></div>';
+        eta=esc(fmtDate(p.expectedReceiveDate))+' <span class="'+(overdue?'eta-overdue':'eta-ok')+'">'+esc(lbl)+'</span>';
+      } else if(p.receivedAt){
+        eta=esc(fmtDate(p.receivedAt));
       }
-      var chk = p.status!=='posted' ? '<input type="checkbox" class="poCheck" data-po="'+esc(p.id)+'" title="Select" style="margin-right:10px;transform:scale(1.15)">' : '';
-      var purch = p.datePurchase ? (' · purchased '+esc(fmtDate(p.datePurchase))) : '';
+      var chk = p.status!=='posted' ? '<input type="checkbox" class="poCheck" data-po="'+esc(p.id)+'" title="Select">' : '—';
       var lineBg = p.line==='funky'?'#ede9fe':(p.line==='casuals'?'#dcfce7':'#fff');
       var lineSel='<select class="poLineSel" data-po="'+esc(p.id)+'" title="Product line — Funky or Casuals" style="font-size:11px;padding:2px 6px;border:1px solid var(--line);border-radius:7px;margin-right:8px;background:'+lineBg+'">'+
         '<option value=""'+(!p.line?' selected':'')+'>Unclassified</option>'+
         '<option value="funky"'+(p.line==='funky'?' selected':'')+'>SANKI Funky</option>'+
         '<option value="casuals"'+(p.line==='casuals'?' selected':'')+'>SANKI Casuals</option>'+
       '</select>';
-      return '<div class="porow" data-po="'+esc(p.id)+'"><div style="display:flex;align-items:center">'+chk+'<div><b>'+esc(p.id)+'</b> <span class="muted">· '+esc(p.vendor||'—')+(p.billNo?(' · bill '+esc(p.billNo)):'')+purch+' · '+n+' line(s)</span>'+eta+'</div></div>'+
-        '<div style="display:flex;align-items:center">'+lineSel+'<span class="pill '+m[0]+'">'+esc(m[1])+'</span></div></div>';
+      return '<tr class="porow" data-po="'+esc(p.id)+'"><td>'+chk+'</td><td class="po-id">'+esc(p.id)+'</td><td title="'+esc(p.vendor||'—')+'">'+esc(p.vendor||'—')+'</td><td title="'+esc(p.billNo||'—')+'">'+esc(p.billNo||'—')+'</td><td>'+esc(p.datePurchase?fmtDate(p.datePurchase):'—')+'</td><td>'+eta+'</td><td>'+n+'</td><td>'+lineSel+'</td><td><span class="pill '+m[0]+'">'+esc(m[1])+'</span></td></tr>';
     }
     // bulk edit / delete (delegated — the buttons live inside poListHost)
     el('poListHost').addEventListener('click',function(e){
