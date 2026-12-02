@@ -120,6 +120,31 @@ test('qualified original-source bank links are preserved without being mistaken 
   assert.equal(fs.readFileSync(expensesFile, 'utf8'), before, 'the original source-bank evidence is never detached or edited');
 });
 
+test('discard permits exact generated-statement replacements of finalized unbilled rows without superseding their source', () => {
+  const state = fixture();
+  state.source.kind = 'unbilled';
+  state.review.kind = 'billed';
+  for (const row of state.review.rows) {
+    row.replaces = row.duplicateOf;
+    delete row.duplicateOf;
+  }
+  accounting.syncPostings(state.cards, state.expenses);
+  write(cardsFile, state.cards); write(expensesFile, state.expenses);
+  const beforeCards = clone(state.cards), beforeExpenses = fs.readFileSync(expensesFile, 'utf8');
+  const result = invoke();
+  assert.equal(result.status, 200, result.body && result.body.error);
+  const after = read(cardsFile), next = after.statements[state.review.id];
+  assert.deepEqual(after.statements[state.source.id], beforeCards.statements[state.source.id], 'discard never supersedes or edits the finalized unbilled source');
+  assert.equal(fs.readFileSync(expensesFile, 'utf8'), beforeExpenses, 'the existing unbilled postings and their bank evidence stay byte-identical');
+  for (const [index, row] of next.rows.entries()) {
+    assert.deepEqual(row.replaces, state.review.rows[index].replaces, 'the verified replacement pointer remains available for later finalization');
+    assert.equal(row.category, '');
+    assert.equal(row.nature, '');
+    assert.equal(row.confirmed, false);
+  }
+  assert.equal(result.body.statement.canDiscardReview, true);
+});
+
 for (const [name, mutate] of [
   ['missing target statement', s => { delete s.cards.statements[s.source.id]; }],
   ['same-statement pointer', s => { s.review.rows[0].duplicateOf.statementId = s.review.id; }],
