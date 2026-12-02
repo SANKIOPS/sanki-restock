@@ -12,6 +12,24 @@ test('reconciliation refreshes retain stable transaction anchors', () => {
   assert.match(html, /same\.getBoundingClientRect\(\)\.top-anchor\.top/);
 });
 
+test('rows needing review render before confirmed and resolved history', () => {
+  const start = html.indexOf('    function bankReconciliationDisplayRank(');
+  const end = html.indexOf('    function bankOpeningAnchorConflict(', start);
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(html.slice(start, end), context);
+  const rows = [
+    { id: 'resolved', status: 'resolved' },
+    { id: 'matched', status: 'matched' },
+    { id: 'missing', status: 'missing_in_app' },
+    { id: 'suggested', status: 'possible_match' },
+    { id: 'prior', status: 'already_reconciled' },
+    { id: 'entity', status: 'matched', ownershipUnresolved: true }
+  ];
+  assert.deepEqual(Array.from(context.bankRowsForReview(rows), row => row.id), ['entity','suggested','missing','matched','resolved','prior']);
+  assert.deepEqual(rows.map(row => row.id), ['resolved','matched','missing','suggested','prior','entity'],'display sorting must not mutate reconciliation evidence order');
+});
+
 test('a local resolution refresh never starts a second statement reload', () => {
   assert.match(html, /keepCurrentReconciliation=.*bankReconciliationLocalUpdate/);
   assert.match(html, /!keepCurrentReconciliation\)loadBankStatement\(\)/);
