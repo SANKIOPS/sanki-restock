@@ -124,9 +124,12 @@ test('discard permits exact generated-statement replacements of finalized unbill
   const state = fixture();
   state.source.kind = 'unbilled';
   state.review.kind = 'billed';
-  for (const row of state.review.rows) {
+  for (const [index, row] of state.review.rows.entries()) {
     row.replaces = row.duplicateOf;
     delete row.duplicateOf;
+    row.id = 'CCR-BILLED-' + index;
+    row.narration += ' BILLED STATEMENT TEXT';
+    row.postingDate = '2026-06-' + String(20 + index).padStart(2, '0');
   }
   accounting.syncPostings(state.cards, state.expenses);
   write(cardsFile, state.cards); write(expensesFile, state.expenses);

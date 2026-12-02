@@ -2,6 +2,7 @@
 
 // Review-only helpers: never post, reconcile or rebuild merchant rules.
 const guards = require('./source-correction-guards');
+const cardAccounting = require('./credit-card-accounting');
 const FIELDS = ['classification', 'type', 'category', 'nature', 'channel'];
 const NATURES = ['SANKI', 'SAMAST', 'PERSONAL'];
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -54,8 +55,7 @@ function replacementTarget(cards, statement, card, row, used, { canPersonal, vis
   if (matches.length !== 1 || used.has(key)) fail('The replaced unbilled row identity is missing, ambiguous or reused.');
   const target = matches[0];
   if (target.replaces || target.duplicateOf || target.supersededBy || target.linkedStatementId || target.statementId || target.creditCardStatementId || target.active === false || target.accountingExcluded || target.deletedAt || target.voidedAt || target.reversedAt || ['duplicate', 'link', 'merge', 'replace'].includes(target.duplicateResolution) || ['voided', 'cancelled', 'canceled', 'reversed', 'rejected', 'deleted'].includes(target.status)) fail('The replaced unbilled source is inactive or linked to another correction workflow.');
-  const reference = value => value == null ? '' : typeof value === 'string' ? value.trim() : null;
-  if (row.date !== target.date || row.amount !== target.amount || row.debit !== target.debit || row.credit !== target.credit || row.narration !== target.narration || reference(row.reference) === null || reference(target.reference) === null || reference(row.reference) !== reference(target.reference) || (row.postingDate || '') !== (target.postingDate || '')) fail('The generated statement row no longer agrees with its replaced unbilled transaction. No review was discarded.');
+  if (row.amount !== target.amount || row.debit !== target.debit || row.credit !== target.credit || !cardAccounting.rowMatches(row, target)) fail('The generated statement row no longer agrees with its replaced unbilled transaction. No review was discarded.');
   if (target.allocations != null && !Array.isArray(target.allocations)) fail('The replaced statement ownership allocation cannot be verified.');
   if (target.nature === 'PERSONAL' && !canPersonal || (target.allocations || []).some(item => item && item.nature === 'PERSONAL' && !canPersonal)) fail('A private replaced statement allocation is not accessible. Its review was preserved.', 403);
   if (target.payingAccount && !visibleSource(target.payingNature, target.payingAccount)) fail('An inaccessible replaced settlement source prevents discarding this review.', 403);
