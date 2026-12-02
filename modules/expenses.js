@@ -3149,8 +3149,11 @@ function assertExpenseFinancialCorrection(snapshot,req,e,b){
   const sourceIds=[e.id,...payments.map(p=>e.id+'/'+p.id)];
   if(!e.id||payments.some(p=>!p.id)||new Set(sourceIds).size!==sourceIds.length)fail('The expense/payment identity is missing or ambiguous.');
   const currentNature=normalizedNature(e.nature),nextNature=b.nature||currentNature,personal=payments.find(p=>p.personalFunds),lastCompany=payments.filter(p=>!p.personalFunds).at(-1);
+  const nextPaidAlready=personallyPaid,nextPaymentType=b.paymentType||e.paymentType;
   const changedAmount=['amount','requestedAmount'].some(key=>b[key]!=null&&Number(b[key])!==num(e[key]||e.amount));
-  const accountChange=(b.paymentAccount!=null&&String(b.paymentAccount).trim()!==String(lastCompany&&lastCompany.account||e.account||''))||(b.personalAccount!=null&&String(b.personalAccount).trim()!==String(personal&&personal.account||''))||(b.account!=null&&String(b.account).trim()!==String(e.account||''));
+  const companyAccountChange=!!lastCompany&&b.paymentAccount!=null&&String(b.paymentAccount).trim()!==String(lastCompany.account||e.account||'');
+  const personalAccountChange=nextPaidAlready&&nextPaymentType!=='Cash'&&b.personalAccount!=null&&String(b.personalAccount).trim()!==String(personal&&personal.account||'');
+  const accountChange=companyAccountChange||personalAccountChange||(b.account!=null&&String(b.account).trim()!==String(e.account||''));
   if((changedAmount||accountChange)&&!canEditExpenseFinancials(req))fail('Your Manage permissions do not allow expense amount or paying-account corrections.',403);
   if(b.account!=null&&String(b.account).trim()!==String(e.account||''))fail('Use the paying-account correction field; the expense account cannot be changed independently.',400);
   const scopes=[],dates=[e.date,...payments.map(p=>p.date||e.date),b.date||e.date];
@@ -3165,10 +3168,17 @@ function assertExpenseFinancialCorrection(snapshot,req,e,b){
   };
   [e.account,...payments.map(p=>p.account)].filter(Boolean).forEach(account=>addScope(currentNature,account));
   if(!scopes.length)addScope(currentNature,'');
-  if(nextNature!==currentNature)[e.account,...payments.map(p=>p.account)].filter(Boolean).forEach(account=>addScope(nextNature,account,true));
-  for(const field of ['paymentAccount','personalAccount'])if(b[field]!=null&&String(b[field]).trim()){const original=field==='paymentAccount'?lastCompany&&lastCompany.account||e.account||'':personal&&personal.account||'';addScope(nextNature,b[field],String(b[field]).trim()!==String(original));}
-  const nextPaidAlready=b.paidAlready==null?e.paidAlready:b.paidAlready===true||b.paidAlready==='true';
-  if(nextPaidAlready&&(b.paymentType||e.paymentType)==='Cash')addScope(nextNature,(e.claimant||e.createdBy)+' Cash',!personal||personal.account!==(e.claimant||e.createdBy)+' Cash');
+  // Hidden form values are not accounting instructions.  An unpaid expense
+  // has no company paying account to move, so an old entity's selected option
+  // must not be validated or posted into the destination entity.  Existing
+  // claimant-funded payments, however, move with the bill and retain their
+  // exact source account.
+  if(lastCompany&&b.paymentAccount!=null&&String(b.paymentAccount).trim())addScope(nextNature,b.paymentAccount,companyAccountChange);
+  if(nextPaidAlready&&nextPaymentType!=='Cash'){
+    const nextPersonalAccount=String(b.personalAccount!=null?b.personalAccount:personal&&personal.account||'').trim();
+    if(nextPersonalAccount)addScope(nextNature,nextPersonalAccount,nextPersonalAccount!==String(personal&&personal.account||''));
+  }
+  if(nextPaidAlready&&nextPaymentType==='Cash')addScope(nextNature,(e.claimant||e.createdBy)+' Cash',!personal||personal.account!==(e.claimant||e.createdBy)+' Cash');
   if(nextNature!==currentNature&&!scopes.some(scope=>scope.nature===nextNature))addScope(nextNature,'');
   guards.assertAudit(snapshot.store);
   guards.assertUnlocked(snapshot.store,{ids:sourceIds,scopes,dates,records:[e,...payments],external:snapshot.external,bookKey:bankStatementBookKey,canonicalAccount:canonicalAccountName});

@@ -3519,7 +3519,8 @@ test('new accounting UI defaults to current month, uses compact rows and opens p
   assert.match(html,/expenseNature=el\('lg_expense_nature'\)\.value/);
   assert.match(html,/expenseNature='\+encodeURIComponent\(expenseNature\)/);
   assert.match(html,/id="editPayingAccount"/);
-  assert.match(html,/paymentAccount:el\('editPayingAccount'\)\.value/);
+  assert.match(html,/financial\.paymentAccount=el\('editPayingAccount'\)\.value/);
+  assert.match(html,/some\(function\(p\)\{return !p\.personalFunds;\}\)\)financial\.paymentAccount/);
 });
 
 test('credit payables filter includes fully and partially unpaid credit expenses', () => {

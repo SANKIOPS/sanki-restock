@@ -14,7 +14,7 @@ function harness({owner=false,admin=true,manager=false,financialCapability=owner
     setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this.listeners[k]=fn;},focus(){},showModal(){this.open=true;},close(){this.open=false;},querySelectorAll(){return[];}});
   const e={id:'EX-00112',nature:'SANKI',status:'paid',date:'2026-08-28',amount:20000,vendor:'UJ',particulars:'Old particulars',ledger:'General',type:'variable',paymentType:'UPI',paidAlready:false,payments:[{id:'PAY-001',amount:20000,account:'Axis',date:'2026-08-28',proof:'/proof-one.jpg'}],...expense};
   const s={window:{},cfg:{isAdmin:admin,isOwner:owner,canManageVendors:manager,canEditExpenseFinancials:financialCapability,natures:['SANKI','SAMAST'],types:['fixed','variable'],vendors:['UJ','Final Vendor'],vendorsByNature:{SANKI:['UJ','Final Vendor'],SAMAST:['Another Vendor']}},expensesById:{[e.id]:e},vendorManageState:null,tab,el:node,esc,fmt:n=>'₹'+n,opts:()=>'',accountsForNature:()=>['Axis'],encodeURIComponent,
-    setMsg:(...args)=>messages.push(args),loadConfig:()=>Promise.resolve(),loadVendors:()=>loads.push('vendors'),loadSpendingDashboard:()=>loads.push('spending'),loadList:()=>loads.push('list'),
+    setMsg:(...args)=>messages.push(args),hideVendorSuggestions:()=>{},loadConfig:()=>Promise.resolve(),loadVendors:()=>loads.push('vendors'),loadSpendingDashboard:()=>loads.push('spending'),loadList:()=>loads.push('list'),
     uploadFiles:()=>{throw Error('No uploads expected');},uploadFile:()=>{throw Error('No uploads expected');},
     api:(url,options={})=>{calls.push({url,...options});return Promise.resolve(response?response(url,options):options.method==='POST'?{success:true,expense:e,updatedExpenses:1}:{success:true,expense:e});},
     setTimeout:fn=>fn(),confirm:message=>{confirms.push(message);return true;},procurementCostHtml:()=>'',vendorBalanceHtml:String,proofGallery:()=>''};
@@ -88,7 +88,7 @@ test('locked saves submit only metadata even if disabled financial inputs are ta
     const h=harness({owner:true,tab,expense:{financialFieldsLocked:true}});await h.s.window.editExpense(h.e.id);
     h.nodes.editDate.value='2099-01-01';h.nodes.editAmount.value='999';h.nodes.editPaidAlready.value='true';h.nodes.editVendor.value='Correct Vendor';h.nodes.editParticulars.value='Correct particulars';h.nodes.editLedger.value='Flowers';h.nodes.editReason.value='Vendor and category correction';
     h.nodes.editGo.onclick();h.nodes.editGo.onclick();await flush();
-    const posts=h.calls.filter(x=>x.method==='POST');assert.equal(posts.length,1);assert.deepEqual(JSON.parse(posts[0].body),{vendor:'Correct Vendor',particulars:'Correct particulars',ledger:'Flowers',type:'variable',editReason:'Vendor and category correction'});
+    const posts=h.calls.filter(x=>x.method==='POST');assert.equal(posts.length,1);assert.deepEqual(JSON.parse(posts[0].body),{vendor:'Correct Vendor',particulars:'Correct particulars',ledger:'Flowers',type:'variable',editReason:'Vendor and category correction',reportingUnit:'',sourceReportingUnit:'',reportingTreatment:''});
     assert.equal(h.nodes.editDlg.open,false);assert.deepEqual(h.loads,[tab==='all'?'list':tab]);
   }
 });
@@ -96,13 +96,22 @@ test('locked saves submit only metadata even if disabled financial inputs are ta
 test('unreconciled paid-personal descriptive changes send only sparse metadata, not hidden default accounts or reimbursement fields',async()=>{
   const h=harness({expense:{financialFieldsLocked:false,paidAlready:true,personalPaidAmount:20000,reimbursementStatus:'reimbursed',reimbursementAmount:20000,payments:[{id:'PAY-001',personalFunds:true,account:'Personal Axis',amount:20000,proof:'/personal.jpg'}]}});
   await h.s.window.editExpense(h.e.id);h.nodes.editParticulars.value='Corrected description';h.nodes.editVendor.value='Correct Vendor';h.nodes.editReason.value='Descriptive correction only';
-  h.nodes.editGo.onclick();await flush();const post=h.calls.find(x=>x.method==='POST');assert.deepEqual(JSON.parse(post.body),{particulars:'Corrected description',vendor:'Correct Vendor',ledger:'General',type:'variable',editReason:'Descriptive correction only'});
+  h.nodes.editGo.onclick();await flush();const post=h.calls.find(x=>x.method==='POST');assert.deepEqual(JSON.parse(post.body),{particulars:'Corrected description',vendor:'Correct Vendor',ledger:'General',type:'variable',editReason:'Descriptive correction only',reportingUnit:'',sourceReportingUnit:'',reportingTreatment:''});
   assert.equal(h.e.reimbursementStatus,'reimbursed');assert.equal(h.e.reimbursementAmount,20000);assert.equal(h.nodes.editDlg.open,false);
 });
 
 test('an actual unlocked financial correction still uses the existing full financial save workflow',async()=>{
   const h=harness({owner:true,expense:{financialFieldsLocked:false}});await h.s.window.editExpense(h.e.id);h.nodes.editDate.value='2026-08-29';h.nodes.editReason.value='Correct unreconciled expense date';
   h.nodes.editGo.onclick();await flush();const payload=JSON.parse(h.calls.find(x=>x.method==='POST').body);assert.equal(payload.date,'2026-08-29');assert.equal(payload.amount,20000);assert.equal(payload.paidAlready,false);assert.equal(payload.nature,'SANKI');
+});
+
+test('unpaid entity correction clears and omits the old entity paying account',async()=>{
+  const h=harness({owner:true,expense:{status:'pending',financialFieldsLocked:false,account:'',payments:[]}});await h.s.window.editExpense(h.e.id);
+  assert.equal(h.nodes.editPayingAccount.innerHTML,'');
+  h.nodes.editNature.value='SAMAST';h.nodes.editPayingAccount.value='Axis';h.s.syncEditEntityDependentFields();
+  assert.equal(h.nodes.editLedger.attrs.list,'approvalLedgerList_SAMAST');assert.equal(h.nodes.editPayingAccount.value,'');
+  h.nodes.editDate.value='2026-08-29';h.nodes.editGo.onclick();await flush();const payload=JSON.parse(h.calls.find(x=>x.method==='POST').body);
+  assert.equal(payload.nature,'SAMAST');assert.equal(Object.hasOwn(payload,'paymentAccount'),false);assert.equal(Object.hasOwn(payload,'personalAccount'),false);
 });
 
 test('selecting replacement proof prevents metadata-only optimization and preserves file uploads',async()=>{
