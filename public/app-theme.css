@@ -196,6 +196,18 @@ button:hover:not(:disabled):not(.danger):not(.red):not(.amber),
   border-color: var(--sanki-emerald) !important;
 }
 
+#login-form button,
+#reset-form button {
+  background: var(--sanki-emerald) !important;
+  border-color: var(--sanki-emerald) !important;
+  color: #fff !important;
+}
+
+#login-form button:hover:not(:disabled),
+#reset-form button:hover:not(:disabled) {
+  background: #075a45 !important;
+}
+
 /* Tables use emerald headings and warm, quiet rows everywhere. */
 table {
   color: var(--sanki-emerald-dark);

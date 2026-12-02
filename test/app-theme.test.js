@@ -12,6 +12,11 @@ test('shared application shell loads the permanent ivory and emerald theme', () 
   assert.match(sidebar, /data-sanki-app-theme/);
 });
 
+test('public sign-in and password recovery pages may load the shared theme before authentication', () => {
+  const auth = fs.readFileSync(path.join(__dirname, '..', 'auth.js'), 'utf8');
+  assert.match(auth, /p === '\/app-theme\.css'/);
+});
+
 test('theme covers the canvas, top reconciliation areas, controls, tables and sidebar', () => {
   const theme = read('app-theme.css');
   assert.match(theme, /--sanki-ivory:\s*#fbf8ef/i);

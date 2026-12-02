@@ -223,6 +223,7 @@ function gate(req, res, next) {
       p === '/healthz' ||
       p === '/login.html' ||
       p === '/reset-password.html' ||
+      p === '/app-theme.css' ||
       p === '/sw.js' ||
       p === '/manifest.webmanifest' ||
       p === '/icon-192.png' ||
