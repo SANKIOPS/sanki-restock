@@ -231,8 +231,8 @@ test('recent activity stays within the selected salary entity and preserves sala
 test('next-month advance can be recovered from the preceding salary being paid',()=>{
   const emp=invoke('POST','/api/salary/employees',{body:{name:'Historical Recovery',salary:30000}}).body.employee;
   invoke('POST','/api/salary/row/:ym',{params:{ym:'2026-11'},body:{empId:emp.id,paidDays:30},role:'owner'});
-  const made=postAdvance(emp,{amount:3000,date:'2026-12-07',account:'Axis Bank 3448',proof:'/historical.jpg',recoveryStartMonth:'2026-12'});
-  assert.equal(made.date,'2026-12-07');assert.equal(made.recoveryStartMonth,'2026-12','the explicitly requested recovery month survives approval and posting');
+  const made=postAdvance(emp,{amount:3000,date:'2026-12-07',account:'Axis Bank 3448',proof:'/historical.jpg',recoveryStartMonth:'2026-11'});
+  assert.equal(made.date,'2026-12-07');assert.equal(made.recoveryStartMonth,'2026-11','the preceding payroll month survives proof-backed posting');assert.equal(made.recoveryMonthBasis,'payroll_month');
   assert.equal(invoke('POST','/api/salary/recoveries/:ym',{params:{ym:'2026-10'},body:{empId:emp.id,amount:3000,reason:'Too early'},role:'owner'}).status,400,'an advance more than one month later remains ineligible');
   assert.equal(invoke('POST','/api/salary/recoveries/:ym',{params:{ym:'2026-11'},body:{empId:emp.id,amount:3000,reason:'Advance paid before November salary settlement'},role:'owner'}).status,200);
   const row=invoke('GET','/api/salary/month/:ym',{params:{ym:'2026-11'}}).body.rows.find(x=>x.id===emp.id);
@@ -243,7 +243,7 @@ test('next-month advance can be recovered from the preceding salary being paid',
 test('October advance deduction reduces September payroll payable',()=>{
   const emp=invoke('POST','/api/salary/employees',{body:{name:'September Recovery Example',salary:31000}}).body.employee;
   invoke('POST','/api/salary/row/:ym',{params:{ym:'2026-09'},body:{empId:emp.id,paidDays:30},role:'owner'});
-  const made=postAdvance(emp,{amount:10000,date:'2026-10-01',account:'Axis Bank 3448',proof:'/october-advance.jpg'});
+  const made=postAdvance(emp,{amount:10000,date:'2026-10-01',account:'Axis Bank 3448',proof:'/october-advance.jpg',recoveryStartMonth:'2026-09'});
   const before=invoke('GET','/api/salary/month/:ym',{params:{ym:'2026-09'}}).body.rows.find(x=>x.id===emp.id);
   assert.equal(before.advanceDueBeforeDeduction,10000);assert.equal(before.loggedAdvanceRecovery,0);assert.equal(before.netPayable,31000);
   const saved=invoke('POST','/api/salary/recoveries/:ym',{params:{ym:'2026-09'},body:{empId:emp.id,amount:10000,reason:'Deduct advance paid before September salary settlement'},role:'owner'});
@@ -673,20 +673,25 @@ test('an edited recovery month survives approval and proof-backed posting',()=>{
   const stored=JSON.parse(fs.readFileSync(path.join(tempDir,'salary.json'),'utf8'));assert.equal(stored.advances[posted.body.advance.id].recoveryStartMonth,'2097-09');assert.equal(stored.advanceRequests[id].recoveryStartMonth,'2097-09');
 });
 
-test('advance requests reject recovery before payout and clamp recovery when actual payout moves later',()=>{
+test('advance requests allow the preceding payroll month and clamp only when actual payment moves over one month later',()=>{
   const employee=invoke('POST','/api/salary/employees',{body:{name:'Advance Recovery Chronology Employee',salary:19500}}).body.employee,file=path.join(tempDir,'salary.json');
-  const impossibleCreate=invoke('POST','/api/salary/advances',{role:'admin',username:'chronology-editor',body:{empId:employee.id,amount:1550,date:'2097-08-15',account:'Axis Bank 3448',payingNature:'SANKI',recoveryStartMonth:'2097-07',reference:'RECOVERY-BEFORE-PAYOUT'}});
-  assert.equal(impossibleCreate.status,400);assert.match(impossibleCreate.body.error,/recovery|payout|payment/i);assert.equal(Object.values(JSON.parse(fs.readFileSync(file,'utf8')).advanceRequests||{}).some(r=>r.reference==='RECOVERY-BEFORE-PAYOUT'),false,'invalid chronology creates no request');
+  const precedingCreate=invoke('POST','/api/salary/advances',{role:'owner',username:'gaganlambasanki',body:{empId:employee.id,amount:1550,date:'2097-08-15',account:'Axis Bank 3448',payingNature:'SANKI',recoveryStartMonth:'2097-07',reference:'PRECEDING-PAYROLL-MONTH',proofs:['/preceding-payroll-proof.jpg']}});
+  assert.equal(precedingCreate.status,200);assert.equal(precedingCreate.body.advance.date,'2097-08-15');assert.equal(precedingCreate.body.advance.recoveryStartMonth,'2097-07');assert.equal(precedingCreate.body.advance.recoveryMonthBasis,'payroll_month');
+  const yearBoundary=invoke('POST','/api/salary/advances',{role:'owner',username:'gaganlambasanki',body:{empId:employee.id,amount:1552,date:'2098-01-05',account:'Axis Bank 3448',payingNature:'SANKI',recoveryStartMonth:'2097-12',reference:'PRECEDING-YEAR-PAYROLL-MONTH',proofs:['/preceding-year-payroll-proof.jpg']}});
+  assert.equal(yearBoundary.status,200);assert.equal(yearBoundary.body.advance.recoveryStartMonth,'2097-12','January payment may be assigned to December payroll');
+  const tooEarlyCreate=invoke('POST','/api/salary/advances',{role:'admin',username:'chronology-editor',body:{empId:employee.id,amount:1551,date:'2097-08-15',account:'Axis Bank 3448',payingNature:'SANKI',recoveryStartMonth:'2097-06',reference:'RECOVERY-TWO-MONTHS-EARLY'}});
+  assert.equal(tooEarlyCreate.status,400);assert.match(tooEarlyCreate.body.error,/at most one month/i);assert.equal(Object.values(JSON.parse(fs.readFileSync(file,'utf8')).advanceRequests||{}).some(r=>r.reference==='RECOVERY-TWO-MONTHS-EARLY'),false,'a payroll month over one month earlier creates no request');
 
   const created=invoke('POST','/api/salary/advances',{role:'admin',username:'chronology-editor',body:{empId:employee.id,amount:1650,date:'2097-08-15',account:'Axis Bank 3448',payingNature:'SANKI',recoveryStartMonth:'2097-09',reference:'RECOVERY-CHRONOLOGY',proofs:['/proposed-date-proof.jpg']}});
-  assert.equal(created.status,200);const id=created.body.request.id,before=JSON.stringify(created.body.request);
-  const impossibleEdit=invoke('PATCH','/api/salary/advance-requests/:id',{params:{id},role:'admin',username:'chronology-editor',body:{empId:employee.id,amount:1650,date:'2097-09-05',account:'Axis Bank 3448',payingNature:'SANKI',recoveryStartMonth:'2097-08',reference:'RECOVERY-CHRONOLOGY',reason:'Invalid attempt to recover before payout'}});
-  assert.equal(impossibleEdit.status,400);assert.match(impossibleEdit.body.error,/recovery|payout|payment/i);assert.equal(JSON.stringify(JSON.parse(fs.readFileSync(file,'utf8')).advanceRequests[id]),before,'invalid chronology does not partially edit the request');
+  assert.equal(created.status,200);const id=created.body.request.id;
+  const precedingEdit=invoke('PATCH','/api/salary/advance-requests/:id',{params:{id},role:'admin',username:'chronology-editor',body:{empId:employee.id,amount:1650,date:'2097-09-05',account:'Axis Bank 3448',payingNature:'SANKI',recoveryStartMonth:'2097-08',reference:'RECOVERY-CHRONOLOGY',reason:'Deduct from the preceding payroll month'}});
+  assert.equal(precedingEdit.status,200);assert.equal(precedingEdit.body.request.recoveryStartMonth,'2097-08');assert.equal(precedingEdit.body.request.recoveryMonthBasis,'payroll_month');
 
   assert.equal(invoke('POST','/api/salary/advance-requests/:id/approve',{params:{id},role:'owner'}).status,200);
   const posted=invoke('POST','/api/salary/advance-requests/:id/post',{params:{id},role:'admin',username:'chronology-editor',body:{payoutDate:'2097-10-02',proofs:['/actual-later-payout-proof.jpg']}});
-  assert.equal(posted.status,200);assert.equal(posted.body.advance.date,'2097-10-02');assert.equal(posted.body.advance.recoveryStartMonth,'2097-10','recovery is moved forward to the actual payout month');assert.equal(posted.body.request.recoveryStartMonth,'2097-10','posted request history records the effective recovery month');
-  const saved=JSON.parse(fs.readFileSync(file,'utf8')),audit=saved.advanceRequestAudit.at(-1);assert.equal(saved.advances[posted.body.advance.id].recoveryStartMonth,'2097-10');assert.equal(saved.advanceRequests[id].recoveryStartMonth,'2097-10');assert.equal(audit.action,'POSTED');assert.equal(audit.requestId,id);assert.equal(audit.details.requestedRecoveryStartMonth,'2097-09');assert.equal(audit.details.effectiveRecoveryStartMonth,'2097-10');assert.equal(audit.details.recoveryStartMonthAdjusted,true);
+  assert.equal(posted.status,200);assert.equal(posted.body.advance.date,'2097-10-02');assert.equal(posted.body.advance.recoveryStartMonth,'2097-09','recovery moves only to the payroll month immediately before the actual payment');assert.equal(posted.body.request.recoveryStartMonth,'2097-09','posted request history records the effective payroll month');
+  const saved=JSON.parse(fs.readFileSync(file,'utf8')),audit=saved.advanceRequestAudit.at(-1);assert.equal(saved.advances[posted.body.advance.id].recoveryStartMonth,'2097-09');assert.equal(saved.advances[posted.body.advance.id].recoveryMonthBasis,'payroll_month');assert.equal(saved.advanceRequests[id].recoveryStartMonth,'2097-09');assert.equal(audit.action,'POSTED');assert.equal(audit.requestId,id);assert.equal(audit.details.requestedRecoveryStartMonth,'2097-08');assert.equal(audit.details.effectiveRecoveryStartMonth,'2097-09');assert.equal(audit.details.recoveryStartMonthAdjusted,true);
+  const html=fs.readFileSync(path.join(__dirname,'..','public','salary.html'),'utf8');assert.doesNotMatch(html,/Recovery cannot start before the payout month/);assert.match(html,/recovery payroll month can be at most one month before the actual payment month/i);
 });
 
 test('material pending-request edits invalidate stale proofs and force fresh proof before posting',()=>{

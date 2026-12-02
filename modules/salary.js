@@ -241,7 +241,7 @@ function applyAdvanceSheetRows(s,result,reason,req,fileName){
   if(result.changes.some(x=>x.status==='Source row — review only'))throw new Error('This sheet contains carried-forward advances or non-payment sources. Save the exact sheet for review; do not import these as new payments.');
   if(result.changes.some(x=>x.status==='Needs individual correction'))throw new Error('A posted advance differs from the sheet. Correct that advance individually before applying this sheet.');
   s.advanceRequests=s.advanceRequests||{};const ids=[],at=new Date().toISOString(),counts={created:0,updated:0,unchanged:0};
-  result.changes.forEach(row=>{if(row.status==='Unchanged'){counts.unchanged++;return;}const fields={empId:row.empId,employeeName:row.employeeName,amount:row.amount,date:row.date,account:row.account,note:row.note,reference:row.reference,recoveryStartMonth:row.recoveryStartMonth};
+  result.changes.forEach(row=>{if(row.status==='Unchanged'){counts.unchanged++;return;}const fields={empId:row.empId,employeeName:row.employeeName,amount:row.amount,date:row.date,account:row.account,note:row.note,reference:row.reference,recoveryStartMonth:row.recoveryStartMonth,recoveryMonthBasis:'payroll_month'};
     if(row.status==='Update existing request'){const request=s.advanceRequests[row.advanceId],before=JSON.parse(JSON.stringify(request));Object.assign(request,fields,{status:'Pending approval',updatedBy:req.user&&req.user.username||'admin',updatedAt:at,importReason:reason,importHash:result.hash});delete request.approvedBy;delete request.approvedAt;delete request.approvalNote;auditAdvanceRequest(s,req,'SHEET_UPDATED',request.id,{before,after:fields,fileName:path.basename(fileName||''),reason});ids.push(request.id);counts.updated++;return;}
     s.advanceRequestSeq=(s.advanceRequestSeq||0)+1;const id='ADVR-'+String(s.advanceRequestSeq).padStart(5,'0');s.advanceRequests[id]=Object.assign({id,status:'Pending approval',createdBy:req.user&&req.user.username||'admin',createdAt:at,importReason:reason,importHash:result.hash},fields);auditAdvanceRequest(s,req,'IMPORTED',id,{fileName:path.basename(fileName||''),reason,amount:row.amount});ids.push(id);counts.created++;
   });
@@ -626,10 +626,20 @@ function nextPayrollMonth(ym) {
   const match=String(ym||'').match(/^(\d{4})-(\d{2})$/);if(!match)return '';
   const year=Number(match[1]),month=Number(match[2]);return month===12?(year+1)+'-01':String(year)+'-'+String(month+1).padStart(2,'0');
 }
-// Salaries are normally paid in the following month. An advance actually paid
-// before that salary is settled may therefore be recovered from the preceding
-// payroll month when the salary manager explicitly records the deduction.
-function advanceEligibleForPayroll(a,ym){const start=advanceRecoveryStartMonth(a),cutoff=nextPayrollMonth(ym);return /^\d{4}-\d{2}$/.test(start)&&!!cutoff&&start<=cutoff;}
+function previousPayrollMonth(ym) {
+  const match=String(ym||'').match(/^(\d{4})-(\d{2})$/);if(!match)return '';
+  const year=Number(match[1]),month=Number(match[2]);return month===1?(year-1)+'-12':String(year)+'-'+String(month-1).padStart(2,'0');
+}
+function validRecoveryPayrollMonthForPayout(recoveryStartMonth,payoutDate){
+  const payoutMonth=String(payoutDate||'').slice(0,7),earliest=previousPayrollMonth(payoutMonth);
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(recoveryStartMonth||''))&&!!earliest&&String(recoveryStartMonth)>=earliest;
+}
+// New advances store an explicit payroll month. Legacy advances predate that
+// distinction and retain the former one-month salary-settlement grace rule.
+function advanceEligibleForPayroll(a,ym){
+  const start=advanceRecoveryStartMonth(a);if(!/^\d{4}-\d{2}$/.test(start))return false;
+  return a&&a.recoveryMonthBasis==='payroll_month'?start<=ym:!!nextPayrollMonth(ym)&&start<=nextPayrollMonth(ym);
+}
 function advanceStatus(a) { const r = advanceRecovered(a); return r <= 0 ? 'Outstanding' : (r + .001 >= num(a.amount) ? 'Recovered' : 'Partially recovered'); }
 function advanceView(a,s) {
   let remaining=round2(num(a.amount));
@@ -956,8 +966,9 @@ router.post('/api/salary/advances/source-sheet/rows/:row/post',guard,(req,res)=>
     const account=String(b.account||'').trim(),allowed=new Set(SOURCE_SHEET_POSTING_ACCOUNTS);
     if(!allowed.has(account))return res.status(400).json({success:false,error:'Choose a valid salary paying account or cash source.'});
     const recoveryStartMonth=/^\d{4}-\d{2}$/.test(item.recoveryStartMonth)?item.recoveryStartMonth:item.requestDate.slice(0,7);
+    if(!validRecoveryPayrollMonthForPayout(recoveryStartMonth,item.requestDate))return res.status(400).json({success:false,error:'The recovery payroll month can be at most one month before the actual payment month.'});
     s.advanceSeq=(s.advanceSeq||0)+1;const id='ADV-'+String(s.advanceSeq).padStart(5,'0'),now=new Date().toISOString();
-    s.advances[id]={id,empId:employee.id,employeeName:employee.name,amount:item.amount,date:item.requestDate,payoutDate:item.requestDate,account,proof:proofs[0],proofs,note:item.note,reference:item.reference,recoveryStartMonth,recoveries:[],active:true,createdBy:req.user.username,createdAt:now,approvedBy:req.user.username,approvedAt:now,sourceSheetHash:b.hash,sourceSheetRow:item.row};
+    s.advances[id]={id,empId:employee.id,employeeName:employee.name,amount:item.amount,date:item.requestDate,payoutDate:item.requestDate,account,proof:proofs[0],proofs,note:item.note,reference:item.reference,recoveryStartMonth,recoveryMonthBasis:'payroll_month',recoveries:[],active:true,createdBy:req.user.username,createdAt:now,approvedBy:req.user.username,approvedAt:now,sourceSheetHash:b.hash,sourceSheetRow:item.row};
     item.linkedAdvanceId=id;item.linkedAt=now;item.linkedBy=req.user.username;auditAdvance(s,req,'SOURCE_SHEET_POSTED',id,{sheetHash:b.hash,row:item.row,account,proofCount:proofs.length});save(s);res.json({success:true,advance:advanceView(s.advances[id],s)});
   }catch(err){res.status(409).json({success:false,error:err.message});}
 });
@@ -1017,20 +1028,20 @@ router.post('/api/salary/advances', guard, (req, res) => {
   if(!authorisedAdvanceAccount(req,payingNature,payingAccount))return res.status(400).json({success:false,error:'Choose an authorised paying account and entity.'});
   const recoveryStartMonth = String(b.recoveryStartMonth || b.date.slice(0, 7));
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(recoveryStartMonth)) return res.status(400).json({ success: false, error: 'Select a recovery start month.' });
-  if(recoveryStartMonth<String(b.date).slice(0,7))return res.status(400).json({success:false,error:'Recovery cannot start before the advance payout month.'});
+  if(!validRecoveryPayrollMonthForPayout(recoveryStartMonth,b.date))return res.status(400).json({success:false,error:'The recovery payroll month can be at most one month before the actual payment month.'});
   const duplicate=matchingLiveAdvance(s,{empId:emp.id,payingNature,account:payingAccount,reference:b.reference,date:b.date,amount});
   if(duplicate)return res.status(409).json({success:false,error:'A matching advance already exists for this employee. Check the employee advance register before recording another.'});
   if (isOwner(req)) {
     const proofs=Array.from(new Set([].concat(Array.isArray(b.proofs)?b.proofs:[],b.proof||[]).map(x=>String(x||'').trim()).filter(Boolean)));
     if(!proofs.length)return res.status(400).json({success:false,error:'Payment proof is required to post the advance.'});
     s.advanceSeq=(s.advanceSeq||0)+1;const id='ADV-'+String(s.advanceSeq).padStart(5,'0'),now=new Date().toISOString(),payoutDate=String(b.date);
-    s.advances[id]={id,empId:emp.id,employeeName:emp.name,amount:round2(amount),date:payoutDate,payoutDate,account:payingAccount,payingNature,proof:proofs[0],proofs,note:String(b.note||'').trim(),reference:String(b.reference||'').trim(),recoveryStartMonth,recoveries:[],active:true,createdBy:req.user&&req.user.username||'owner',createdAt:now,approvedBy:req.user&&req.user.username||'owner',approvedAt:now,directOwnerPost:true};
+    s.advances[id]={id,empId:emp.id,employeeName:emp.name,amount:round2(amount),date:payoutDate,payoutDate,account:payingAccount,payingNature,proof:proofs[0],proofs,note:String(b.note||'').trim(),reference:String(b.reference||'').trim(),recoveryStartMonth,recoveryMonthBasis:'payroll_month',recoveries:[],active:true,createdBy:req.user&&req.user.username||'owner',createdAt:now,approvedBy:req.user&&req.user.username||'owner',approvedAt:now,directOwnerPost:true};
     auditAdvance(s,req,'OWNER_DIRECT_POST',id,{amount:round2(amount),account:String(b.account).trim(),payoutDate,proofCount:proofs.length});save(s);
     return res.json({success:true,directPost:true,advance:advanceView(s.advances[id],s)});
   }
   s.advanceRequests=s.advanceRequests||{};s.advanceRequestSeq=(s.advanceRequestSeq||0)+1;const id='ADVR-'+String(s.advanceRequestSeq).padStart(5,'0'),now=new Date().toISOString();
   const requestProofs=Array.from(new Set([].concat(Array.isArray(b.proofs)?b.proofs:[],b.proof||[]).map(x=>String(x||'').trim()).filter(Boolean)));
-  s.advanceRequests[id]={id,empId:emp.id,employeeName:emp.name,amount:round2(amount),date:String(b.date),account:payingAccount,payingNature,note:String(b.note||'').trim(),reference:String(b.reference||'').trim(),proof:requestProofs[0]||'',proofs:requestProofs,recoveryStartMonth,status:'Pending approval',createdBy:req.user&&req.user.username||'admin',createdAt:now};
+  s.advanceRequests[id]={id,empId:emp.id,employeeName:emp.name,amount:round2(amount),date:String(b.date),account:payingAccount,payingNature,note:String(b.note||'').trim(),reference:String(b.reference||'').trim(),proof:requestProofs[0]||'',proofs:requestProofs,recoveryStartMonth,recoveryMonthBasis:'payroll_month',status:'Pending approval',createdBy:req.user&&req.user.username||'admin',createdAt:now};
   auditAdvanceRequest(s,req,'SUBMITTED',id,{amount:round2(amount),account:payingAccount,payingNature});save(s);
   res.json({success:true,request:s.advanceRequests[id]});
 });
@@ -1046,12 +1057,12 @@ router.patch('/api/salary/advance-requests/:id',guard,(req,res)=>{
   if(!Number.isFinite(rawAmount)||!(rawAmount>0)||Math.abs(amount-rawAmount)>.000001)return res.status(400).json({success:false,error:'Enter a positive amount with no more than two decimal places.'});
   if(!realIsoDate(date))return res.status(400).json({success:false,error:'Select a real proposed payment date.'});
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(recoveryStartMonth))return res.status(400).json({success:false,error:'Select the payroll month when recovery should start.'});
-  if(recoveryStartMonth<date.slice(0,7))return res.status(400).json({success:false,error:'Recovery cannot start before the proposed payout month.'});
+  if(!validRecoveryPayrollMonthForPayout(recoveryStartMonth,date))return res.status(400).json({success:false,error:'The recovery payroll month can be at most one month before the proposed payment month.'});
   if(!account||!authorisedAdvanceAccount(req,payingNature,account))return res.status(400).json({success:false,error:'Choose an authorised paying account.'});
   // A pending request has not posted money anywhere, so its authorized source
   // may still be corrected across entities. The eventual posting continues to
   // use the saved payingNature, keeping the debit in exactly one ledger.
-  const fields={empId:emp.id,employeeName:emp.name,amount,date,account,payingNature,recoveryStartMonth,note:String(b.note||'').trim(),reference:String(b.reference||'').trim()};
+  const fields={empId:emp.id,employeeName:emp.name,amount,date,account,payingNature,recoveryStartMonth,recoveryMonthBasis:'payroll_month',note:String(b.note||'').trim(),reference:String(b.reference||'').trim()};
   if(matchingLiveAdvance(s,fields,r.id))return res.status(409).json({success:false,error:'A matching advance already exists for this employee. Review the employee advance history before saving.'});
   const before=JSON.parse(JSON.stringify(r)),now=new Date().toISOString(),proofFields=['empId','amount','date','account','payingNature','reference'],materialChange=proofFields.some(key=>String(r[key]??'')!==String(fields[key]??'')),hadProof=!!([].concat(r.proofs||[],r.proof||[]).filter(Boolean).length);Object.assign(r,fields,{updatedBy:req.user&&req.user.username||'admin',updatedAt:now,lastEditReason:reason});
   if(materialChange&&hadProof){r.proof='';r.proofs=[];r.proofInvalidatedAt=now;r.proofInvalidatedBy=req.user&&req.user.username||'admin';}
@@ -1079,9 +1090,9 @@ router.post('/api/salary/advance-requests/:id/post',guard,(req,res)=>{
   if(!realIsoDate(payoutDate))return res.status(400).json({success:false,error:'Actual payout date is required before posting.'});
   const payingNature=String(r.payingNature||'SANKI').toUpperCase();
   if(!authorisedAdvanceAccount(req,payingNature,r.account))return res.status(400).json({success:false,error:'This paying account is not authorised for Admin salary advances.'});
-  const requestedRecoveryMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(String(r.recoveryStartMonth||''))?r.recoveryStartMonth:payoutDate.slice(0,7),recoveryStartMonth=requestedRecoveryMonth<payoutDate.slice(0,7)?payoutDate.slice(0,7):requestedRecoveryMonth;
-  s.advanceSeq=(s.advanceSeq||0)+1;const id='ADV-'+String(s.advanceSeq).padStart(5,'0'),now=new Date().toISOString();s.advances[id]={id,requestId:r.id,empId:r.empId,employeeName:r.employeeName,amount:r.amount,date:payoutDate,payoutDate,proposedDate:r.date,account:r.account,payingNature,proof:proofs[0],proofs,note:r.note,reference:r.reference,recoveryStartMonth,recoveries:[],active:true,createdBy:req.user&&req.user.username||'admin',createdAt:now,approvedBy:r.approvedBy,approvedAt:r.approvedAt};
-  const recoveryStartMonthAdjusted=recoveryStartMonth!==requestedRecoveryMonth;r.status='Posted';r.advanceId=id;r.payoutDate=payoutDate;r.proof=proofs[0];r.proofs=proofs;r.recoveryStartMonth=recoveryStartMonth;r.postedBy=req.user&&req.user.username||'admin';r.postedAt=now;auditAdvanceRequest(s,req,'POSTED',r.id,{advanceId:id,payoutDate,proofCount:proofs.length,payingNature,requestedRecoveryStartMonth:requestedRecoveryMonth,effectiveRecoveryStartMonth:recoveryStartMonth,recoveryStartMonthAdjusted});auditAdvance(s,req,'CREATED',id,{amount:r.amount,account:r.account,payingNature,requestId:r.id,payoutDate,recoveryStartMonth});save(s);res.json({success:true,request:r,advance:advanceView(s.advances[id],s),recoveryStartMonthAdjusted});
+  const requestedRecoveryMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(String(r.recoveryStartMonth||''))?r.recoveryStartMonth:payoutDate.slice(0,7),earliestRecoveryMonth=previousPayrollMonth(payoutDate.slice(0,7)),recoveryStartMonth=requestedRecoveryMonth<earliestRecoveryMonth?earliestRecoveryMonth:requestedRecoveryMonth;
+  s.advanceSeq=(s.advanceSeq||0)+1;const id='ADV-'+String(s.advanceSeq).padStart(5,'0'),now=new Date().toISOString();s.advances[id]={id,requestId:r.id,empId:r.empId,employeeName:r.employeeName,amount:r.amount,date:payoutDate,payoutDate,proposedDate:r.date,account:r.account,payingNature,proof:proofs[0],proofs,note:r.note,reference:r.reference,recoveryStartMonth,recoveryMonthBasis:'payroll_month',recoveries:[],active:true,createdBy:req.user&&req.user.username||'admin',createdAt:now,approvedBy:r.approvedBy,approvedAt:r.approvedAt};
+  const recoveryStartMonthAdjusted=recoveryStartMonth!==requestedRecoveryMonth;r.status='Posted';r.advanceId=id;r.payoutDate=payoutDate;r.proof=proofs[0];r.proofs=proofs;r.recoveryStartMonth=recoveryStartMonth;r.recoveryMonthBasis='payroll_month';r.postedBy=req.user&&req.user.username||'admin';r.postedAt=now;auditAdvanceRequest(s,req,'POSTED',r.id,{advanceId:id,payoutDate,proofCount:proofs.length,payingNature,requestedRecoveryStartMonth:requestedRecoveryMonth,effectiveRecoveryStartMonth:recoveryStartMonth,recoveryStartMonthAdjusted});auditAdvance(s,req,'CREATED',id,{amount:r.amount,account:r.account,payingNature,requestId:r.id,payoutDate,recoveryStartMonth,recoveryMonthBasis:'payroll_month'});save(s);res.json({success:true,request:r,advance:advanceView(s.advances[id],s),recoveryStartMonthAdjusted});
 });
 
 router.post('/api/salary/recoveries/:ym', guard, (req, res) => {
