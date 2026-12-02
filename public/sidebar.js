@@ -115,6 +115,16 @@
   style.textContent = css;
   document.head.appendChild(style);
 
+  // One permanent product theme for every standalone screen. Keeping the
+  // palette here means new sidebar-backed pages inherit it automatically.
+  if(!document.querySelector('link[data-sanki-app-theme]')){
+    var appTheme=document.createElement('link');
+    appTheme.rel='stylesheet';
+    appTheme.href='/app-theme.css?v=20261201-ivory-emerald';
+    appTheme.dataset.sankiAppTheme='1';
+    document.head.appendChild(appTheme);
+  }
+
   function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];

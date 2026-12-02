@@ -1,0 +1,344 @@
+/*
+ * SANKI Business OS — shared visual language
+ *
+ * Every application page receives this file through sidebar.js. Standalone
+ * authentication, redirect and maintenance pages link it directly. Keep
+ * semantic warning/error colours in their own component rules; the product
+ * shell, navigation and ordinary controls use only warm ivory and emerald.
+ */
+:root {
+  color-scheme: light;
+  --sanki-ivory: #fbf8ef;
+  --sanki-ivory-soft: #f4f3e8;
+  --sanki-paper: #fffdf7;
+  --sanki-mint: #e7f0e8;
+  --sanki-emerald: #006b4f;
+  --sanki-emerald-dark: #143f35;
+  --sanki-emerald-soft: #dcebe1;
+  --sanki-line: #d1dbd2;
+  --sanki-muted: #68776f;
+
+  /* Backwards-compatible tokens used by the older screens. */
+  --blue: var(--sanki-emerald) !important;
+  --green: var(--sanki-emerald) !important;
+  --brand: var(--sanki-emerald) !important;
+  --accent: var(--sanki-emerald) !important;
+  --emerald: var(--sanki-emerald) !important;
+  --emerald-d: var(--sanki-emerald-dark) !important;
+  --emerald-l: var(--sanki-emerald-soft) !important;
+  --bg: var(--sanki-ivory) !important;
+  --paper: var(--sanki-paper) !important;
+  --panel: var(--sanki-paper) !important;
+  --ivory: var(--sanki-ivory) !important;
+  --ivory2: var(--sanki-ivory-soft) !important;
+  --cream: var(--sanki-ivory-soft) !important;
+  --ink: var(--sanki-emerald-dark) !important;
+  --muted: var(--sanki-muted) !important;
+  --line: var(--sanki-line) !important;
+  --border: var(--sanki-line) !important;
+}
+
+html,
+body {
+  background: var(--sanki-ivory) !important;
+  color: var(--sanki-emerald-dark) !important;
+}
+
+body,
+button,
+input,
+select,
+textarea {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+::selection {
+  background: #bcd8c8;
+  color: #0b342a;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.head h1,
+.workspace-head h2 {
+  color: var(--sanki-emerald-dark);
+}
+
+a,
+.ledger-action {
+  color: var(--sanki-emerald) !important;
+}
+
+.sub,
+.muted,
+.hint,
+.note,
+.help,
+.description,
+.tile .d {
+  color: var(--sanki-muted) !important;
+}
+
+/* Shared page surfaces. */
+.card,
+.stat,
+.tile,
+.panel,
+.workspace,
+.toolbar,
+.controls,
+.filter-bar,
+.filters-card,
+.tab-group-panel,
+.claim-card,
+.payment-entry,
+.empty,
+dialog,
+dialog form,
+dialog .dlg {
+  border-color: var(--sanki-line) !important;
+}
+
+.card,
+.stat,
+.tile,
+.panel,
+.workspace,
+.toolbar,
+.filter-bar,
+.filters-card,
+.tab-group-panel,
+.claim-card,
+.payment-entry,
+.empty,
+dialog,
+dialog form,
+dialog .dlg {
+  background-color: var(--sanki-paper) !important;
+}
+
+.tile:hover,
+.claim-card:hover {
+  border-color: #88ad9b !important;
+  box-shadow: 0 8px 22px rgba(20, 63, 53, .08) !important;
+}
+
+input,
+select,
+textarea,
+.mini-sel,
+.combo-menu {
+  background-color: var(--sanki-paper) !important;
+  border-color: #bdcbbf !important;
+  color: var(--sanki-emerald-dark) !important;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--sanki-emerald) !important;
+  box-shadow: 0 0 0 3px rgba(0, 107, 79, .13) !important;
+  outline: none;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--sanki-emerald);
+}
+
+/* Ordinary and selected controls. Danger/warning controls retain semantics. */
+button,
+.btn,
+[role="button"] {
+  border-color: #c6d2c9;
+}
+
+.btn.ghost,
+button.ghost,
+.qf-close,
+.quick button:not(.on),
+.tabs button:not(.on):not(.expanded),
+.view-tabs button[aria-selected="false"] {
+  background-color: var(--sanki-paper) !important;
+  border-color: #c6d2c9 !important;
+  color: var(--sanki-emerald-dark) !important;
+}
+
+.btn.primary,
+.btn.green,
+button.primary,
+button.on,
+.quick button.on,
+.tabs button.on,
+.view-tabs button[aria-selected="true"],
+[role="tab"][aria-selected="true"],
+.pagination button.active,
+.segmented button.active {
+  background: var(--sanki-emerald) !important;
+  border-color: var(--sanki-emerald) !important;
+  color: #fff !important;
+}
+
+.tabs button.group-toggle.expanded,
+.tabs button.expanded,
+button[aria-expanded="true"]:not(.danger):not(.red):not(.amber) {
+  background: var(--sanki-mint) !important;
+  border-color: #87aa98 !important;
+  color: var(--sanki-emerald-dark) !important;
+}
+
+button:hover:not(:disabled):not(.danger):not(.red):not(.amber),
+.btn:hover:not(:disabled):not(.danger):not(.red):not(.amber) {
+  border-color: var(--sanki-emerald) !important;
+}
+
+/* Tables use emerald headings and warm, quiet rows everywhere. */
+table {
+  color: var(--sanki-emerald-dark);
+}
+
+table thead th,
+.table-head,
+.expense-ledger-head {
+  background: var(--sanki-emerald) !important;
+  border-color: #0b7a5d !important;
+  color: #fff !important;
+}
+
+table thead th a,
+.table-head a,
+.expense-ledger-head a {
+  color: #fff !important;
+}
+
+table tbody tr,
+.expense-ledger-card {
+  background-color: var(--sanki-paper);
+}
+
+table tbody tr:nth-child(even),
+.expense-ledger-card:nth-child(even) {
+  background-color: var(--sanki-ivory-soft);
+}
+
+table td,
+table th,
+.expense-ledger-card {
+  border-color: #d9e0d8 !important;
+}
+
+/* Reconciliation notices are informative, not purple warnings. */
+.recon-alert,
+.ledger-recon-alert,
+.reconciliation-attention,
+.reconciliation-shared-status {
+  background: #f3f5e9 !important;
+  border-color: #cbd8cc !important;
+  border-left-color: var(--sanki-emerald) !important;
+  color: var(--sanki-emerald-dark) !important;
+}
+
+.recon-alert h2,
+.ledger-recon-alert h2,
+.reconciliation-attention h2,
+.recon-alert b,
+.ledger-recon-alert b,
+.recon-item b,
+.ledger-recon-link b {
+  color: var(--sanki-emerald) !important;
+}
+
+.recon-alert > p,
+.ledger-recon-alert .intro,
+.recon-item span,
+.ledger-recon-link span {
+  color: var(--sanki-muted) !important;
+}
+
+.recon-item,
+.ledger-recon-link {
+  background: rgba(255, 253, 247, .78) !important;
+  border-color: #d7dfd5 !important;
+}
+
+.recon-action {
+  background: var(--sanki-mint) !important;
+  color: var(--sanki-emerald) !important;
+}
+
+/* The persistent navigation is part of the same product canvas. */
+#sanki-shared-sidebar {
+  background: var(--sanki-paper) !important;
+  border-right-color: var(--sanki-line) !important;
+  color: var(--sanki-emerald-dark) !important;
+}
+
+#sanki-shared-sidebar .ss-logo,
+#sanki-shared-sidebar .ss-foot {
+  border-color: var(--sanki-line) !important;
+}
+
+#sanki-shared-sidebar .ss-logo h2,
+#sanki-shared-sidebar .ss-user {
+  color: var(--sanki-emerald-dark) !important;
+}
+
+#sanki-shared-sidebar .ss-logo p,
+#sanki-shared-sidebar .ss-label,
+#sanki-shared-sidebar .ss-role {
+  color: var(--sanki-muted) !important;
+}
+
+#sanki-shared-sidebar .ss-item {
+  color: #55675f !important;
+}
+
+#sanki-shared-sidebar .ss-item:hover {
+  background: #eef3e9 !important;
+  color: var(--sanki-emerald-dark) !important;
+}
+
+#sanki-shared-sidebar .ss-item.active {
+  background: var(--sanki-mint) !important;
+  border-left-color: var(--sanki-emerald) !important;
+  color: var(--sanki-emerald) !important;
+}
+
+#sanki-shared-sidebar .ss-find {
+  background: var(--sanki-ivory) !important;
+  border-color: #b7cbbf !important;
+  color: var(--sanki-emerald) !important;
+}
+
+#sanki-shared-sidebar .ss-find:hover {
+  background: var(--sanki-mint) !important;
+}
+
+/* Existing cool-blue utility areas are warmed without hiding their content. */
+#payableLedgerToolbar,
+#combinedPayBar,
+.inline-request,
+.assume,
+.claim-detail,
+.expense-ledger-card > .claim-detail {
+  background-color: #f7f6ed !important;
+  border-color: var(--sanki-line) !important;
+}
+
+.badge.b-approved,
+.b-approved,
+.tag {
+  background: var(--sanki-mint) !important;
+  color: var(--sanki-emerald) !important;
+}
+
+@media (max-width: 680px) {
+  table.resp tr {
+    background: var(--sanki-paper) !important;
+    border-color: var(--sanki-line) !important;
+  }
+}
