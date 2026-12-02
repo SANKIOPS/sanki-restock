@@ -40,6 +40,7 @@ const crypto  = require('crypto');
 const multer  = require('multer');
 const fetch   = require('node-fetch');
 const pdfParse = require('pdf-parse');
+const sharp   = require('sharp');
 const { createWorker } = require('tesseract.js');
 const tesseractChinese = require('@tesseract.js-data/chi_sim');
 const { shopifyClient } = require('./shopify-client');
@@ -62,6 +63,29 @@ const API = '2024-01';
 
 const DATA_DIR = process.env.DATA_PATH ? path.dirname(process.env.DATA_PATH) : path.join(__dirname, '..');
 const STORE_PATH = process.env.PROCUREMENT_PATH || path.join(DATA_DIR, 'procurement.json');
+const BACKUP_DIR = path.join(DATA_DIR, 'procurement-backups');
+
+// A deployment of the Purchases redesign must never put the existing PO store
+// at risk.  Keep a byte-for-byte startup snapshot before this module can write
+// any additive workflow fields.  The live JSON remains the source file; these
+// snapshots are recovery copies only and are never loaded automatically.
+function snapshotPurchaseStore(reason = 'startup') {
+  try {
+    if (!fs.existsSync(STORE_PATH)) return null;
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const source = fs.readFileSync(STORE_PATH);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const digest = crypto.createHash('sha256').update(source).digest('hex');
+    const filename = `procurement-${stamp}-${reason}-${digest.slice(0, 12)}.json`;
+    const target = path.join(BACKUP_DIR, filename);
+    fs.writeFileSync(target, source, { flag: 'wx' });
+    return { filename, bytes: source.length, sha256: digest, createdAt: new Date().toISOString(), reason };
+  } catch (error) {
+    console.error('[procurement] backup failed:', error.message);
+    return null;
+  }
+}
+const STARTUP_BACKUP = snapshotPurchaseStore('before-purchases-v2');
 
 // ── Raw product photos (mandatory per SKU) ───────────────────────
 // These are the source images the AI image module will judge to generate the
@@ -83,7 +107,8 @@ const photoUpload = multer({
 });
 
 // ── Invoice auto-fill (Chinese vendor invoice → structured lines) ──
-// The invoice is held in memory and never persisted. Reading uses local
+// The upload is held in memory while OCR runs, then the original invoice is
+// preserved beside the PO for audit/recovery. Reading uses local
 // Simplified-Chinese OCR, so this workflow does not depend on paid AI credits.
 // Images and text-based PDFs are supported; the buyer reviews every extracted
 // field before the purchase is saved.
@@ -133,8 +158,9 @@ const SEED = {
     'Golden': 20, 'Silver': 21
   },
   sizes: { // size label → suffix code (letter sizes for uppers, waist for bottoms)
-    'Free Size': 'FS', 'Medium': 'M', 'Large': 'L', 'Extra Large': 'XL',
+    'Free Size': 'FS', 'Extra Small': 'XS', 'Small': 'S', 'Medium': 'M', 'Large': 'L', 'Extra Large': 'XL',
     'Double Extra Large': 'XXL', 'Triple Extra Large': '3XL', 'Four Extra Large': '4XL',
+    'Five Extra Large': '5XL',
     'Waist 24': '24', 'Waist 26': '26', 'Waist 28': '28', 'Waist 30': '30', 'Waist 32': '32', 'Waist 34': '34',
     'Waist 36': '36', 'Waist 38': '38', 'Waist 40': '40', 'Waist 42': '42', 'Waist 44': '44'
   },
@@ -189,6 +215,7 @@ function loadStore() {
   else s.settings = { ...SEED.settings, ...s.settings };
   if (!s.pos)      s.pos = {};      // { [poId]: PO }
   if (!s.combinedVendorInvoices) s.combinedVendorInvoices = {};
+  if (!Array.isArray(s.purchaseNotifications)) s.purchaseNotifications = [];
   if (!s.seq)      s.seq = 0;       // internal PO counter
   // Repair the old Z999 rollover bug. String.fromCharCode('Z' + 1) produced
   // '[' and reserved malformed SKUs such as SA111[134 on unposted POs.
@@ -480,7 +507,9 @@ function landedCost(line, settings, opts) {
                             : num(line.perPcsYuan) * num(settings.exRate);
   const freightPerPc = india ? num(opts.transportPerPc)
                              : num(line.weightGrams) * num(settings.freightPerGram);
-  const landed      = inrValue + freightPerPc;
+  const additionalLogisticsPerPc = num(opts && opts.additionalLogisticsPerPc);
+  const automaticLanded = inrValue + freightPerPc + additionalLogisticsPerPc;
+  const landed      = num(line.finalLandedCost) > 0 ? num(line.finalLandedCost) : automaticLanded;
   // MRP ≈ 2×landed + GST; GST tier depends on the resulting price.
   let mrpRaw = 2 * landed * (1 + settings.gstLow);
   if (mrpRaw >= settings.gstLowThreshold) mrpRaw = 2 * landed * (1 + settings.gstHigh);
@@ -489,6 +518,8 @@ function landedCost(line, settings, opts) {
   return {
     inrValue: round2(inrValue),
     freightPerPc: round2(freightPerPc),
+    additionalLogisticsPerPc: round2(additionalLogisticsPerPc),
+    automaticLanded: round2(automaticLanded),
     landed: round2(landed),
     calculatedMrp,
     suggestedMrp: manualMrp || calculatedMrp,
@@ -503,22 +534,27 @@ function poCostBreakdown(po, defaults) {
   const totalQty = (po.lines || []).reduce((n, l) => n + num(l.qty), 0);
   const transportTotal = india ? num(po.transportTotal) : 0;
   const transportPerPc = india && totalQty ? transportTotal / totalQty : 0;
+  const additionalLogisticsYuan = india ? 0 : num(po.additionalLogisticsYuan);
+  const additionalLogisticsTotal = additionalLogisticsYuan * exRate;
+  const additionalLogisticsPerPc = totalQty ? additionalLogisticsTotal / totalQty : 0;
   const lines = (po.lines || []).map((line, index) => {
     const qty = num(line.qty), unitPrice = num(line.perPcsYuan), weightGrams = num(line.weightGrams);
     const goodsPerPc = india ? unitPrice : unitPrice * exRate;
     const freightPerPc = india ? transportPerPc : weightGrams * freightPerGram;
-    const landedPerPc = goodsPerPc + freightPerPc;
+    const landedPerPc = goodsPerPc + freightPerPc + additionalLogisticsPerPc;
     return { index, sku: line.sku || '', designName: line.designName || '', qty,
       unitPrice: round2(unitPrice), weightGrams: round2(weightGrams), goodsPerPc: round2(goodsPerPc),
-      freightPerPc: round2(freightPerPc), landedPerPc: round2(landedPerPc), lineTotal: round2(landedPerPc * qty) };
+      freightPerPc: round2(freightPerPc), additionalLogisticsPerPc: round2(additionalLogisticsPerPc),
+      landedPerPc: round2(landedPerPc), lineTotal: round2(landedPerPc * qty) };
   });
   return { origin: india ? 'india' : 'china', exRate: round2(exRate), freightPerGram: round2(freightPerGram),
-    transportTotal: round2(transportTotal), totalQty: round2(totalQty),
+    transportTotal: round2(transportTotal), additionalLogisticsYuan: round2(additionalLogisticsYuan),
+    additionalLogisticsTotal: round2(additionalLogisticsTotal), additionalLogisticsPerPc: round2(additionalLogisticsPerPc), totalQty: round2(totalQty),
     goodsTotal: round2(lines.reduce((n, l) => n + l.goodsPerPc * l.qty, 0)),
     freightTotal: round2(lines.reduce((n, l) => n + l.freightPerPc * l.qty, 0)),
     landedTotal: round2(lines.reduce((n, l) => n + l.lineTotal, 0)), lines,
     formula: india ? 'Landed/pc = INR price/pc + (total transport / total quantity)'
-      : 'Landed/pc = (Yuan price/pc x exchange rate) + (weight g/pc x freight rate/g)' };
+      : 'Landed/pc = (Yuan price/pc x exchange rate) + (weight g/pc x freight rate/g) + (extra logistics Yuan x exchange rate / total received pieces)' };
 }
 function round2(n) { return Math.round(n * 100) / 100; }
 function charmPrice(x) { const up = Math.ceil(x / 100) * 100; return Math.max(up - 1, 0); } // → …99
@@ -548,7 +584,11 @@ function pricedLinesForPo(store, po) {
   const totalQty = (po.lines || []).reduce((sum, line) => sum + num(line.qty), 0);
   return uniformDesignMrps((po.lines || []).map(raw => {
     const line = normalizeLine(raw, po);
-    return {...line, ...landedCost(line, settings, {origin:po.origin, transportPerPc:totalQty ? num(po.transportTotal) / totalQty : 0})};
+    return {...line, ...landedCost(line, settings, {
+      origin:po.origin,
+      transportPerPc:totalQty ? num(po.transportTotal) / totalQty : 0,
+      additionalLogisticsPerPc:totalQty ? num(po.additionalLogisticsYuan) * num(settings.exRate) / totalQty : 0
+    })};
   }));
 }
 
@@ -807,6 +847,7 @@ function normalizeLine(raw, body) {
   const rawPhotoUrl = (raw.rawPhotoUrl || raw.photoUrl || '').trim();
   return {
     designName:  (raw.designName || '').trim(),
+    line:        normLine(raw.line || (body && body.line)),
     productType: (raw.productType || '').trim(),
     colour:      (raw.colour || '').trim(),
     sizeLabel:   (raw.sizeLabel || '').trim(),   // Indian size — used for the SKU
@@ -823,7 +864,9 @@ function normalizeLine(raw, body) {
     qty:         Math.max(0, Math.round(num(raw.qty))),
     perPcsYuan:  num(raw.perPcsYuan),
     weightGrams: num(raw.weightGrams),              // 0 until received & weighed
-    manualMrp: num(raw.manualMrp) > 0 ? Math.round(num(raw.manualMrp)) : 0
+    manualMrp: num(raw.manualMrp) > 0 ? Math.round(num(raw.manualMrp)) : 0,
+    compareAtPrice: num(raw.compareAtPrice) > 0 ? Math.round(num(raw.compareAtPrice)) : 0,
+    finalLandedCost: num(raw.finalLandedCost) > 0 ? round2(num(raw.finalLandedCost)) : 0
   };
 }
 
@@ -833,7 +876,7 @@ function normalizeLine(raw, body) {
 function pendingSerialMax(store) {
   let best = null;
   Object.values(store.pos || {}).forEach(po => {
-    if (po.status === 'posted') return;   // already on Shopify → counted via catalogue
+    if (po.status === 'posted' || po.status === 'cancelled') return;   // posted is counted in Shopify; cancelled does not reserve stock
     (po.lines || []).forEach(l => {
       if (l.serialUsed && serialGt(l.serialUsed, best)) best = { ...l.serialUsed };
     });
@@ -856,7 +899,9 @@ function computePreviewWithCatalogue(store, body, cat) {
   const totalQty = (body.lines || []).reduce((s, l) => s + (num(l.qty) || 0), 0);
   const transportPerPc = (origin === 'india' && totalQty > 0)
     ? num(body.transportTotal) / totalQty : 0;
-  const costOpts = { origin, transportPerPc };
+  const additionalLogisticsYuan = origin === 'china' ? num(body.additionalLogisticsYuan) : 0;
+  const additionalLogisticsPerPc = totalQty > 0 ? additionalLogisticsYuan * num(settings.exRate) / totalQty : 0;
+  const costOpts = { origin, transportPerPc, additionalLogisticsPerPc };
 
   const sizeCodeOf = (label) => store.sizes[label] || label;
 
@@ -897,7 +942,7 @@ function computePreviewWithCatalogue(store, body, cat) {
   lines.forEach(l => {
     if (l.classification !== 'NEW') return;
     const k = groupKey(l);
-    if (!groups[k]) groups[k] = { key: k, lines: [], productType: '', colour: l.colour, designName: '', fit: '', audience: '', vendor: '', designCode: '' };
+    if (!groups[k]) groups[k] = { key: k, lines: [], productType: '', colour: l.colour, designName: '', fit: '', audience: '', line: '', vendor: '', designCode: '' };
     const g = groups[k];
     g.lines.push(l);
     // Reconcile the group's descriptive fields to the FIRST non-empty value across
@@ -906,6 +951,7 @@ function computePreviewWithCatalogue(store, body, cat) {
     if (!g.productType && l.productType) g.productType = l.productType;
     if (!g.fit && l.fit) g.fit = l.fit;
     if (!g.audience && l.audience) g.audience = l.audience;
+    if (!g.line && l.line) g.line = l.line;
     if (!g.vendor && l.vendor) g.vendor = l.vendor;
     if (!g.designCode && l.designCode) g.designCode = l.designCode;
     if (!g.designName && l.designName) g.designName = stripSizeSuffix(l.designName);
@@ -931,12 +977,14 @@ function computePreviewWithCatalogue(store, body, cat) {
       .map(([size, skus]) => ({ size, skus }));
     return {
       key: g.key, vendor: g.vendor, designCode: g.designCode, designName: g.designName,
-      colour: g.colour, productType: g.productType, ambiguous, variantConflicts,
+      colour: g.colour, productType: g.productType, fit: g.fit, audience: g.audience, line: g.line, ambiguous, variantConflicts,
       photoUrl: repLine ? repLine.photoUrl : '',
       seo,
       variants: g.lines.map(l => ({
         sku: l.sku, sizeLabel: l.sizeLabel, sizeCode: sizeCodeOf(l.sizeLabel), chinaSize: l.chinaSize,
-        qty: l.qty, weightGrams:l.weightGrams, landed: l.landed, price: l.suggestedMrp, skuError: l.skuError
+        qty: l.qty, weightGrams:l.weightGrams, landed: l.landed, price: l.suggestedMrp,
+        compareAtPrice: num(l.compareAtPrice) > l.suggestedMrp ? Math.round(num(l.compareAtPrice)) : l.suggestedMrp + 500,
+        skuError: l.skuError
       }))
     };
   });
@@ -978,6 +1026,12 @@ async function createDraftProduct(np, warehouseLocationId, recoveryOptions = {})
     return { attachment: src.buf.toString('base64'), alt: (im.alt || np.seo.imageAlt || '').slice(0, 512) };
   }));
   const sizes = np.variants.map(v => v.sizeCode);
+  const postingMode = ['draft', 'pos', 'online'].includes(recoveryOptions.postingMode) ? recoveryOptions.postingMode : 'draft';
+  const collectionTags = [
+    np.line === 'funky' ? 'SANKI Funky' : np.line === 'casuals' ? 'SANKI Casuals' : '',
+    np.audience || '', np.productType || ''
+  ].filter(Boolean);
+  const tags = Array.from(new Set([...(np.seo.tags || []), ...collectionTags]));
   const payload = {
     product: {
       title: np.seo.title,
@@ -985,8 +1039,12 @@ async function createDraftProduct(np, warehouseLocationId, recoveryOptions = {})
       vendor: 'SANKI',
       product_type: np.productType,
       handle: np.seo.handle,
-      status: 'draft',              // never live until the user activates
-      tags: np.seo.tags.join(', '),
+      status: postingMode === 'draft' ? 'draft' : 'active',
+      // REST's `published_scope: global` includes POS. Keeping published_at
+      // null makes the active product POS-only; a timestamp adds Online Store.
+      published_scope: postingMode === 'draft' ? 'web' : 'global',
+      published_at: postingMode === 'online' ? new Date().toISOString() : null,
+      tags: tags.join(', '),
       options: [
         { name: 'Color', values: [np.colour || 'Default'] },
         { name: 'Size',  values: sizes }
@@ -996,6 +1054,7 @@ async function createDraftProduct(np, warehouseLocationId, recoveryOptions = {})
         option2: v.sizeCode,
         sku: v.sku,
         price: String(v.price),
+        compare_at_price: String(v.compareAtPrice || (Number(v.price) + 500)),
         inventory_management: 'shopify',
         inventory_policy: 'deny'
       })),
@@ -1054,7 +1113,8 @@ async function createDraftProduct(np, warehouseLocationId, recoveryOptions = {})
       }
     }
   }
-  return { productId: String(created.id), handle: created.handle, title: created.title, imagesUploaded: uploadedCount, variants: stocked };
+  return { productId: String(created.id), handle: created.handle, title: created.title, imagesUploaded: uploadedCount,
+    postingMode, collectionTags, variants: stocked };
 }
 
 async function addExistingInventory(ea, warehouseLocationId) {
@@ -1072,37 +1132,107 @@ async function addExistingInventory(ea, warehouseLocationId) {
 // ── Role helpers ─────────────────────────────────────────────────
 // Owner and authorised procurement users retain the complete historical
 // workflow: intake → AI photos/SEO → final preview → Shopify draft posting.
-function isAdmin(req) { return !!(req.user && req.user.role === 'admin'); }
+function rolesFor(req) {
+  const user = (req && req.user) || {};
+  return Array.from(new Set((Array.isArray(user.roles) ? user.roles : []).concat([user.role])
+    .map(role => String(role || '').toLowerCase()).filter(Boolean)));
+}
+function hasRole(req, role) { return rolesFor(req).includes(String(role || '').toLowerCase()); }
+function isAdmin(req) { return hasRole(req, 'admin'); }
+function isOwner(req) { return hasRole(req, 'owner'); }
+function isAdminOrOwner(req) { return isAdmin(req) || isOwner(req); }
 function canManagePurchases(req) {
-  const roles = (req.user && (Array.isArray(req.user.roles) && req.user.roles.length
-    ? req.user.roles : (req.user.role ? [req.user.role] : []))) || [];
-  return roles.map(r => String(r).toLowerCase()).some(r =>
+  return rolesFor(req).some(r =>
     r === 'admin' || r === 'owner' || r === 'procurement' || r === 'inventory');
 }
 function canReconcileVendorBill(req) {
   const roles = (req.user && (Array.isArray(req.user.roles) ? req.user.roles : []).concat([req.user.role])) || [];
   return canManagePurchases(req) || roles.some(role => String(role).toLowerCase() === 'accounting');
 }
-function isLockedPo(po) { return po.status === 'posted' || po.status === 'posting_partial'; }
+function addPurchaseNotification(store, data) {
+  store.purchaseNotifications = Array.isArray(store.purchaseNotifications) ? store.purchaseNotifications : [];
+  store.purchaseNotifications.push({
+    id: crypto.randomUUID(), at: new Date().toISOString(), readBy: [],
+    roles: Array.isArray(data.roles) ? data.roles : [], users: Array.isArray(data.users) ? data.users : [],
+    poId: String(data.poId || ''), type: String(data.type || 'purchase_update'), message: String(data.message || '')
+  });
+  if (store.purchaseNotifications.length > 500) store.purchaseNotifications = store.purchaseNotifications.slice(-500);
+}
+function isLockedPo(po) { return po.status === 'posted' || po.status === 'posting_partial' || po.status === 'cancelled'; }
+function legacyWorkflowStage(po) {
+  if (!po) return '';
+  if (po.status === 'posted') return 'complete';
+  if (po.status === 'posting_partial') return 'shopify_posting_interrupted';
+  if (po.status === 'received') return 'received_awaiting_processing';
+  return 'awaiting_delivery';
+}
+function workflowStage(po) { return String(po && po.workflow && po.workflow.stage || legacyWorkflowStage(po)); }
 function publicPo(po, req) {
-  if (canManagePurchases(req)) return po;
   const clone = JSON.parse(JSON.stringify(po));
+  clone.workflowState = workflowStage(po);
+  if (isAdminOrOwner(req)) return clone;
+  if (canManagePurchases(req)) {
+    // Operational users enter quantities, weights and image references. They
+    // can see the Owner-confirmed final cost, but never exchange/freight inputs
+    // or the private automatic landed-cost calculation.
+    delete clone.exRate;
+    delete clone.freightPerGram;
+    delete clone.transportTotal;
+    delete clone.localTransportYuan;
+    delete clone.otherCostsYuan;
+    delete clone.additionalLogisticsYuan;
+    delete clone.costCorrectionHistory;
+    delete clone.automaticLandedCosts;
+    (clone.lines || []).forEach(line => {
+      const finalLanded = num(line.finalLandedCost);
+      delete line.landed;
+      delete line.inrValue;
+      delete line.freightPerPc;
+      delete line.calculatedMrp;
+      if (finalLanded > 0) line.landed = finalLanded;
+    });
+    (clone.newProducts || []).forEach(product => (product.variants || []).forEach(variant => delete variant.landed));
+    (clone.existingAdds || []).forEach(variant => delete variant.landed);
+    return clone;
+  }
   delete clone.seoDraft;                                   // hide SEO drafts
   (clone.newProducts || []).forEach(np => { delete np.seo; });
   return clone;
 }
 function stripPreviewForRole(preview, req) {
-  if (canManagePurchases(req)) return preview;
-  (preview.newProducts || []).forEach(np => { delete np.seo; });
-  return preview;
+  const clone = JSON.parse(JSON.stringify(preview));
+  if (isAdminOrOwner(req)) return clone;
+  (clone.newProducts || []).forEach(np => {
+    if (!canManagePurchases(req)) delete np.seo;
+    (np.variants || []).forEach(variant => delete variant.landed);
+  });
+  (clone.lines || []).forEach(line => {
+    const finalLanded = num(line.finalLandedCost);
+    delete line.landed;
+    delete line.inrValue;
+    delete line.freightPerPc;
+    delete line.calculatedMrp;
+    if (finalLanded > 0) line.landed = finalLanded;
+  });
+  (clone.existingAdds || []).forEach(variant => delete variant.landed);
+  return clone;
 }
 
 // ═════════════════════════ ROUTES ═══════════════════════════════
 router.get('/api/procurement/settings', (req, res) => {
   const s = loadStore();
-  res.json({ success: true, settings: s.settings });
+  if (isAdminOrOwner(req)) return res.json({ success: true, settings: s.settings });
+  // Operational users need the receiving location, but private currency and
+  // freight rates must never leave the server for their session.
+  res.json({ success: true, settings: {
+    warehouseLocationId: s.settings.warehouseLocationId,
+    gstLowThreshold: s.settings.gstLowThreshold,
+    gstLowRate: s.settings.gstLowRate,
+    gstHighRate: s.settings.gstHighRate
+  }});
 });
 router.post('/api/procurement/settings', (req, res) => {
+  if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Only an Admin or the Owner can change purchase rates and locations.' });
   const s = loadStore();
   const b = req.body || {};
   if (b.exRate != null)          s.settings.exRate = num(b.exRate);
@@ -1156,6 +1286,7 @@ function collectReferencedPhotos(s) {
     (po.imageReviewHistory || []).forEach(record => (record.images || []).forEach(image => add(image && image.url)));
     (po.newProducts || []).forEach(product => (product.images || []).forEach(image => add(image && image.url)));
     Object.values(po.backRefs || {}).forEach(add);
+    Object.values(po.detailRefs || {}).forEach(add);
     (po.lines || []).forEach(l => { add(l && l.photoUrl); add(l && l.rawPhotoUrl); });
   });
   return keep;
@@ -1236,6 +1367,29 @@ router.post('/api/procurement/pos/:id/back-ref', async (req, res) => {
   saveStore(s);
   res.json({ success: true, groupKey: b.groupKey, url: po.backRefs[b.groupKey] || '' });
   }catch(error){res.status(409).json({success:false,error:error.message});}
+});
+
+// Store a close-up/detail reference for the same product group. New workflow
+// POs require front, back and detail references before an Owner can prepare a
+// Codex image batch. Legacy POs remain readable and are not migrated in place.
+router.post('/api/procurement/pos/:id/detail-ref', async (req, res) => {
+  try {
+    if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
+    const s = loadStore(), po = s.pos[req.params.id], body = req.body || {};
+    if (!po || isLockedPo(po)) return res.status(409).json({ success: false, error: 'Editable purchase required.' });
+    const key = String(body.groupKey || ''), url = String(body.url || '');
+    if (!key || !(po.lines || []).some(line => groupKey(line) === key)) return res.status(404).json({ success: false, error: 'Product group not found.' });
+    if (url && (!url.startsWith('/api/procurement/photo/') || !readStoredPhoto(url))) return res.status(400).json({ success: false, error: 'Upload a readable detail photo first.' });
+    po.detailRefs = po.detailRefs || {};
+    if (url) po.detailRefs[key] = url; else delete po.detailRefs[key];
+    po.workflow = po.workflow && typeof po.workflow === 'object' ? po.workflow : po.workflow;
+    if (po.workflow) {
+      po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+      po.workflow.activity.push({ type: 'detail_reference_saved', groupKey: key, at: new Date().toISOString(), by: (req.user && req.user.username) || 'inventory' });
+    }
+    saveStore(s);
+    res.json({ success: true, groupKey: key, url: po.detailRefs[key] || '' });
+  } catch (error) { res.status(409).json({ success: false, error: error.message }); }
 });
 
 // ── AI image helpers (Gemini) ────────────────────────────────────
@@ -1412,7 +1566,10 @@ let invoiceOcrWorkerPromise;
 let invoiceOcrQueue = Promise.resolve();
 function localInvoiceOcr(buffer) {
   // One warm local worker; serialize jobs because a Tesseract worker cannot
-  // safely run two recognitions at once. chi_sim also recognises Latin/digits.
+  // safely run two recognitions at once.  Auto-rotate and normalize the image,
+  // then try both dense-table and column-aware segmentation.  Real vendor
+  // bills alternate between those layouts, so a single PSM silently loses
+  // either size columns or mobile-receipt cards.
   const job = invoiceOcrQueue.then(async () => {
     if (!invoiceOcrWorkerPromise) {
       invoiceOcrWorkerPromise = createWorker(tesseractChinese.code, 1, {
@@ -1420,9 +1577,23 @@ function localInvoiceOcr(buffer) {
       });
     }
     const worker = await invoiceOcrWorkerPromise;
-    await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
-    const result = await worker.recognize(buffer);
-    return String(result && result.data && result.data.text || '');
+    let prepared = buffer;
+    try {
+      prepared = await sharp(buffer).rotate().flatten({ background: '#ffffff' })
+        .resize({ width: 3600, height: 3600, fit: 'inside', withoutEnlargement: true })
+        .grayscale().normalize().sharpen({ sigma: 0.8 }).png().toBuffer();
+    } catch { /* Tesseract can still read the original upload. */ }
+    const candidates = [];
+    for (const mode of ['6', '4']) {
+      await worker.setParameters({ tessedit_pageseg_mode: mode, preserve_interword_spaces: '1' });
+      const result = await worker.recognize(prepared);
+      candidates.push({
+        text: String(result && result.data && result.data.text || ''),
+        confidence: Number(result && result.data && result.data.confidence || 0),
+        pageSegmentation: mode
+      });
+    }
+    return candidates;
   });
   invoiceOcrQueue = job.catch(() => {});
   return job;
@@ -1463,9 +1634,9 @@ function localInvoiceProduct(line, products) {
     ['Belts', /\bbelts?\b|腰带|皮带/i],
     ['Perfumes', /\bperfumes?\b|\bcologne\b|\beau\s+de\s+(?:parfum|toilette)\b|香水/i],
     ['Denim Joggers', /denim\s*jogger|牛仔束脚/i], ['Coord Set', /coord|co-ord|套装/i],
-    ['T-Shirt Hood', /\bt[\s-]?shirt\s*hood(?:ed)?\b|\bhooded\s*(?:t[\s-]?shirt|tee)\b|连帽\s*(?:T恤|短袖)/i],
-    ['T-Shirt', /t[\s-]?shirt|tee\b|polo|T恤|短袖/i], ['Shirt', /\bshirt\b|衬衫/i],
-    ['Top', /\btop\b|上衣|女上装|针织衫/i],
+    ['T-Shirt Hood', /\bt[\s-]?shirt\s*hood(?:ed)?\b|\bhooded\s*(?:t[\s-]?shirt|tee)\b|连帽\s*(?:T恤|短袖|卫衣)/i],
+    ['T-Shirt', /t[\s-]?shirt|tee\b|polo|T恤|短袖\s*T/i], ['Shirt', /\bshirt\b|衬衫/i],
+    ['Top', /\btop\b|上衣|女上装|针织衫|针织|防晒衣|卫衣/i],
     ['Jeans', /\bjeans?\b|牛仔裤/i], ['Trouser', /trouser|pants?|长裤|裤子|西裤|阔腿裤/i],
     ['Jogger', /jogger|束脚裤/i], ['Shorts', /shorts?|短裤/i], ['Jorts', /jorts?/i],
     ['Sando', /sando|背心/i], ['Lower', /lower/i], ['Bag', /\bbag\b|包/i]
@@ -1475,15 +1646,38 @@ function localInvoiceProduct(line, products) {
 }
 function localInvoiceColour(line, colours) {
   const rules = [
-    ['Sky Blue', /sky\s*blue|天蓝|浅蓝/i], ['Blue', /navy|blue|蓝|藏青|宝蓝/i], ['Black', /black|黑/i],
-    ['White', /white|白/i], ['Brown', /brown|coffee|咖啡|棕|褐/i], ['Cream', /cream|off[ -]?white|米白|奶油/i],
-    ['Green', /green|绿/i], ['Grey', /gr[ae]y|灰/i], ['Maroon', /maroon|酒红/i], ['Orange', /orange|橙|桔/i],
+    ['Sky Blue', /sky\s*blue|天蓝|浅蓝/i], ['Blue', /navy|blue|藏青|宝蓝|水蓝|蓝/i], ['Black', /black|黑/i],
+    ['Cream', /cream|off[ -]?white|米白|奶油|白杏|杏白|麻白/i], ['White', /white|纯白|白色|\b白\b/i],
+    ['Brown', /brown|coffee|咖啡|棕|褐|焦糖/i],
+    ['Green', /green|荧光绿|军绿|梅草绿|绿色|\b绿\b/i], ['Grey', /gr[ae]y|栗灰|星灰|杏灰|深灰|浅灰|灰/i], ['Maroon', /maroon|酒红/i], ['Orange', /orange|橙|桔/i],
     ['Pink', /pink|粉/i], ['Purple', /purple|紫/i], ['Red', /red|红/i], ['Yellow', /yellow|黄/i],
     ['Beige', /beige|杏|米色/i], ['Olive', /olive|军绿/i], ['Khaki', /khaki|卡其|卡色/i],
     ['Golden', /gold(?:en)?|金色/i], ['Silver', /silver|银色/i]
   ];
   const hit = rules.find(r => r[1].test(line) && colours.includes(r[0]));
   return hit ? hit[0] : '';
+}
+function localInvoiceSourceColour(line) {
+  const cleaned = normalInvoiceText(line)
+    .replace(/(?:均码|FREE\s*SIZE|FS|XS|S|M|L|XL|XXL|[2-5]XL|[2-5]X)/gi, ' ')
+    .replace(/[¥￥#]?\s*\d+(?:\.\d+)?/g, ' ').replace(/[|:：,，;；]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  const match = cleaned.match(/[\u3400-\u9fff]{1,10}(?:色|白|黑|灰|蓝|绿|红|粉|紫|杏|卡其|咖啡|棕|橙|黄)/);
+  return match ? match[0] : '';
+}
+function translateInvoiceProductName(value, fallbackType) {
+  let source = normalInvoiceText(value).replace(/^[#/:.\-\s]+/, '').trim();
+  if (!source) return fallbackType || '';
+  const parts = [];
+  const rules = [
+    ['fleece-lined', /加绒/], ['hooded', /连帽/], ['zip', /拉链/], ['V-neck', /V领/i],
+    ['crew-neck', /圆领/], ['polo-collar', /翻领|polo/i], ['striped', /条纹/], ['printed', /印花/],
+    ['embroidered', /刺绣/], ['knit', /针织/], ['short-sleeve', /短袖|半袖/], ['long-sleeve', /长袖/],
+    ['wide-leg', /阔腿/], ['straight-leg', /直筒/], ['denim', /牛仔/], ['cargo', /工装/]
+  ];
+  rules.forEach(([label, pattern]) => { if (pattern.test(source) && !parts.includes(label)) parts.push(label); });
+  if (fallbackType) parts.push(fallbackType);
+  return parts.length ? parts.join(' ') : source;
 }
 function localInvoiceFit(line, fits) {
   const rules = [
@@ -1497,12 +1691,12 @@ function localInvoiceFit(line, fits) {
   return hit ? hit[0] : '';
 }
 function localInvoiceSize(line, sizes) {
-  const explicit = normalInvoiceText(line).match(/(?:size|尺码|码数)\s*[:：-]?\s*(FREE\s*SIZE|均码|FS|4XL|3XL|XXL|XL|L|M|S|(?:2[468]|3[02468]|4[024]))/i);
+  const explicit = normalInvoiceText(line).match(/(?:size|尺码|码数)\s*[:：-]?\s*(FREE\s*SIZE|均码|FS|5XL|4XL|3XL|XXL|2XL|XL|XS|L|M|S|(?:2[468]|3[02468]|4[024]))/i);
   if (explicit) {
     const value = /FREE\s*SIZE|均码/i.test(explicit[1]) ? 'FS' : explicit[1].toUpperCase();
     if (sizes.includes(value)) return value;
   }
-  const matches = normalInvoiceText(line).toUpperCase().match(/(?:^|[^A-Z0-9])(FS|4XL|3XL|XXL|XL|L|M|S|(?:2[468]|3[02468]|4[024]))(?:[^A-Z0-9]|$)/g) || [];
+  const matches = normalInvoiceText(line).toUpperCase().match(/(?:^|[^A-Z0-9])(FS|5XL|4XL|3XL|XXL|2XL|XL|XS|L|M|S|(?:2[468]|3[02468]|4[024]))(?:[^A-Z0-9]|$)/g) || [];
   for (const match of matches) {
     const size = match.replace(/[^A-Z0-9]/g, '');
     if (sizes.includes(size)) return size;
@@ -1518,28 +1712,30 @@ function localInvoiceNumbers(line, designCode) {
   if (labelledQty && labelledPrice && Number(labelledQty[1]) > 0 && Number(labelledPrice[1]) > 0) {
     return { qty: Number(labelledQty[1]), price: Number(labelledPrice[1]) };
   }
-  const values = [];
+  const values = [], rawValues = [];
   for (const m of clean.matchAll(/(?:^|[^A-Z0-9])(?:¥|￥|RMB|CNY)?\s*(\d+(?:\.\d+)?)(?=$|[^A-Z0-9])/gi)) {
     if (designCode && m[1] === designCode) continue;
     values.push(Number(m[1]));
+    rawValues.push(m[1]);
   }
   if (/^\s*\d{1,3}[.)、]\s/.test(clean) && values.length > 2) values.shift();
   let qty = 0, price = 0;
   for (let i = values.length - 3; i >= 0; i--) {
-    const q = values[i], p = values[i + 1], total = values[i + 2];
-    if (Number.isInteger(q) && q > 0 && q <= 10000 && p > 0 && Math.abs(q * p - total) <= Math.max(2, total * 0.03)) {
-      qty = q; price = p; break;
+    const first = values[i], second = values[i + 1], total = values[i + 2];
+    if (first > 0 && second > 0 && Math.abs(first * second - total) <= Math.max(0.05, total * 0.03)) {
+      const firstLooksPrice = /\.\d/.test(rawValues[i] || '') && !/\.\d/.test(rawValues[i + 1] || '');
+      const q = firstLooksPrice ? second : first, p = firstLooksPrice ? first : second;
+      if (Number.isInteger(q) && q <= 10000) { qty = q; price = p; break; }
     }
   }
-  if (!qty && values.length >= 2) {
-    const q = values[values.length - 2], p = values[values.length - 1];
-    if (Number.isInteger(q) && q > 0 && q <= 10000 && p > 0) { qty = q; price = p; }
-  }
+  // Never guess from an unlabelled two-number row.  In real receipts that is
+  // often a size quantity followed by a subtotal, and treating it as
+  // quantity + unit price creates a plausible-looking but incorrect purchase.
   return { qty, price };
 }
 function invoiceSizeToken(value) {
   const token = String(value || '').toUpperCase().replace(/\s+/g, '');
-  return ({ 'FREE': 'FS', 'FREESIZE': 'FS', '均码': 'FS', '2X': 'XXL', '2XL': 'XXL', '3X': '3XL' })[token] || token;
+  return ({ 'FREE': 'FS', 'FREESIZE': 'FS', '均码': 'FS', '2X': 'XXL', '2XL': 'XXL', '3X': '3XL', '4X': '4XL', '5X': '5XL' })[token] || token;
 }
 function invoiceRowCode(line) {
   const labelled = line.match(/(?:货号|款号|货品编码|商品编码|style|article|item|vendor\s*(?:code|sku))\s*[:#-]?\s*([A-Z0-9_\/-]{2,})/i);
@@ -1547,18 +1743,27 @@ function invoiceRowCode(line) {
   const numbered = line.match(/^\s*\d{1,3}[.)、]?\s+([A-Z]*\d[A-Z0-9_\/-]{1,}|\d{3,8})\b/i);
   if (numbered) return numbered[1];
   const start = line.match(/^\s*([A-Z]*\d[A-Z0-9_\/-]{1,}|\d{3,8}(?:[#/][A-Z0-9\u3400-\u9fff]+)?)\b/i);
-  return start ? start[1].replace(/#$/, '') : '';
+  if (start) return start[1].replace(/#$/, '');
+  const embedded = line.match(/(?:^|\s)([A-Z]{1,5}\d{3,}[A-Z0-9_\/-]*)(?=\s|$)/i);
+  return embedded ? embedded[1] : '';
 }
 function invoiceTableSizes(line, validSizes) {
   if (!/(?:颜色|colour|color)/i.test(line) || !/(?:数量|qty|quantity)/i.test(line)) return [];
   const middle = line.split(/(?:颜色|colour|color)/i)[1].split(/(?:数量|qty|quantity)/i)[0];
-  const raw = middle.toUpperCase().match(/(?:FREE\s*SIZE|均码|FS|XS|S|M|L|2XL|3XL|4XL|XXL|XL|2X|3X|(?:2[468]|3[02468]|4[024]))/g) || [];
+  const raw = middle.toUpperCase().match(/(?:FREE\s*SIZE|均码|FS|XS|S|M|L|2XL|3XL|4XL|5XL|XXL|XL|2X|3X|4X|5X|(?:2[468]|3[02468]|4[024]))/g) || [];
   return raw.map(invoiceSizeToken).filter((size, index, all) => validSizes.includes(size) && all.indexOf(size) === index);
+}
+function invoiceStandaloneSizes(line, validSizes) {
+  const clean = normalInvoiceText(line).trim().toUpperCase();
+  if (!clean || /[\u3400-\u9fff]|¥|￥|元|件|\d{2,}/.test(clean)) return [];
+  const raw = clean.match(/(?:FS|XS|S|M|L|2XL|3XL|4XL|5XL|XXL|XL|2X|3X|4X|5X)/g) || [];
+  const sizes = raw.map(invoiceSizeToken).filter(size => validSizes.includes(size));
+  return sizes.length >= 2 ? sizes : [];
 }
 function parseLocalInvoiceText(rawText, store) {
   const text = normalInvoiceText(rawText);
   const products = Object.keys(store.products || {}), colours = Object.keys(store.colours || {});
-  const sizes = ['FS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '24', '26', '28', '30', '32', '34', '36', '38', '40', '42', '44'];
+  const sizes = ['FS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', '24', '26', '28', '30', '32', '34', '36', '38', '40', '42', '44'];
   const fits = ['Oversized', 'Drop Shoulder', 'Boxy Fit', 'Relaxed Fit', 'Regular Fit', 'Slim Fit', 'Muscle Fit',
                 'Baggy Fit', 'Straight Fit', 'Tapered Fit', 'Skinny Fit', 'Narrow Fit', 'Wide Leg', 'Bootcut', 'Cargo Fit'];
   const knownVendor = (store.vendors || []).find(v => text.toLowerCase().includes(String(v).toLowerCase()));
@@ -1567,6 +1772,7 @@ function parseLocalInvoiceText(rawText, store) {
   const lines = [], warnings = [];
   let current = { code: '', name: '', productType: '', fit: '', size: '', price: 0, expectedQty: 0 };
   let tableSizes = [];
+  const expectedQtyByCode = new Map();
   const addLine = (data, sourceLine) => {
     const qty = Number(data.qty || 0), price = Number(data.price || 0);
     if (!(qty > 0)) return;
@@ -1582,10 +1788,12 @@ function parseLocalInvoiceText(rawText, store) {
     if (!(price > 0)) missing.push('unit price');
     const sourceName = String(data.sourceName || current.name || sourceLine || '').replace(/[¥￥]/g, ' ').replace(/\b\d+(?:\.\d+)?\b/g, ' ').replace(/\s+/g, ' ').trim();
     const baseName = [productType, colour].filter(Boolean).join(' ');
+    if (!data.audience) missing.push('audience');
     lines.push({
-      designName: (baseName || sourceName || ('Invoice item ' + (lines.length + 1))).slice(0, 80),
-      designCode, productType, colour, sourceColour: data.sourceColour || '', fit: data.fit || current.fit || '',
-      sizeLabel, chinaSize: sizeLabel, audience: 'Unisex', qty,
+      designName: (translateInvoiceProductName(sourceName, productType) || baseName || ('Invoice item ' + (lines.length + 1))).slice(0, 80),
+      sourceDescription: sourceName.slice(0, 160),
+      designCode, productType, colour, sourceColour: data.sourceColour || localInvoiceSourceColour(sourceLine), fit: data.fit || current.fit || '',
+      sizeLabel, chinaSize: sizeLabel, audience: '', qty,
       perPcsYuan: price, photoBox: null, reviewRequired: missing.length > 0, reviewReasons: missing
     });
   };
@@ -1595,24 +1803,29 @@ function parseLocalInvoiceText(rawText, store) {
     if (/^(?:客户|销售|单号|时间|日期|批次|店员|本单|未付|款数|开单时间|联系电话)\s*[:：]/i.test(line)) continue;
     const headerSizes = invoiceTableSizes(line, sizes);
     if (headerSizes.length) { tableSizes = headerSizes; continue; }
-    if (/合计|总计|小计|运费|税额|折扣|应付|实付|收款|销售\b|电话|地址|subtotal|grand\s*total|freight|discount|tax/i.test(line)) continue;
+    const standaloneSizes = invoiceStandaloneSizes(line, sizes);
+    if (standaloneSizes.length) { tableSizes = standaloneSizes; continue; }
+    if (/合计|总计|总数|总金额|小计|运费|税额|折扣|应付|实付|现金支付|收款|销售\b|电话|地址|subtotal|grand\s*total|freight|discount|tax/i.test(line)) continue;
 
-    const rowCode = invoiceRowCode(line);
+    const priceTimesQty = line.match(/(\d+(?:\.\d+)?)\s*元\s*[x×*]\s*(\d+)\s*件/i);
+    const priceQtyTotalOnly = /^\s*[¥￥#]?\s*\d+(?:\.\d+)?\s+\d+\s+[¥￥#]?\s*\d+(?:\.\d+)?\s*(?:元)?\s*$/i.test(line);
+    const rowCode = (priceTimesQty || priceQtyTotalOnly) ? '' : invoiceRowCode(line);
     const productType = localInvoiceProduct(line, products);
     const fit = localInvoiceFit(line, fits);
     const colour = localInvoiceColour(line, colours);
     const size = localInvoiceSize(line, sizes);
     const amounts = localInvoiceNumbers(line, rowCode || current.code);
-    const priceTimesQty = line.match(/(\d+(?:\.\d+)?)\s*元\s*[x×*]\s*(\d+)\s*件/i);
 
     // Product headings in printed table invoices occur once, followed by many
     // colour rows.  Retain the code/name/type until the next heading.
     if (rowCode) {
       current.code = rowCode;
       current.name = line.replace(rowCode, '').replace(/^\s*[#/:.-]+/, '').trim() || current.name;
-      current.productType = productType || current.productType;
-      current.fit = fit || current.fit;
+      current.productType = productType || '';
+      current.fit = fit || '';
       current.size = size || '';
+      current.price = 0;
+      current.expectedQty = 0;
     }
     if (!amounts.qty && current.code) {
       current.name = productType || fit || colour ? line : current.name;
@@ -1623,8 +1836,15 @@ function parseLocalInvoiceText(rawText, store) {
     if (priceTimesQty) {
       current.price = Number(priceTimesQty[1]);
       current.expectedQty = Number(priceTimesQty[2]);
+      if (current.code) expectedQtyByCode.set(current.code, (expectedQtyByCode.get(current.code) || 0) + current.expectedQty);
       current.productType = productType || current.productType;
       current.fit = fit || current.fit;
+      continue;
+    }
+    if (priceQtyTotalOnly && amounts.qty && amounts.price) {
+      current.price = amounts.price;
+      current.expectedQty = amounts.qty;
+      if (current.code) expectedQtyByCode.set(current.code, (expectedQtyByCode.get(current.code) || 0) + current.expectedQty);
       continue;
     }
     if (/^(?:均码|FS|S|M|L|XL|XXL|2XL|3XL|4XL)$/i.test(line)) {
@@ -1657,22 +1877,35 @@ function parseLocalInvoiceText(rawText, store) {
     // more colour variants below it.  Reuse that price for each variant row.
     if (current.price > 0 && (colour || /均色/.test(line))) {
       const nums = line.match(/\d+/g) || [];
+      if ((colour || /均色/.test(line)) && tableSizes.length && nums.length >= tableSizes.length) {
+        const sizeQty = nums.slice(-tableSizes.length).map(Number);
+        if (sizeQty.some(qty => qty > 0)) {
+          tableSizes.forEach((sizeLabel, i) => {
+            if (sizeQty[i] > 0) addLine({ colour, sourceColour: localInvoiceSourceColour(line) || (/均色/.test(line) ? '均色' : ''), qty: sizeQty[i], price: current.price, sizeLabel }, line);
+          });
+          continue;
+        }
+      }
       const qty = Number(nums[nums.length - 1] || 0);
-      if (qty > 0) addLine({ colour, sourceColour: colour ? '' : line.replace(/\d+/g, '').trim(), qty, price: current.price, sizeLabel: size }, line);
+      if (qty > 0) addLine({ colour, sourceColour: localInvoiceSourceColour(line) || line.replace(/\d+/g, '').trim(), qty, price: current.price, sizeLabel: size }, line);
     }
   }
 
   const fallbackVendor = textLines.slice(0, 8).find(x =>
     !/(?:invoice|bill|order|单据|单号|订单|票据|date|日期|时间|电话|phone)/i.test(x) &&
-    !/(?:名称|商品|颜色|数量|单价|小计)/i.test(x) && /[A-Z\u3400-\u9fff]/i.test(x) && !/\d{4,}/.test(x) && x.replace(/\s/g,'').length > 1
+    !/(?:名称|商品|颜色|数量|单价|小计|均码|均色|尺码)/i.test(x) && /[A-Z\u3400-\u9fff]/i.test(x) && !/\d{4,}/.test(x) && x.replace(/\s/g,'').length > 1
   );
-  const invoiceQtyMatch = text.match(/(?:合计\s*)?数量\s*:\s*(\d+)/i) || text.match(/销售\s*:\s*(\d+)/i);
+  const invoiceQtyMatch = text.match(/(?:合计\s*)?数量\s*[:：]?\s*(\d+)/i) || text.match(/总数\s*[:：]?\s*(\d+)/i) || text.match(/销售\s*[:：]?\s*(\d+)/i);
   const totalLines=textLines.filter(line=>/(?:合计|总计|总额|金额|销售)/i.test(line));
   const invoiceAmountMatch = totalLines.join('\n').match(/(?:总计|总额|金额)\s*[:：]?\s*[¥￥#Y]?\s*(\d+(?:\.\d+)?)/i);
   const extractedQty = lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
   const extractedAmount = lines.reduce((sum, line) => sum + Number(line.qty || 0) * Number(line.perPcsYuan || 0), 0);
   const invoiceQty = invoiceQtyMatch ? Number(invoiceQtyMatch[1]) : 0;
   const invoiceAmount = invoiceAmountMatch ? Number(invoiceAmountMatch[1]) : 0;
+  for (const [code, expected] of expectedQtyByCode) {
+    const actual = lines.filter(line => line.designCode === code).reduce((sum, line) => sum + Number(line.qty || 0), 0);
+    if (expected && actual !== expected) warnings.push('Product ' + code + ' says ' + expected + ' pieces; OCR extracted ' + actual + '. Review its colour/size rows.');
+  }
   if (invoiceQty && extractedQty !== invoiceQty) warnings.push('Invoice says ' + invoiceQty + ' pieces; OCR extracted ' + extractedQty + '. Review missing or misread rows.');
   if (invoiceAmount && Math.abs(extractedAmount - invoiceAmount) > Math.max(1, invoiceAmount * .01)) warnings.push('Invoice total is ¥' + invoiceAmount + '; extracted lines total ¥' + extractedAmount + '. Review highlighted fields.');
   const reviewCount = lines.filter(line => line.reviewRequired).length;
@@ -1682,6 +1915,16 @@ function parseLocalInvoiceText(rawText, store) {
     billNo: localInvoiceBillNo(text), datePurchase: localInvoiceDate(text), lines, warnings,
     totals: { invoiceQty, invoiceAmount, extractedQty, extractedAmount }
   };
+}
+
+function invoiceParseScore(parsed, confidence) {
+  const lines = parsed && parsed.lines || [];
+  const complete = lines.filter(line => !line.reviewRequired).length;
+  const pieces = lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+  const totalChecks = parsed && parsed.totals || {};
+  const qtyMatches = !totalChecks.invoiceQty || totalChecks.invoiceQty === totalChecks.extractedQty;
+  const amountMatches = !totalChecks.invoiceAmount || Math.abs(totalChecks.invoiceAmount - totalChecks.extractedAmount) <= Math.max(1, totalChecks.invoiceAmount * .01);
+  return lines.length * 80 + complete * 20 + Math.min(pieces, 500) + Number(confidence || 0) + (qtyMatches ? 40 : -80) + (amountMatches ? 40 : -80);
 }
 
 function normalizedBillNumber(value) {
@@ -1719,12 +1962,20 @@ router.post('/api/procurement/parse-invoice', invoiceUpload.single('invoice'), a
     if (!req.file) return res.status(400).json({ success: false, error: 'No invoice received — attach a photo or PDF of the vendor invoice.' });
     const s = loadStore(), invoice = persistInvoice(req.file);
     const isPdf = /pdf/.test(req.file.mimetype);
-    const text = isPdf ? String((await pdfParse(req.file.buffer)).text || '') : await localInvoiceOcr(req.file.buffer);
-    if (!text.trim()) return res.status(422).json({ success: false, error: isPdf
+    const candidates = isPdf
+      ? [{ text: String((await pdfParse(req.file.buffer)).text || ''), confidence: 100, pageSegmentation: 'pdf' }]
+      : await localInvoiceOcr(req.file.buffer);
+    if (!candidates.some(candidate => candidate.text.trim())) return res.status(422).json({ success: false, invoice, error: isPdf
       ? 'This PDF has no readable text. Upload a clear JPG/PNG photo of each page instead.'
       : 'No readable invoice text was found. Retake the photo straight-on in good light and try again.' });
-    let parsed = parseLocalInvoiceText(text, s), reader = 'local-ocr';
-    if (!isPdf && process.env.OPENAI_API_KEY) {
+    const evaluated = candidates.filter(candidate => candidate.text.trim()).map(candidate => ({
+      ...candidate, parsed: parseLocalInvoiceText(candidate.text, s)
+    })).sort((a, b) => invoiceParseScore(b.parsed, b.confidence) - invoiceParseScore(a.parsed, a.confidence));
+    const selected = evaluated[0];
+    let parsed = selected.parsed, reader = isPdf ? 'pdf-text' : 'local-ocr';
+    parsed.ocr = { confidence: Math.round(selected.confidence), pageSegmentation: selected.pageSegmentation, attempts: evaluated.length };
+    if (!isPdf && selected.confidence < 72) parsed.warnings.unshift('The invoice image has low OCR confidence (' + Math.round(selected.confidence) + '%). Check every highlighted field before saving.');
+    if (!isPdf && process.env.PROCUREMENT_INVOICE_VISION === '1' && process.env.OPENAI_API_KEY && invoiceParseScore(parsed, selected.confidence) < 250) {
       try {
         const vision = await openaiPilot.extractInvoice({ key: process.env.OPENAI_API_KEY, buffer: req.file.buffer, mime: req.file.mimetype || 'image/jpeg' });
         const visionLines=(vision.lines||[]).filter(line=>Number(line.qty)>0).map(line=>{
@@ -1733,10 +1984,10 @@ router.post('/api/procurement/parse-invoice', invoiceUpload.single('invoice'), a
           const productType=pickClosest(line.productType,Object.keys(s.products||{}));
           return {
             designName:String(line.designName||line.sourceDescription||'Invoice item').slice(0,80), designCode:String(line.designCode||'').slice(0,40),
-            productType, colour, sourceColour, fit:String(line.fit||''), sizeLabel, chinaSize, audience:'Unisex',
+            productType, colour, sourceColour, fit:String(line.fit||''), sizeLabel, chinaSize, audience:'',
             qty:Number(line.qty), perPcsYuan:Number(line.perPcsYuan||0), photoBox:null,
-            reviewRequired:line.confidence!=='high'||!!line.reviewReason||!line.designCode||!productType||!colour||!sizeLabel||!(Number(line.perPcsYuan)>0),
-            reviewReasons:[String(line.reviewReason||''),!line.designCode?'design code':'',!productType?'product type':'',!colour?'colour':'',!sizeLabel?'size':'',!(Number(line.perPcsYuan)>0)?'unit price':''].filter(Boolean)
+            reviewRequired:true,
+            reviewReasons:[String(line.reviewReason||''),'audience',!line.designCode?'design code':'',!productType?'product type':'',!colour?'colour':'',!sizeLabel?'size':'',!(Number(line.perPcsYuan)>0)?'unit price':''].filter(Boolean)
           };
         });
         if (visionLines.length) {
@@ -1753,7 +2004,11 @@ router.post('/api/procurement/parse-invoice', invoiceUpload.single('invoice'), a
         parsed.warnings=[...(parsed.warnings||[]),'OpenAI invoice reading was unavailable; local Chinese OCR was used. '+String(visionError.message||visionError).slice(0,160)];
       }
     }
-    if (!parsed.lines.length) return res.status(422).json({ success: false,
+    if (reader === 'local-ocr' && selected.confidence < 55) {
+      return res.status(422).json({ success: false, invoice,
+        error: 'This invoice appears handwritten, rotated or too unclear to read safely (OCR confidence ' + Math.round(selected.confidence) + '%). It was not auto-filled because guessing quantities or prices is unsafe. Retake it straight-on in bright light, or enter the lines manually.' });
+    }
+    if (!parsed.lines.length) return res.status(422).json({ success: false, invoice,
       error: 'The invoice text was read, but no complete quantity-and-price rows were found. Use a clearer straight-on photo, or add the lines manually.' });
     res.json({
       success: true,
@@ -1765,7 +2020,8 @@ router.post('/api/procurement/parse-invoice', invoiceUpload.single('invoice'), a
       invoice,
       lines: parsed.lines,
       warnings: parsed.warnings || [],
-      totals: parsed.totals || {}
+      totals: parsed.totals || {},
+      ocr: parsed.ocr || {}
     });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -1776,6 +2032,13 @@ router.get('/api/procurement/next-serial', async (req, res) => {
     const next = nextSerial(cat.maxSerial);
     res.json({ success: true, current: cat.maxSerial, next, skuCount: Object.keys(cat.skuMap).length });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+// Display-only preview. The number is reserved atomically only when the PO is
+// submitted, so opening several browser tabs can never consume or duplicate it.
+router.get('/api/procurement/next-po', (req, res) => {
+  const s = loadStore();
+  res.json({ success: true, next: 'PO-' + String(num(s.seq) + 1).padStart(4, '0') });
 });
 
 router.post('/api/procurement/preview', async (req, res) => {
@@ -1818,6 +2081,24 @@ router.post('/api/procurement/advance', async (req, res) => {
     // Vendor is mandatory — it identifies who the goods were bought from and
     // is shown on every advance / receive / post line.
     if (!String(b.vendor || '').trim()) return res.status(400).json({ success: false, error: 'Pick or type a vendor name before saving the PO.' });
+    const missingGroup = (b.lines || []).filter(line => !normLine(line.line)).length;
+    if (missingGroup) return res.status(400).json({ success: false, error: 'Choose SANKI Casuals or SANKI Funky for every product (' + missingGroup + ' missing).' });
+    const incomplete = (b.lines || []).map((line, index) => {
+      const fields = [];
+      if (!String(line.designName || '').trim()) fields.push('product name');
+      if (!String(line.designCode || '').trim()) fields.push('vendor product code');
+      if (!String(line.productType || '').trim()) fields.push('category');
+      if (!String(line.audience || '').trim()) fields.push('gender');
+      if (!String(line.fit || '').trim()) fields.push('fit');
+      if (!String(line.colour || '').trim()) fields.push('colour');
+      if (!String(line.chinaSize || '').trim()) fields.push('China size');
+      if (!String(line.sizeLabel || '').trim()) fields.push('India size');
+      if (!(num(line.qty) > 0)) fields.push('quantity');
+      if (!(num(line.perPcsYuan) > 0)) fields.push('purchase cost');
+      return fields.length ? ('line ' + (index + 1) + ': ' + fields.join(', ')) : '';
+    }).filter(Boolean);
+    if (incomplete.length) return res.status(400).json({ success: false,
+      error: 'Complete the reviewed invoice fields before submission — ' + incomplete.slice(0, 8).join('; ') + (incomplete.length > 8 ? '; …' : '') + '.' });
     // Photo is mandatory per SKU — it is what the AI image module will judge.
     const missingPhoto = (b.lines || []).filter(l => !(l.photoUrl || '').trim()).length;
     if (missingPhoto) return res.status(400).json({ success: false, error: 'Every line needs a product photo (' + missingPhoto + ' missing).' });
@@ -1827,11 +2108,11 @@ router.post('/api/procurement/advance', async (req, res) => {
     const transportTotal = origin === 'india' ? num(b.transportTotal) : 0;
     const preview = computePreviewWithCatalogue(s, { lines: b.lines, vendor: b.vendor, exRate: b.exRate, origin, transportTotal }, catalogue);
     const lines = preview.lines.map(l => ({
-      designName: l.designName, productType: l.productType, colour: l.colour,
+      designName: l.designName, line: l.line, productType: l.productType, colour: l.colour,
       sizeLabel: l.sizeLabel, chinaSize: l.chinaSize, fit: l.fit, audience: l.audience,
       vendor: l.vendor, designCode: l.designCode, photoUrl: l.photoUrl, rawPhotoUrl: l.rawPhotoUrl || l.photoUrl,
       designId: l.designId, designOverrides: l.designOverrides || {},
-      qty: l.qty, perPcsYuan: l.perPcsYuan,
+      qty: l.qty, perPcsYuan: l.perPcsYuan, compareAtPrice: l.compareAtPrice || 0,
       weightGrams: 0,                                   // filled at receive
       sku: l.sku, serialUsed: l.serialUsed || null, skuError: l.skuError || null,
       classification: l.classification,                // NEW = create; EXISTING = restock
@@ -1842,6 +2123,20 @@ router.post('/api/procurement/advance', async (req, res) => {
     s.pos[poId] = {
       id: poId,
       status: 'advance',               // advance → received → posted
+      workflow: {
+        version: 2,
+        stage: 'awaiting_purchase_approval',
+        purchaseApproval: {
+          status: 'pending',
+          submittedAt: new Date().toISOString(),
+          submittedBy: (req.user && req.user.username) || 'system'
+        },
+        activity: [{
+          type: 'purchase_submitted',
+          at: new Date().toISOString(),
+          by: (req.user && req.user.username) || 'system'
+        }]
+      },
       // Origin of the whole PO: 'china' (¥ × exRate + weight×freight) or 'india'
       // (₹ unit cost + flat transport share, no exchange rate / per-kg freight).
       origin,
@@ -1849,11 +2144,13 @@ router.post('/api/procurement/advance', async (req, res) => {
       createdAt: new Date().toISOString(),
       createdBy: (req.user && req.user.username) || 'system',
       vendor: String(b.vendor || '').toUpperCase().trim(),
-      line: normLine(b.line),          // 'funky' | 'casuals' | '' (unclassified)
+      // Legacy PO-level line remains populated when every product belongs to
+      // one group. Mixed POs use the per-product `line` field above.
+      line: (function(){ const groups = [...new Set(lines.map(item => normLine(item.line)).filter(Boolean))]; return groups.length === 1 ? groups[0] : ''; })(),
       // Exact bridge back to Fresh Procurement. This avoids fuzzy matching on
       // batch names, fit words or product titles when calculating open-to-buy.
-      sourceBatchId: normLine(b.line) ? String(b.sourceBatchId || '').trim().slice(0, 80) : '',
-      sourceBatchName: normLine(b.line) ? String(b.sourceBatchName || '').trim().slice(0, 120) : '',
+      sourceBatchId: String(b.sourceBatchId || '').trim().slice(0, 80),
+      sourceBatchName: String(b.sourceBatchName || '').trim().slice(0, 120),
       billNo,
       invoice: b.invoice && b.invoice.url ? b.invoice : null,
       datePurchase: b.datePurchase || '',
@@ -1878,6 +2175,7 @@ router.post('/api/procurement/advance', async (req, res) => {
       seoDraft: (preview.newProducts || []).map(np => ({ key: np.key, designCode: np.designCode, colour: np.colour, productType: np.productType, seo: np.seo })),
       results: null
     };
+    addPurchaseNotification(s, { roles: ['admin', 'owner'], poId, type: 'purchase_approval', message: poId + ' is awaiting purchase approval.' });
     // Remember any newly-typed vendor so it appears in the dropdown next time.
     const vn = String(b.vendor || '').toUpperCase().trim();
     if (vn && !s.vendors.includes(vn)) s.vendors.push(vn);
@@ -1889,6 +2187,38 @@ router.post('/api/procurement/advance', async (req, res) => {
     res.json({ success: true, poId, po: out, lines: out.lines });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
   finally { releaseSave(); }
+});
+
+// Stage 1 approval. New purchases remain outside Posted Purchases until an
+// Admin (or the Owner as superuser) approves them. Existing legacy POs have no
+// workflow object and keep their historical behaviour/status unchanged.
+router.post('/api/procurement/pos/:id/purchase-approval', (req, res) => {
+  if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Admin approval is required.' });
+  const s = loadStore(), po = s.pos[req.params.id], body = req.body || {};
+  if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
+  if (isLockedPo(po)) return res.status(409).json({ success: false, error: 'A posted purchase cannot be returned to purchase approval.' });
+  const decision = String(body.decision || '').toLowerCase();
+  if (!['approve', 'changes_required'].includes(decision)) return res.status(400).json({ success: false, error: 'Choose approve or changes required.' });
+  const note = String(body.note || '').trim();
+  if (decision === 'changes_required' && !note) return res.status(400).json({ success: false, error: 'Explain what must be corrected.' });
+  po.workflow = po.workflow && typeof po.workflow === 'object' ? po.workflow : { version: 2, activity: [] };
+  po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+  const at = new Date().toISOString(), by = (req.user && req.user.username) || 'admin';
+  po.workflow.purchaseApproval = {
+    status: decision === 'approve' ? 'approved' : 'changes_required',
+    decidedAt: at,
+    decidedBy: by,
+    note
+  };
+  po.workflow.stage = decision === 'approve' ? 'awaiting_delivery' : 'changes_required';
+  po.workflow.activity.push({ type: decision === 'approve' ? 'purchase_approved' : 'purchase_changes_required', at, by, note });
+  addPurchaseNotification(s, {
+    roles: decision === 'approve' ? ['inventory', 'procurement'] : [], users: po.createdBy ? [po.createdBy] : [], poId: po.id,
+    type: decision === 'approve' ? 'purchase_approved' : 'purchase_changes_required',
+    message: decision === 'approve' ? po.id + ' was approved and is awaiting delivery.' : po.id + ' needs changes: ' + note
+  });
+  saveStore(s);
+  res.json({ success: true, po: publicPo(po, req), workflowState: po.workflow.stage });
 });
 
 // ── Stage 2a: receive an advance PO — attach weights, compute the preview ──
@@ -1910,16 +2240,139 @@ router.patch('/api/procurement/pos/:id/weights', (req, res) => {
   po.weightHistory.push({ at: new Date().toISOString(), by: (req.user || {}).username || '',
     changes: Object.entries(expandedWeights).map(([index, weight]) => ({ index: Number(index), before: num(po.lines[index].weightGrams), after: Number(weight) })) });
   Object.entries(expandedWeights).forEach(([index, weight]) => { po.lines[index].weightGrams = Number(weight); });
+  if (po.workflow && po.status === 'received') po.workflow.stage = 'received_awaiting_weight_submission';
   saveStore(s);
   res.json({ success: true, po: publicPo(po, req) });
+});
+
+// Inventory submits the completed receipt/weight entry. Admin (or Owner as
+// superuser) then approves it before private rates and final COGS are closed.
+router.post('/api/procurement/pos/:id/weight-submission', (req, res) => {
+  if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
+  const s = loadStore(), po = s.pos[req.params.id];
+  if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
+  if (po.status !== 'received') return res.status(409).json({ success: false, error: 'Mark the goods received first.' });
+  const missing = (po.lines || []).filter(line => num(line.qty) > 0 && !(num(line.weightGrams) > 0));
+  if (missing.length) return res.status(400).json({ success: false, error: 'Enter a positive total weight for every received article (' + missing.length + ' missing).' });
+  po.workflow = po.workflow && typeof po.workflow === 'object' ? po.workflow : { version: 2, activity: [] };
+  po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+  const at = new Date().toISOString(), by = (req.user && req.user.username) || 'inventory';
+  po.workflow.weightApproval = { status: 'pending', submittedAt: at, submittedBy: by };
+  po.workflow.stage = 'awaiting_weight_approval';
+  po.workflow.activity.push({ type: 'weights_submitted', at, by });
+  addPurchaseNotification(s, { roles: ['admin', 'owner'], poId: po.id, type: 'weight_approval', message: po.id + ' weights are awaiting approval.' });
+  saveStore(s);
+  res.json({ success: true, po: publicPo(po, req) });
+});
+
+router.post('/api/procurement/pos/:id/weight-approval', (req, res) => {
+  if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Admin approval is required.' });
+  const s = loadStore(), po = s.pos[req.params.id], body = req.body || {};
+  if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
+  const decision = String(body.decision || '').toLowerCase(), note = String(body.note || '').trim();
+  if (!['approve', 'changes_required'].includes(decision)) return res.status(400).json({ success: false, error: 'Choose approve or changes required.' });
+  if (decision === 'changes_required' && !note) return res.status(400).json({ success: false, error: 'Explain what must be corrected.' });
+  if (!po.workflow || !po.workflow.weightApproval) return res.status(409).json({ success: false, error: 'Weights have not been submitted.' });
+  const at = new Date().toISOString(), by = (req.user && req.user.username) || 'admin';
+  po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+  po.workflow.weightApproval = { ...po.workflow.weightApproval, status: decision === 'approve' ? 'approved' : 'changes_required', decidedAt: at, decidedBy: by, note };
+  po.workflow.stage = decision === 'approve' ? 'awaiting_final_landed_cost' : 'received_awaiting_weight_submission';
+  po.workflow.activity.push({ type: decision === 'approve' ? 'weights_approved' : 'weight_changes_required', at, by, note });
+  addPurchaseNotification(s, { roles: decision === 'approve' ? ['owner'] : ['inventory', 'procurement'], users: po.workflow.weightApproval.submittedBy ? [po.workflow.weightApproval.submittedBy] : [], poId: po.id,
+    type: decision === 'approve' ? 'final_landed_cost' : 'weight_changes_required', message: decision === 'approve' ? po.id + ' is ready for final landed cost.' : po.id + ' weight entry needs changes: ' + note });
+  saveStore(s);
+  res.json({ success: true, po: publicPo(po, req), breakdown: isAdminOrOwner(req) ? poCostBreakdown(po, s.settings) : undefined });
+});
+
+router.post('/api/procurement/pos/:id/final-landed-cost', (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can confirm final landed cost.' });
+  const s = loadStore(), po = s.pos[req.params.id], body = req.body || {};
+  if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
+  if (po.workflow && po.workflow.weightApproval && po.workflow.weightApproval.status !== 'approved')
+    return res.status(409).json({ success: false, error: 'Approve the submitted weights first.' });
+  if (body.additionalLogisticsYuan != null) {
+    const extra = Number(body.additionalLogisticsYuan);
+    if (!Number.isFinite(extra) || extra < 0) return res.status(400).json({ success: false, error: 'Additional logistics must be a non-negative CNY amount.' });
+    po.additionalLogisticsYuan = extra;
+  }
+  const automatic = poCostBreakdown(po, s.settings);
+  const supplied = body.costs && typeof body.costs === 'object' && !Array.isArray(body.costs) ? body.costs : {};
+  for (const [index, line] of (po.lines || []).entries()) {
+    if (num(line.qty) <= 0) continue;
+    const raw = supplied[line.sku];
+    const chosen = body.copyAutomatic === true || raw == null || raw === '' ? automatic.lines[index].landedPerPc : Number(raw);
+    if (!(Number.isFinite(chosen) && chosen > 0)) return res.status(400).json({ success: false, error: 'Every received SKU needs a positive final landed cost.' });
+    line.finalLandedCost = round2(chosen);
+  }
+  po.workflow = po.workflow && typeof po.workflow === 'object' ? po.workflow : { version: 2, activity: [] };
+  po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+  const at = new Date().toISOString(), by = (req.user && req.user.username) || 'owner';
+  po.workflow.finalLandedCost = { status: 'confirmed', confirmedAt: at, confirmedBy: by, copiedAutomatic: body.copyAutomatic === true };
+  po.workflow.stage = 'awaiting_image_references';
+  po.workflow.activity.push({ type: 'final_landed_cost_confirmed', at, by });
+  addPurchaseNotification(s, { roles: ['admin', 'inventory', 'procurement'], poId: po.id, type: 'image_references', message: po.id + ' final landed cost is confirmed. Upload image references.' });
+  saveStore(s);
+  res.json({ success: true, po: publicPo(po, req), breakdown: poCostBreakdown(po, s.settings) });
+});
+
+// Inventory hands the complete three-photo reference set to the Owner. The
+// Owner then prepares/returns Codex batches; no paid server-side generator is
+// involved in this v2 workflow.
+router.post('/api/procurement/pos/:id/image-creation-submission', async (req, res) => {
+  try {
+    if (!canManagePurchases(req)) return res.status(403).json({ success:false, error:'Purchases access required.' });
+    const s=loadStore(),po=s.pos[req.params.id];
+    if(!po||isLockedPo(po))return res.status(409).json({success:false,error:'An editable received purchase is required.'});
+    if(!po.workflow||Number(po.workflow.version)<2||!po.workflow.finalLandedCost||po.workflow.finalLandedCost.status!=='confirmed')
+      return res.status(409).json({success:false,error:'The Owner must confirm final landed cost first.'});
+    const groups=await newGroupsOf(s,po),missing=[];
+    for(const group of groups){
+      const absent=[];
+      if(!readStoredPhoto(group.photoUrl))absent.push('front');
+      if(!readStoredPhoto((po.backRefs||{})[group.key]))absent.push('back');
+      if(!readStoredPhoto((po.detailRefs||{})[group.key]))absent.push('detail');
+      if(!['Men','Women','Unisex'].includes(String(group.audience||'')))absent.push('audience');
+      if(absent.length)missing.push((group.designName||group.designCode||group.key)+' · '+(group.colour||'')+': '+absent.join(', '));
+    }
+    if(missing.length)return res.status(409).json({success:false,error:'Complete every product before submitting for Codex: '+missing.join(' | '),missing});
+    const at=new Date().toISOString(),by=(req.user&&req.user.username)||'inventory';
+    po.workflow.activity=Array.isArray(po.workflow.activity)?po.workflow.activity:[];
+    po.workflow.imageCreationSubmission={status:'submitted',submittedAt:at,submittedBy:by,products:groups.length};
+    po.workflow.stage='awaiting_image_creation';
+    po.workflow.activity.push({type:'image_references_submitted',at,by,products:groups.length});
+    addPurchaseNotification(s,{roles:['owner'],poId:po.id,type:'codex_images',message:po.id+' has complete front, back and detail references. Prepare the Codex image batches.'});
+    saveStore(s);res.json({success:true,po:publicPo(po,req),products:groups.length});
+  }catch(e){res.status(409).json({success:false,error:e.message});}
+});
+
+// Once every Codex result has been inspected by Inventory, send the complete
+// set to Admin for the final image/listing approval. This does not approve or
+// post anything by itself.
+router.post('/api/procurement/pos/:id/image-approval-submission', async (req, res) => {
+  try {
+    if(!canManagePurchases(req))return res.status(403).json({success:false,error:'Purchases access required.'});
+    const {s,po,snapshot,products}=await productApprovalContext(req.params.id),blockers=[];
+    if(!po.workflow||Number(po.workflow.version)<2)return res.status(409).json({success:false,error:'This submission applies only to the new purchase workflow.'});
+    for(const product of products){try{await productApprovalDrafts(po,product);}catch(e){blockers.push((product.designName||product.designCode||product.key)+' · '+product.colour+': '+e.message);}}
+    if(blockers.length)return res.status(409).json({success:false,error:'Complete these products first — '+blockers.join(' | '),blockers});
+    assertApprovalUnchanged(req.params.id,snapshot);
+    const at=new Date().toISOString(),by=(req.user&&req.user.username)||'inventory';
+    po.workflow.activity=Array.isArray(po.workflow.activity)?po.workflow.activity:[];
+    po.workflow.imageApproval={status:'awaiting_approval',submittedAt:at,submittedBy:by,products:products.length};
+    po.workflow.stage='awaiting_image_approval';
+    po.workflow.activity.push({type:'images_submitted_for_approval',at,by,products:products.length});
+    addPurchaseNotification(s,{roles:['admin','owner'],poId:po.id,type:'image_approval',message:po.id+' images and listing copy are awaiting Admin approval.'});
+    saveStore(s);res.json({success:true,po:publicPo(po,req),products:products.length});
+  }catch(e){res.status(409).json({success:false,error:e.message});}
 });
 
 // Accounts may replace the formula MRP before Shopify posting. The override is
 // stored per SKU/line, survives every recalculation and is the variant price
 // used by computePreview/createDraftProduct.
 router.patch('/api/procurement/pos/:id/selling-prices', (req, res) => {
-  if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
-  const s = loadStore(), po = s.pos[req.params.id], prices = (req.body || {}).prices;
+  if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Admin approval is required to change selling prices.' });
+  const s = loadStore(), po = s.pos[req.params.id], prices = (req.body || {}).prices,
+    comparePrices = (req.body || {}).comparePrices;
   if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
   if (isLockedPo(po)) return res.status(409).json({ success: false, error: 'Selling prices must be finalized before Shopify posting.' });
   if (!prices || typeof prices !== 'object' || Array.isArray(prices)) return res.status(400).json({ success: false, error: 'Selling prices are required.' });
@@ -1935,6 +2388,16 @@ router.patch('/api/procurement/pos/:id/selling-prices', (req, res) => {
     // Saving unchanged automatic fields must not freeze them as overrides.
     const after = !before && price === automaticLines[index].calculatedMrp ? 0 : price;
     line.manualMrp = after;
+    const compareRaw = comparePrices && comparePrices[sku];
+    if (compareRaw != null && compareRaw !== '') {
+      const compare = Number(compareRaw);
+      const effectivePrice = after || automaticLines[index].calculatedMrp;
+      if (!Number.isFinite(compare) || Math.round(compare) !== compare || compare <= effectivePrice)
+        return res.status(400).json({ success: false, error: 'Compare-at price must be a whole rupee amount above the selling price.' });
+      line.compareAtPrice = compare;
+    } else if (!num(line.compareAtPrice)) {
+      line.compareAtPrice = (after || automaticLines[index].calculatedMrp) + 500;
+    }
     if (before !== after) changes.push({ index, sku: line.sku, before, after });
   }
   po.sellingPriceHistory = Array.isArray(po.sellingPriceHistory) ? po.sellingPriceHistory : [];
@@ -1973,7 +2436,7 @@ router.post('/api/procurement/pos/:id/receive', async (req, res) => {
     const preview = await computePreview(s, {
       lines: po.lines.filter(line => num(line.qty) > 0), vendor: po.vendor,
       exRate: po.exRate, freightPerGram: po.freightPerGram,
-      origin: po.origin, transportTotal: po.transportTotal
+      origin: po.origin, transportTotal: po.transportTotal, additionalLogisticsYuan: po.additionalLogisticsYuan
     });
     // Recalculating weights or saving selling prices replaces lastReceive in
     // the page. Keep the same group metadata as /studio so its approved model
@@ -1998,6 +2461,7 @@ router.post('/api/procurement/pos/:id/receive', async (req, res) => {
 // lead-time stage never mis-marks a PO as received. Reversible while not posted
 // via /mark-received {undo:true}.
 router.post('/api/procurement/pos/:id/mark-received', (req, res) => {
+  if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
   const s = loadStore();
   const po = s.pos[req.params.id];
   if (!po) return res.status(404).json({ success: false, error: 'PO not found' });
@@ -2007,12 +2471,20 @@ router.post('/api/procurement/pos/:id/mark-received', (req, res) => {
     // Roll back an accidental "received" (or a stale awaiting_approval) to advance.
     po.status = 'advance';
     delete po.receivedBy; delete po.receivedAt;
+    if (po.workflow) po.workflow.stage = 'awaiting_delivery';
   } else {
+    if (po.workflow && po.workflow.purchaseApproval && po.workflow.purchaseApproval.status !== 'approved')
+      return res.status(409).json({ success: false, error: 'The purchase must be approved before it can be received.' });
     if (po.status === 'advance') po.status = 'received';
     if (b.dateReceive) po.dateReceive = b.dateReceive;
     else if (!po.dateReceive) po.dateReceive = new Date().toISOString().slice(0, 10);
     po.receivedBy = (req.user && req.user.username) || 'system';
     po.receivedAt = new Date().toISOString();
+    if (po.workflow) {
+      po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+      po.workflow.stage = 'received_awaiting_weight_submission';
+      po.workflow.activity.push({ type: 'goods_received', at: po.receivedAt, by: po.receivedBy });
+    }
   }
   saveStore(s);
   res.json({ success: true, poId: po.id, status: po.status, dateReceive: po.dateReceive });
@@ -2075,8 +2547,8 @@ router.post('/api/procurement/pos/:id/receipt-add', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Complete the product, colour, size, fit, audience, positive quantity and unit cost.' });
     if (!raw.photoUrl.startsWith('/api/procurement/photo/') || !readStoredPhoto(raw.photoUrl))
       return res.status(400).json({ success: false, error: 'Upload a readable original product photo first.' });
-    const preview = await computePreview(s, { lines: [raw], vendor: po.vendor, origin: po.origin,
-      exRate: po.exRate, freightPerGram: po.freightPerGram, transportTotal: po.transportTotal });
+      const preview = await computePreview(s, { lines: [raw], vendor: po.vendor, origin: po.origin,
+        exRate: po.exRate, freightPerGram: po.freightPerGram, transportTotal: po.transportTotal, additionalLogisticsYuan: po.additionalLogisticsYuan });
     const line = preview.lines[0];
     if (line.skuError || !line.sku) return res.status(400).json({ success: false, error: line.skuError || 'Could not assign a SKU.' });
     if ((po.lines || []).some(existing => String(existing.sku || '').toUpperCase() === line.sku))
@@ -2368,6 +2840,8 @@ router.patch('/api/procurement/pos/:id', async (req, res) => {
     // FULL line edit: retain the serial, but rebuild the SKU when its product,
     // colour or size components changed. Brand-new lines receive a new serial.
     if (Array.isArray(b.lines)) {
+      const missingGroup = b.lines.filter(line => !normLine(line.line || po.line)).length;
+      if (po.workflow && missingGroup) return res.status(400).json({ success: false, error: 'Choose SANKI Casuals or SANKI Funky for every product (' + missingGroup + ' missing).' });
       const beforeLines = (po.lines || []).map(line => ({ ...line }));
       // Carry each line's frozen "ordered" baseline across a full-form edit. The
       // preview rebuild drops unknown fields, so we re-attach by (stable) SKU.
@@ -2393,14 +2867,15 @@ router.patch('/api/procurement/pos/:id', async (req, res) => {
         }
         return incoming;
       });
-      const preview = await computePreview(s, { lines: preparedLines, vendor: po.vendor, exRate: po.exRate, freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal });
+      const preview = await computePreview(s, { lines: preparedLines, vendor: po.vendor, exRate: po.exRate, freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal, additionalLogisticsYuan: po.additionalLogisticsYuan });
       po.lines = preview.lines.map(l => ({
-        designName: l.designName, productType: l.productType, colour: l.colour,
+        designName: l.designName, line: l.line, productType: l.productType, colour: l.colour,
         sizeLabel: l.sizeLabel, chinaSize: l.chinaSize, fit: l.fit, audience: l.audience,
         vendor: l.vendor || po.vendor, designCode: l.designCode,
         photoUrl: l.photoUrl || l.rawPhotoUrl, rawPhotoUrl: l.rawPhotoUrl || l.photoUrl,
         designId: l.designId, designOverrides: l.designOverrides || {},
-        qty: l.qty, perPcsYuan: l.perPcsYuan,
+        qty: l.qty, perPcsYuan: l.perPcsYuan, manualMrp: l.manualMrp || 0,
+        compareAtPrice: l.compareAtPrice || 0, finalLandedCost: l.finalLandedCost || 0,
         weightGrams: num(l.weightGrams),
         sku: l.sku, serialUsed: l.serialUsed || null, skuError: l.skuError || null,
         classification: l.classification,
@@ -2409,6 +2884,12 @@ router.patch('/api/procurement/pos/:id', async (req, res) => {
         ordered: (l.ordered && typeof l.ordered === 'object') ? l.ordered : (prevOrdered[l.sku] || orderedSnapshot(l)),
         receiptAdded: prevReceiptAdded[l.sku] || null
       }));
+      const groups = [...new Set(po.lines.map(item => normLine(item.line)).filter(Boolean))];
+      po.line = groups.length === 1 ? groups[0] : '';
+      if (po.line) {
+        if (b.sourceBatchId != null) po.sourceBatchId = String(b.sourceBatchId).trim().slice(0, 80);
+        if (b.sourceBatchName != null) po.sourceBatchName = String(b.sourceBatchName).trim().slice(0, 120);
+      }
       reconcileStudioKeysAfterLineEdit(po, beforeLines, po.lines);
       po.seoDraft = Array.isArray(po.seoDraft) ? po.seoDraft : [];
       for (const np of (preview.newProducts || [])) {
@@ -2419,6 +2900,13 @@ router.patch('/api/procurement/pos/:id', async (req, res) => {
       const drop = new Set(b.removeLineIndexes.map(Number));
       po.lines = (po.lines || []).filter((_, i) => !drop.has(i));
       po.seoDraft = (po.seoDraft || []).filter(d => (po.lines || []).some(l => groupKey(l) === d.key));
+    }
+    if (po.workflow && workflowStage(po) === 'changes_required') {
+      const at = new Date().toISOString(), by = (req.user && req.user.username) || 'system';
+      po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+      po.workflow.purchaseApproval = { status: 'pending', submittedAt: at, submittedBy: by };
+      po.workflow.stage = 'awaiting_purchase_approval';
+      po.workflow.activity.push({ type: 'purchase_resubmitted', at, by });
     }
     if (b.vendor) { const vn = String(b.vendor).toUpperCase().trim(); if (vn && !s.vendors.includes(vn)) s.vendors.push(vn); }
     saveStore(s);
@@ -2443,15 +2931,21 @@ router.post('/api/procurement/pos/:id/line', (req, res) => {
   res.json({ success: true, poId: po.id, line: po.line });
 });
 
-// ── Delete a PO entirely (not posted) ────────────────────────────
+// ── Cancel a PO without deleting its data ────────────────────────
 router.delete('/api/procurement/pos/:id', (req, res) => {
   const s = loadStore();
   const po = s.pos[req.params.id];
   if (!po) return res.status(404).json({ success: false, error: 'PO not found' });
   if (isLockedPo(po)) return res.status(400).json({ success: false, error: 'Posted or interrupted purchases cannot be deleted.' });
-  delete s.pos[req.params.id];
+  po.status = 'cancelled';
+  po.cancelledAt = new Date().toISOString();
+  po.cancelledBy = (req.user && req.user.username) || 'system';
+  po.workflow = po.workflow && typeof po.workflow === 'object' ? po.workflow : { version: 2, activity: [] };
+  po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+  po.workflow.stage = 'cancelled';
+  po.workflow.activity.push({ type: 'purchase_cancelled', at: po.cancelledAt, by: po.cancelledBy });
   saveStore(s);
-  res.json({ success: true, deleted: req.params.id });
+  res.json({ success: true, cancelled: req.params.id, preserved: true });
 });
 
 // ── AI IMAGE STUDIO (admin) ──────────────────────────────────────
@@ -2463,7 +2957,7 @@ router.delete('/api/procurement/pos/:id', (req, res) => {
 // photo to feed the image model. Only NEW products need images (EXISTING ones
 // already have a Shopify listing we only add stock to).
 async function newGroupsOf(s, po) {
-  const preview = await computePreview(s, { lines: (po.lines || []).filter(line => num(line.qty) > 0), vendor: po.vendor, exRate: po.exRate, freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal });
+  const preview = await computePreview(s, { lines: (po.lines || []).filter(line => num(line.qty) > 0), vendor: po.vendor, exRate: po.exRate, freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal, additionalLogisticsYuan: po.additionalLogisticsYuan });
   return (preview.newProducts || []).map(np => studioSourceGroup(po, np));
 }
 // Keep the exact studio field order for compatibility with saved image hashes.
@@ -2475,7 +2969,7 @@ function studioSourceGroup(po, np) {
   const audiences = [...new Set(lines.map(line => String(line.audience || '').trim()))];
   const audience = audiences.length === 1 && ['Men','Women','Unisex'].includes(audiences[0]) ? audiences[0] : '';
   return {key:np.key, colour:np.colour, productType:np.productType, designName:np.designName,
-    designCode:np.designCode, audience, line:po.line || '', season:details.season || po.season || '',
+    designCode:np.designCode, audience, line:details.line || po.line || '', season:details.season || po.season || '',
     fit:details.fit || '', sizeLabels:np.variants.map(variant => variant.sizeLabel), photoUrl:line ? line.photoUrl : ''};
 }
 
@@ -2568,7 +3062,7 @@ router.get('/api/procurement/pos/:id/studio', async (req, res) => {
     // ordered lines remain in publicPo() for audit but must never become cards.
     const snapshot = JSON.stringify(po);
     const receivedLines=(po.lines||[]).filter(line=>num(line.qty)>0);
-    const preview = await computePreview(s, { lines: receivedLines, vendor: po.vendor, exRate: po.exRate, freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal });
+    const preview = await computePreview(s, { lines: receivedLines, vendor: po.vendor, exRate: po.exRate, freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal, additionalLogisticsYuan: po.additionalLogisticsYuan });
     const groups = await newGroupsOf(s, po);
     const restoredKnownSet = restorePo0006SavedSet(po, groups);
     const interruptedAttempts = expireStalePaidAttempts(po);
@@ -2742,12 +3236,10 @@ function expireStalePaidAttempts(po) {
   return changed;
 }
 function canStartPaidPilot(req) {
-  const roles = (req.user && Array.isArray(req.user.roles) && req.user.roles.length)
-    ? req.user.roles : [req.user && req.user.role];
-  return roles.some(r => ['owner','admin','inventory'].includes(String(r).toLowerCase()));
+  return isOwner(req);
 }
 function canReviewPaidImage(req) {
-  return canStartPaidPilot(req);
+  return isAdminOrOwner(req);
 }
 function imageCheckAccepted(image) {
   if(!image.qa||!['pass','manual-reviewed'].includes(image.qa.status))return false;
@@ -2840,6 +3332,15 @@ router.post('/api/procurement/pos/:id/reject-image',(req,res)=>{
   if(!reason||reason.length>500)return res.status(400).json({success:false,error:'Give a rejection reason (1–500 characters).'});
   try{
     const result=rejectGeneratedImage(po,{groupKey:String(b.groupKey||''),type:String(b.type||''),url:String(b.url||''),reason,by:String(req.user?.username||req.user?.role||'user')});
+    if(po.workflow&&Number(po.workflow.version)>=2){
+      const at=new Date().toISOString(),by=String(req.user?.username||req.user?.role||'user');
+      po.workflow.activity=Array.isArray(po.workflow.activity)?po.workflow.activity:[];
+      po.workflow.imageCreationSubmission={...(po.workflow.imageCreationSubmission||{}),status:'changes_required',changedAt:at,changedBy:by,note:reason};
+      po.workflow.imageApproval={status:'changes_required',changedAt:at,changedBy:by,note:reason};
+      po.workflow.stage='image_correction_required';
+      po.workflow.activity.push({type:'image_correction_requested',at,by,groupKey:String(b.groupKey||''),imageType:String(b.type||''),reason});
+      addPurchaseNotification(s,{roles:['owner'],poId:po.id,type:'image_correction',message:po.id+' needs a Codex image correction: '+reason});
+    }
     saveStore(s);res.json({success:true,...result});
   }catch(e){res.status(409).json({success:false,error:e.message});}
 });
@@ -3118,19 +3619,31 @@ router.post('/api/procurement/pos/:id/openai-pilot', async (req,res) => {
 });
 router.post('/api/procurement/pos/:id/codex-batch', async (req, res) => {
   try {
-    if (!canManagePurchases(req)) return res.status(403).json({success:false,error:'Purchases access required.'});
+    if (!isOwner(req)) return res.status(403).json({success:false,error:'Only the Owner can prepare Codex image work.'});
     const s=loadStore(), po=s.pos[req.params.id];
     if (!po || isLockedPo(po)) return res.status(400).json({success:false,error:'Editable purchase required.'});
+    if(po.workflow&&Number(po.workflow.version)>=2&&(!po.workflow.imageCreationSubmission||!['submitted','in_progress','changes_required','drafts_returned'].includes(po.workflow.imageCreationSubmission.status)))
+      return res.status(409).json({success:false,error:'Inventory must submit the complete front, back and detail references before the Owner prepares Codex work.'});
     const g=(await newGroupsOf(s,po)).find(g=>g.key===(req.body||{}).groupKey);
     if (!g || !readStoredPhoto(g.photoUrl)) return res.status(400).json({success:false,error:'Product group with source photo required.'});
+    if (po.workflow && (!readStoredPhoto((po.backRefs || {})[g.key]) || !readStoredPhoto((po.detailRefs || {})[g.key])))
+      return res.status(400).json({success:false,error:'Upload front, back and detail reference photos before preparing the Codex batch.'});
     const batch=codexBatch.prepare(po,g); batch.poId=req.params.id;
-    po.codexBatches=po.codexBatches||{}; po.codexBatches[batch.id]=batch; saveStore(s);
+    po.codexBatches=po.codexBatches||{}; po.codexBatches[batch.id]=batch;
+    if(po.workflow&&Number(po.workflow.version)>=2){
+      const at=new Date().toISOString(),by=(req.user&&req.user.username)||'owner';
+      po.workflow.activity=Array.isArray(po.workflow.activity)?po.workflow.activity:[];
+      po.workflow.imageCreationSubmission={...(po.workflow.imageCreationSubmission||{}),status:'in_progress',lastBatchAt:at,lastBatchBy:by};
+      po.workflow.stage='image_creation_in_progress';
+      po.workflow.activity.push({type:'codex_batch_prepared',at,by,batchId:batch.id,groupKey:g.key});
+    }
+    saveStore(s);
     res.json({success:true,batch});
   } catch(e) {res.status(400).json({success:false,error:e.message});}
 });
 router.post('/api/procurement/pos/:id/codex-batch/:batchId/results', async (req,res)=>{
   try {
-    if (!canManagePurchases(req)) return res.status(403).json({success:false,error:'Purchases access required.'});
+    if (!isOwner(req)) return res.status(403).json({success:false,error:'Only the Owner can return Codex image work.'});
     const s=loadStore(),po=s.pos[req.params.id],batch=po&&(po.codexBatches||{})[req.params.batchId];
     if(!batch || isLockedPo(po)) throw new Error('Editable batch not found.');
     if((req.body||{}).groupKey!==batch.groupKey) throw new Error('Batch belongs to a different product/colour.');
@@ -3139,18 +3652,26 @@ router.post('/api/procurement/pos/:id/codex-batch/:batchId/results', async (req,
     const submitted=req.body||{};
     if(!submitted.seo && (!Array.isArray(submitted.images) || !submitted.images.length)) throw new Error('Return images or listing copy.');
     const images=Array.isArray(submitted.images) && submitted.images.length
-      ? codexBatch.accept(batch,g,(po.backRefs||{})[g.key],submitted.images,readStoredPhoto) : [];
-    const seo=submitted.seo ? codexBatch.acceptSeo(batch,g,(po.backRefs||{})[g.key],submitted.seo) : null;
+      ? codexBatch.accept(batch,g,(po.backRefs||{})[g.key],submitted.images,readStoredPhoto,(po.detailRefs||{})[g.key]) : [];
+    const seo=submitted.seo ? codexBatch.acceptSeo(batch,g,(po.backRefs||{})[g.key],submitted.seo,(po.detailRefs||{})[g.key]) : null;
     if(seo && seoNeedsReview(seo)) throw new Error('Review incomplete or repetitive listing copy.');
     po.aiImages=po.aiImages||{}; const existing=po.aiImages[g.key]||[];
     for(const img of images){const old=existing.find(x=>x.type===img.type);if(old && old.url!==img.url) throw new Error('View already exists; use the existing replacement controls.');}
     for(const img of images) if(!existing.some(x=>x.type===img.type)) existing.push(img);
-    po.aiImages[g.key]=existing; batch.status='returned'; batch.returnedAt=new Date().toISOString();saveStore(s);
+    po.aiImages[g.key]=existing; batch.status='returned'; batch.returnedAt=new Date().toISOString();
     if(seo){
       po.seoDraft=Array.isArray(po.seoDraft)?po.seoDraft:[];
       const rec={key:g.key,designCode:g.designCode,colour:g.colour,productType:g.productType,seo,seoApproved:false,source:'codex-batch',codexBatchId:batch.id};
       const at=po.seoDraft.findIndex(x=>x.key===g.key);
       if(at>=0)po.seoDraft[at]=rec;else po.seoDraft.push(rec);
+    }
+    if(po.workflow&&Number(po.workflow.version)>=2){
+      const at=new Date().toISOString(),by=(req.user&&req.user.username)||'owner';
+      po.workflow.activity=Array.isArray(po.workflow.activity)?po.workflow.activity:[];
+      po.workflow.imageCreationSubmission={...(po.workflow.imageCreationSubmission||{}),status:'drafts_returned',lastReturnedAt:at,lastReturnedBy:by};
+      po.workflow.stage='images_ready_for_review';
+      po.workflow.activity.push({type:'codex_results_returned',at,by,batchId:batch.id,groupKey:g.key,images:images.map(image=>image.type),seo:!!seo});
+      addPurchaseNotification(s,{roles:['inventory','procurement','admin'],poId:po.id,type:'images_ready',message:po.id+' has new Codex images ready for review.'});
     }
     saveStore(s);
     res.json({success:true,images:existing,seo});
@@ -3165,7 +3686,7 @@ router.post('/api/procurement/pos/:id/use-original-photo', async (req, res) => {
 // Generate the AI shots for ONE product group (or specific `types`).
 // Retire the unchecked legacy path; stale clients must reload before any charge.
 router.post('/api/procurement/pos/:id/generate-images', (req,res) => {
-  if(!canManagePurchases(req))return res.status(403).json({success:false,error:'Purchases access required.'});
+  if(!isOwner(req))return res.status(403).json({success:false,error:'Only the Owner can generate images.'});
   res.status(409).json({success:false,error:'This image-generation route is retired. Refresh Purchases and use the visually checked Generate image (paid) action. No paid call was made.'});
 });
 
@@ -3288,7 +3809,7 @@ async function productApprovalContext(id) {
   if (!before || isLockedPo(before)) throw new Error('An editable purchase is required.');
   if (expireStalePaidAttempts(before)) saveStore(initial);
   const snapshot = JSON.stringify(before);
-  const preview = await computePreview(initial, { lines: (before.lines || []).filter(line => num(line.qty) > 0), vendor: before.vendor, exRate: before.exRate, freightPerGram: before.freightPerGram, origin: before.origin, transportTotal: before.transportTotal });
+  const preview = await computePreview(initial, { lines: (before.lines || []).filter(line => num(line.qty) > 0), vendor: before.vendor, exRate: before.exRate, freightPerGram: before.freightPerGram, origin: before.origin, transportTotal: before.transportTotal, additionalLogisticsYuan: before.additionalLogisticsYuan });
   // Catalogue reads can yield to styling, generation or receipt saves. Never
   // overwrite a newer purchase with the snapshot that began approval.
   const s = loadStore(), po = s.pos[id];
@@ -3305,6 +3826,13 @@ async function productApprovalDrafts(po, product) {
   const key = product.key, group = studioSourceGroup(po, product);
   if(po.purchaseImageReview?.[key]&&po.purchaseImageReview[key].status!=='published')throw new Error('Approve the five photos in purchase Image Review first.');
   if ((product.variantConflicts || []).length) throw new Error('Resolve the duplicate colour and size rows before approving.');
+  if (po.workflow && Number(po.workflow.version) >= 2) {
+    const missingReferences = [];
+    if (!group.photoUrl || !readStoredPhoto(group.photoUrl)) missingReferences.push('front');
+    if (!(po.backRefs || {})[key] || !readStoredPhoto((po.backRefs || {})[key])) missingReferences.push('back');
+    if (!(po.detailRefs || {})[key] || !readStoredPhoto((po.detailRefs || {})[key])) missingReferences.push('detail');
+    if (missingReferences.length) throw new Error('Upload readable ' + missingReferences.join(', ') + ' reference photo(s) before image approval.');
+  }
   const required = purchaseImageReview.listingTypes(po,group,openaiPilot.pilotTypes(group, !!(po.backRefs || {})[key]));
   if (!required.length) throw new Error('Select Women, Men or Unisex before approving this product.');
   const images = ((po.aiImages || {})[key] || []);
@@ -3334,10 +3862,12 @@ function applyProductApproval(drafts) {
 
 router.post('/api/procurement/pos/:id/approve-product', async (req, res) => {
   try {
-    if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
+    if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Admin image approval is required.' });
     const key = String((req.body || {}).groupKey || '');
     if (!key) return res.status(400).json({ success: false, error: 'Choose a product first.' });
     const { s, po, snapshot, products } = await productApprovalContext(req.params.id);
+    if(po.workflow&&Number(po.workflow.version)>=2&&(!po.workflow.imageApproval||po.workflow.imageApproval.status!=='awaiting_approval'))
+      return res.status(409).json({success:false,error:'Inventory must submit the complete images for final approval first.'});
     const product = products.find(item => item.key === key);
     if (!product) throw new Error('Product group not found.');
     const drafts = await productApprovalDrafts(po, product);
@@ -3350,8 +3880,10 @@ router.post('/api/procurement/pos/:id/approve-product', async (req, res) => {
 
 router.post('/api/procurement/pos/:id/approve-po', async (req, res) => {
   try {
-    if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
+    if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Admin image approval is required.' });
     const { s, po, snapshot, products } = await productApprovalContext(req.params.id);
+    if(po.workflow&&Number(po.workflow.version)>=2&&(!po.workflow.imageApproval||po.workflow.imageApproval.status!=='awaiting_approval'))
+      return res.status(409).json({success:false,error:'Inventory must submit the complete images for final approval first.'});
     const edits = (req.body || {}).seoDrafts;
     if (edits != null) {
       if (!Array.isArray(edits)) throw new Error('SEO edits must be a list.');
@@ -3375,6 +3907,14 @@ router.post('/api/procurement/pos/:id/approve-po', async (req, res) => {
     if (blockers.length) return res.status(409).json({ success: false, error: 'Complete these products first — ' + blockers.join(' | ') });
     assertApprovalUnchanged(req.params.id, snapshot);
     drafts.forEach(applyProductApproval);
+    if (po.workflow && Number(po.workflow.version) >= 2) {
+      const at = new Date().toISOString(), by = (req.user && req.user.username) || 'admin';
+      po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+      po.workflow.imageApproval = { status: 'approved', approvedAt: at, approvedBy: by, products: products.length };
+      po.workflow.stage = 'ready_for_shopify';
+      po.workflow.activity.push({ type: 'images_approved', at, by, products: products.length });
+      addPurchaseNotification(s, { roles: ['owner'], poId: po.id, type: 'shopify_ready', message: po.id + ' images and listing copy are approved and ready for Shopify.' });
+    }
     saveStore(s);
     res.json({ success: true, approvedProducts: products.length, po: publicPo(po, req) });
   } catch (e) { res.status(409).json({ success: false, error: e.message }); }
@@ -3386,7 +3926,7 @@ router.post('/api/procurement/commit', async (req, res) => {
   let ownsLock = false;
   try {
     if (!SHOPIFY_STORE || !SHOPIFY_TOKEN) return res.status(400).json({ success: false, error: 'Shopify env not configured' });
-    if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
+    if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can authorize Shopify posting.' });
     if (activePurchasePostings.has(poId)) return res.status(409).json({ success:false, error:'Shopify posting is already running for this purchase. Check its progress before retrying.' });
     activePurchasePostings.add(poId); ownsLock = true;
     const s = loadStore(), b = req.body || {}, po = s.pos[b.poId];
@@ -3401,7 +3941,14 @@ router.post('/api/procurement/commit', async (req, res) => {
     if (!receivedLines.length) return res.status(400).json({ success: false, error: 'No received pieces to post.' });
     const preflightSnapshot = JSON.stringify(po);
     const preview = await computePreview(s, { lines: receivedLines, vendor: po.vendor, exRate: po.exRate,
-      freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal, refresh:true });
+      freightPerGram: po.freightPerGram, origin: po.origin, transportTotal: po.transportTotal, additionalLogisticsYuan: po.additionalLogisticsYuan, refresh:true });
+    const postingMode = ['draft', 'pos', 'online'].includes(String(b.postingMode || '')) ? String(b.postingMode) : 'draft';
+    if (po.workflow && Number(po.workflow.version) >= 2) {
+      if (!po.workflow.finalLandedCost || po.workflow.finalLandedCost.status !== 'confirmed')
+        return res.status(409).json({ success: false, error: 'The Owner must confirm final landed cost before Shopify posting.' });
+      if (preview.newProducts.length && (!po.workflow.imageApproval || po.workflow.imageApproval.status !== 'approved'))
+        return res.status(409).json({ success: false, error: 'Admin must approve all final images and listing copy before Shopify posting.' });
+    }
     if (preview.counts.errors || preview.counts.ambiguous) return res.status(400).json({ success: false, error: 'Fix SKU or product-group errors before posting.' });
     const conflicts = preview.newProducts.flatMap(p => (p.variantConflicts || []).map(c => `${p.designCode || p.designName} / ${p.colour} / ${c.size}: ${c.skus.join(', ')}`));
     if (conflicts.length) return res.status(400).json({ success: false, error: 'Different SKUs have the same product, colour and size. Decide whether they are one article or separate products before posting: ' + conflicts.join('; ') });
@@ -3455,12 +4002,13 @@ router.post('/api/procurement/commit', async (req, res) => {
     po.newProducts = preview.newProducts;
     po.existingAdds = preview.existingAdds;
     po.warehouseLocationId = warehouseLocationId;
+    po.shopifyPostingMode = postingMode;
     persistPostingPo(po);
     for (const np of preview.newProducts) {
       try {
         results.pendingOperation = { kind:'create', groupKey:np.key, attemptId:po.postingAttemptId, at:new Date().toISOString() };
         persistPostingPo(po);
-        const result = await createDraftProduct(np, warehouseLocationId, { noCreateRetries:true, poId,
+        const result = await createDraftProduct(np, warehouseLocationId, { noCreateRetries:true, poId, postingMode,
           onCreated: created => { results.created.push({ ...created, groupKey:np.key }); persistPostingPo(po); } });
         Object.assign(results.created[results.created.length - 1], result);
         delete results.pendingOperation;
@@ -3486,6 +4034,16 @@ router.post('/api/procurement/commit', async (req, res) => {
     if (!results.errors.length) {
       po.status = 'posted';
       po.postedAt = new Date().toISOString();
+      if (po.workflow && Number(po.workflow.version) >= 2) {
+        const storefrontDomain = String(process.env.SHOPIFY_STOREFRONT_DOMAIN || 'sanki.online').replace(/^https?:\/\//, '').replace(/\/$/, '');
+        const links = results.created.filter(item => item.handle).map(item => 'https://' + storefrontDomain + '/products/' + item.handle)
+          .sort(() => Math.random() - 0.5).slice(0, 5);
+        po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+        po.workflow.shopifyPosting = { status: 'awaiting_confirmation', mode: postingMode, postedAt: po.postedAt,
+          postedBy: (req.user && req.user.username) || 'owner', sampleLinks: links };
+        po.workflow.stage = 'awaiting_shopify_confirmation';
+        po.workflow.activity.push({ type: 'shopify_posted', at: po.postedAt, by: po.workflow.shopifyPosting.postedBy, mode: postingMode, sampleLinks: links });
+      }
     }
     persistPostingPo(po);
     _catalogue = null;
@@ -3494,6 +4052,25 @@ router.post('/api/procurement/commit', async (req, res) => {
     res.json({ success: true, poId: po.id, results });
   } catch (e) { res.status(e.status || 500).json({ success: false, error: e.message }); }
   finally { if (ownsLock) activePurchasePostings.delete(poId); }
+});
+
+router.post('/api/procurement/pos/:id/shopify-confirmation', (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can confirm Shopify posting.' });
+  const s = loadStore(), po = s.pos[req.params.id], body = req.body || {};
+  if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
+  if (po.status !== 'posted' || !po.workflow || !po.workflow.shopifyPosting)
+    return res.status(409).json({ success: false, error: 'This purchase has no completed Shopify posting to confirm.' });
+  const decision = String(body.decision || '').toLowerCase(), note = String(body.note || '').trim();
+  if (!['correct', 'issues'].includes(decision)) return res.status(400).json({ success: false, error: 'Choose correct or issues.' });
+  if (decision === 'issues' && !note) return res.status(400).json({ success: false, error: 'Describe the Shopify issue.' });
+  const at = new Date().toISOString(), by = (req.user && req.user.username) || 'owner';
+  po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+  po.workflow.shopifyPosting = { ...po.workflow.shopifyPosting,
+    status: decision === 'correct' ? 'confirmed' : 'issues', confirmedAt: at, confirmedBy: by, note };
+  po.workflow.stage = decision === 'correct' ? 'complete' : 'shopify_correction_required';
+  po.workflow.activity.push({ type: decision === 'correct' ? 'shopify_confirmed' : 'shopify_issues_reported', at, by, note });
+  saveStore(s);
+  res.json({ success: true, po: publicPo(po, req), workflowState: po.workflow.stage });
 });
 
 // Continue an interrupted product-creation phase without duplicating anything
@@ -3505,7 +4082,7 @@ const activePostingContinuations = activePurchasePostings;
 router.post('/api/procurement/pos/:id/resume-posting', async (req, res) => {
   let ownsLock = false;
   try {
-    if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
+    if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can continue Shopify posting.' });
     if (activePostingContinuations.has(req.params.id)) return res.status(409).json({success:false,error:'Posting continuation is already running for this purchase.'});
     activePostingContinuations.add(req.params.id); ownsLock = true;
     const s=loadStore(), po=s.pos[req.params.id];
@@ -3565,7 +4142,7 @@ router.post('/api/procurement/pos/:id/resume-posting', async (req, res) => {
         results.pendingOperation = {kind:'create',groupKey:np.key,attemptId:crypto.randomUUID(),at:new Date().toISOString()};
         persistPostingPo(po);
         const result=await createDraftProduct(np,String(po.warehouseLocationId||s.settings.warehouseLocationId||''),{
-          noCreateRetries:true,poId:po.id,onCreated:created=>{results.created.push({...created,groupKey:np.key});persistPostingPo(po);}
+          noCreateRetries:true,poId:po.id,postingMode:po.shopifyPostingMode||'draft',onCreated:created=>{results.created.push({...created,groupKey:np.key});persistPostingPo(po);}
         });
         Object.assign(results.created[results.created.length-1],result);
         delete results.pendingOperation;persistPostingPo(po);
@@ -3578,7 +4155,19 @@ router.post('/api/procurement/pos/:id/resume-posting', async (req, res) => {
     const verified=await loadCatalogue(true), stillMissing=received.filter(line=>line.classification!=='EXISTING'&&!verified.skuMap[String(line.sku||'').toUpperCase()]).map(line=>line.sku);
     if(stillMissing.length)return res.status(409).json({success:false,error:'Shopify verification still found missing received SKUs. The PO remains locked.',stillMissing,results});
     po.newProducts=(po.newProducts||[]).filter(np=>!pending.some(created=>created.key===np.key)).concat(pending);
-    po.status='posted'; po.postedAt=new Date().toISOString(); po.postingReconciliation={at:po.postedAt,by:(req.user&&req.user.username)||'system',alreadyPresent,createdGroups:pending.map(np=>np.key),missingImageGroups}; persistPostingPo(po);
+    po.status='posted'; po.postedAt=new Date().toISOString(); po.postingReconciliation={at:po.postedAt,by:(req.user&&req.user.username)||'system',alreadyPresent,createdGroups:pending.map(np=>np.key),missingImageGroups};
+    if (po.workflow && Number(po.workflow.version) >= 2) {
+      const postingMode = po.shopifyPostingMode || 'draft';
+      const storefrontDomain = String(process.env.SHOPIFY_STOREFRONT_DOMAIN || 'sanki.online').replace(/^https?:\/\//, '').replace(/\/$/, '');
+      const links = (results.created || []).filter(item => item.handle).map(item => 'https://' + storefrontDomain + '/products/' + item.handle)
+        .sort(() => Math.random() - 0.5).slice(0, 5);
+      po.workflow.activity = Array.isArray(po.workflow.activity) ? po.workflow.activity : [];
+      po.workflow.shopifyPosting = { status:'awaiting_confirmation', mode:postingMode, postedAt:po.postedAt,
+        postedBy:(req.user&&req.user.username)||'owner', sampleLinks:links, resumed:true };
+      po.workflow.stage = 'awaiting_shopify_confirmation';
+      po.workflow.activity.push({ type:'shopify_posting_resumed', at:po.postedAt, by:po.workflow.shopifyPosting.postedBy, mode:postingMode, sampleLinks:links });
+    }
+    persistPostingPo(po);
     res.json({success:true,poId:po.id,alreadyPresent,created:pending.map(np=>np.key),missingImageGroups,results});
   }catch(e){res.status(e.status || 500).json({success:false,error:e.message});}
   finally{if(ownsLock)activePostingContinuations.delete(req.params.id);}
@@ -3689,7 +4278,7 @@ function persistDraftRecovery(poId, run, link) {
 }
 router.get('/api/procurement/pos/:id/shopify-recovery', async (req, res) => {
   try {
-    if (!canManagePurchases(req)) return res.status(403).json({success:false,error:'Purchases access required.'});
+    if (!isOwner(req)) return res.status(403).json({success:false,error:'Only the Owner can review Shopify recovery.'});
     const progress = recoveryHistory(req.params.id);
     const s = loadStore(), po = s.pos[req.params.id];
     if (!po) return res.status(404).json({success:false,error:'PO not found.'});
@@ -3699,7 +4288,7 @@ router.get('/api/procurement/pos/:id/shopify-recovery', async (req, res) => {
 });
 // Progress reads never wait for the Shopify catalogue or its request queue.
 router.get('/api/procurement/pos/:id/shopify-recovery/status', (req, res) => {
-  if (!canManagePurchases(req)) return res.status(403).json({success:false,error:'Purchases access required.'});
+  if (!isOwner(req)) return res.status(403).json({success:false,error:'Only the Owner can review Shopify recovery.'});
   const progress = recoveryHistory(req.params.id);
   if (!progress) return res.status(404).json({success:false,error:'PO not found.'});
   res.set('Cache-Control', 'no-store').json({success:true,...progress});
@@ -3748,7 +4337,7 @@ router.post('/api/procurement/pos/:id/shopify-recovery', async (req, res) => {
   const id = req.params.id;
   let ownsLock = false, run;
   try {
-    if (!canManagePurchases(req)) return res.status(403).json({success:false,error:'Purchases access required.'});
+    if (!isOwner(req)) return res.status(403).json({success:false,error:'Only the Owner can recover Shopify products.'});
     if (activeDraftRecoveries.has(id)) return res.status(409).json({success:false,error:'Recovery is already running for this purchase.'});
     recoveryHistory(id);
     activeDraftRecoveries.add(id); ownsLock = true;
@@ -3790,6 +4379,24 @@ router.get('/api/procurement/pos', (req, res) => {
   list = list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   res.json({ success: true, pos: list.map(p => publicPo(p, req)) });
 });
+router.get('/api/procurement/notifications', (req, res) => {
+  const s = loadStore(), roles = rolesFor(req), username = String((req.user || {}).username || '');
+  const items = (s.purchaseNotifications || []).filter(item =>
+    (item.roles || []).some(role => roles.includes(String(role).toLowerCase())) || (item.users || []).includes(username));
+  res.set('Cache-Control', 'no-store').json({ success: true, notifications: items.slice(-50).reverse(),
+    unread: items.filter(item => !(item.readBy || []).includes(username)).length });
+});
+router.post('/api/procurement/notifications/read', (req, res) => {
+  const s = loadStore(), username = String((req.user || {}).username || '');
+  if (!username) return res.status(401).json({ success: false, error: 'Login required.' });
+  const ids = new Set(Array.isArray((req.body || {}).ids) ? req.body.ids.map(String) : []);
+  for (const item of (s.purchaseNotifications || [])) if (!ids.size || ids.has(String(item.id))) {
+    item.readBy = Array.isArray(item.readBy) ? item.readBy : [];
+    if (!item.readBy.includes(username)) item.readBy.push(username);
+  }
+  saveStore(s);
+  res.json({ success: true });
+});
 router.patch('/api/procurement/pos/:id/cost-calculation', (req, res) => {
   const role = String(req.user && req.user.role || '').toLowerCase();
   if (!isAdmin(req) && role !== 'owner') return res.status(403).json({ success: false, error: 'Only the Owner can edit a posted purchase calculation.' });
@@ -3804,7 +4411,7 @@ router.patch('/api/procurement/pos/:id/cost-calculation', (req, res) => {
   if ((localForExtras + otherForExtras) > 0 && !(rateForExtras > 0))
     return res.status(400).json({ success: false, error: 'An exchange rate is required for local transport and other Yuan costs.' });
   const validPostedNumber = (v, integer) => v == null || (v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 && (!integer || Number.isInteger(Number(v))));
-  if (['exRate', 'freightPerGram', 'transportTotal', 'localTransportYuan', 'otherCostsYuan'].some(k => !validPostedNumber(b[k], false)) ||
+  if (['exRate', 'freightPerGram', 'transportTotal', 'localTransportYuan', 'otherCostsYuan', 'additionalLogisticsYuan'].some(k => !validPostedNumber(b[k], false)) ||
       (Array.isArray(b.lines) && b.lines.some(l => !validPostedNumber(l.qty, true) || !validPostedNumber(l.unitPrice, false) || !validPostedNumber(l.weightGrams, false))))
     return res.status(400).json({ success: false, error: 'Enter valid non-negative quantities, prices, weights and rates.' });
   const before = poCostBreakdown(po, s.settings);
@@ -3813,6 +4420,7 @@ router.patch('/api/procurement/pos/:id/cost-calculation', (req, res) => {
   if (b.transportTotal != null && b.transportTotal !== '') po.transportTotal = Math.max(0, num(b.transportTotal));
   if (b.localTransportYuan != null && b.localTransportYuan !== '') po.localTransportYuan = Math.max(0, num(b.localTransportYuan));
   if (b.otherCostsYuan != null && b.otherCostsYuan !== '') po.otherCostsYuan = Math.max(0, num(b.otherCostsYuan));
+  if (b.additionalLogisticsYuan != null && b.additionalLogisticsYuan !== '') po.additionalLogisticsYuan = Math.max(0, num(b.additionalLogisticsYuan));
   if (Array.isArray(b.lines)) b.lines.forEach((edit, i) => {
     const line = (po.lines || [])[i]; if (!line) return;
     if (edit.qty != null && edit.qty !== '') line.qty = Math.max(0, Math.round(num(edit.qty)));
@@ -3831,21 +4439,21 @@ router.patch('/api/procurement/pos/:id/cost-calculation', (req, res) => {
 // Correct a pending PO's bill calculation in place. The ordered/receipt audit
 // baseline and Shopify state are deliberately left untouched.
 router.patch('/api/procurement/pos/:id/summary-calculation', (req, res) => {
-  if (!canManagePurchases(req)) return res.status(403).json({ success: false, error: 'Purchases access required.' });
+  if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Only an Admin or the Owner can change exchange and freight calculations.' });
   const s = loadStore(), po = s.pos[req.params.id], b = req.body || {};
   if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
   if (isLockedPo(po)) return res.status(400).json({ success: false, error: 'Posted purchases require an Owner correction with a reason.' });
   if (!Array.isArray(b.lines) || b.lines.length !== (po.lines || []).length)
     return res.status(400).json({ success: false, error: 'Submit every PO line in its original order.' });
   const validNumber = (v, integer) => v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) >= 0 && (!integer || Number.isInteger(Number(v)));
-  if (['exRate', 'freightPerGram', 'transportTotal', 'localTransportYuan', 'otherCostsYuan'].some(k => b[k] != null && !validNumber(b[k], false)) ||
+  if (['exRate', 'freightPerGram', 'transportTotal', 'localTransportYuan', 'otherCostsYuan', 'additionalLogisticsYuan'].some(k => b[k] != null && !validNumber(b[k], false)) ||
       b.lines.some(l => !validNumber(l.qty, true) || !validNumber(l.unitPrice, false) || !validNumber(l.weightGrams, false)))
     return res.status(400).json({ success: false, error: 'Enter valid non-negative quantities, prices, weights and rates.' });
   const effectiveRate = Number(b.exRate != null ? b.exRate : po.exRate != null ? po.exRate : (s.settings || {}).exRate);
   const extraYuan = (Number(b.localTransportYuan != null ? b.localTransportYuan : po.localTransportYuan) || 0) + (Number(b.otherCostsYuan != null ? b.otherCostsYuan : po.otherCostsYuan) || 0);
   if (extraYuan > 0 && !(effectiveRate > 0)) return res.status(400).json({ success: false, error: 'An exchange rate is required for local transport and other Yuan costs.' });
   const before = poCostBreakdown(po, s.settings);
-  ['exRate', 'freightPerGram', 'transportTotal', 'localTransportYuan', 'otherCostsYuan'].forEach(k => { if (b[k] != null) po[k] = Number(b[k]); });
+  ['exRate', 'freightPerGram', 'transportTotal', 'localTransportYuan', 'otherCostsYuan', 'additionalLogisticsYuan'].forEach(k => { if (b[k] != null) po[k] = Number(b[k]); });
   b.lines.forEach((edit, i) => { const line = po.lines[i]; line.qty = Number(edit.qty); line.perPcsYuan = Number(edit.unitPrice); line.weightGrams = Number(edit.weightGrams); });
   po.costCorrectionHistory = Array.isArray(po.costCorrectionHistory) ? po.costCorrectionHistory : [];
   po.costCorrectionHistory.push({ correctedAt: new Date().toISOString(), correctedBy: (req.user || {}).username || 'system', reason: 'Purchase Summary inline correction', before, after: poCostBreakdown(po, s.settings) });

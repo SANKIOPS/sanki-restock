@@ -139,6 +139,10 @@ test('China invoice reading uses local Chinese OCR and parses reviewable garment
   const route = source.match(/router\.post\('\/api\/procurement\/parse-invoice'[\s\S]*?\n\}\);/)[0];
   assert.match(source, /@tesseract\.js-data\/chi_sim/);
   assert.match(route, /localInvoiceOcr/);
+  assert.match(route, /selected\.confidence < 55/);
+  assert.match(route, /appears handwritten, rotated or too unclear to read safely/);
+  assert.match(route, /audience:''/);
+  assert.match(route, /success: false, invoice/);
   assert.doesNotMatch(route, /api\.anthropic\.com/);
   assert.doesNotMatch(route, /ANTHROPIC_API_KEY/);
 
@@ -198,7 +202,7 @@ test('invoice OCR expands Chinese size-grid tables and carries design codes acro
     [['M', 1, 51], ['L', 1, 51], ['XL', 1, 51], ['XXL', 2, 51]]);
   assert.equal(parsed.totals.extractedQty, 10);
   assert.equal(parsed.totals.extractedAmount, 510);
-  assert.deepEqual(parsed.warnings, []);
+  assert.match(parsed.warnings.join(' '), /audience|need review/i);
 });
 
 test('invoice OCR carries product codes through compact colour-list invoices and validates totals', () => {
@@ -219,6 +223,58 @@ test('invoice OCR carries product codes through compact colour-list invoices and
   assert.equal(parsed.totals.extractedQty, 35);
   assert.equal(parsed.totals.extractedAmount, 755);
   assert.doesNotMatch(parsed.warnings.join(' '), /Invoice says|Invoice total/);
+});
+
+test('invoice OCR expands mobile receipt cards with Chinese product, colour, size, price and quantity', () => {
+  const parsed = parseLocalInvoiceText([
+    '小票详情',
+    '批次 113873 客户 Gag 日期 2026-09-02',
+    '87343',
+    '木耳领门襟花边棉纱衬衫',
+    '28元 × 6件',
+    'L',
+    '蓝色彩扣 2',
+    '粉色彩扣 2',
+    '白色彩扣 2',
+    '销售: 6 总额: ¥168'
+  ].join('\n'), {
+    products: { Shirt: 1, Top: 20, 'T-Shirt': 2 },
+    colours: { Blue: 2, Pink: 9, White: 12 }, vendors: []
+  });
+  assert.deepEqual(parsed.lines.map(line => [line.designCode, line.productType, line.colour, line.sizeLabel, line.qty, line.perPcsYuan]), [
+    ['87343', 'Shirt', 'Blue', 'L', 2, 28],
+    ['87343', 'Shirt', 'Pink', 'L', 2, 28],
+    ['87343', 'Shirt', 'White', 'L', 2, 28]
+  ]);
+  assert.equal(parsed.totals.extractedQty, 6);
+  assert.equal(parsed.totals.extractedAmount, 168);
+  assert.equal(parsed.lines[0].audience, '');
+  assert.match(parsed.lines[0].reviewReasons.join(' '), /audience/);
+  assert.doesNotMatch(parsed.warnings.join(' '), /Invoice says|Invoice total|Product 87343 says/);
+});
+
+test('invoice OCR understands price-first app rows and printed colour-size matrices', () => {
+  const priceFirst = parseLocalInvoiceText([
+    'H26528 撞色领刺绣小狗短袖',
+    '40.00 9 360.00',
+    '均码',
+    '均色 9',
+    '总数: 9 总金额: 360元'
+  ].join('\n'), { products: { Top: 20, 'T-Shirt': 2 }, colours: { Green: 5 }, vendors: [] });
+  assert.equal(priceFirst.lines.length, 1);
+  assert.equal(priceFirst.lines[0].qty, 9);
+  assert.equal(priceFirst.lines[0].perPcsYuan, 40);
+  assert.equal(priceFirst.lines[0].chinaSize, 'FS');
+
+  const matrix = parseLocalInvoiceText([
+    '货号 颜色 S M L XL 2XL 3XL 数量 单价 小计',
+    'K861 灰色 0 1 1 1 1 1 5 58 290',
+    '数量: 5 总计: 290'
+  ].join('\n'), { products: { Top: 20 }, colours: { Grey: 6 }, vendors: [] });
+  assert.deepEqual(matrix.lines.map(line => [line.sizeLabel, line.qty, line.perPcsYuan]), [
+    ['M', 1, 58], ['L', 1, 58], ['XL', 1, 58], ['XXL', 1, 58], ['3XL', 1, 58]
+  ]);
+  assert.equal(matrix.totals.extractedAmount, 290);
 });
 
 test('Top is a permanent intake lookup and added-line quantity is retained', () => {
@@ -266,17 +322,19 @@ test('Nida-style Inventory users can call the complete Purchases workflow', () =
   assert.equal(canManagePurchases({ user: { role: 'sales', roles: ['sales'] } }), false);
 });
 
-test('inventory can start paid image generation, without granting it to other staff roles', () => {
+test('only the Owner can start paid image generation while Admin can review', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'procurement.html'), 'utf8');
-  assert.equal(canStartPaidPilot({ user: { role: 'inventory', roles: ['inventory'] } }), true);
+  assert.equal(canStartPaidPilot({ user: { role: 'inventory', roles: ['inventory'] } }), false);
   assert.equal(canStartPaidPilot({ user: { role: 'owner', roles: ['owner'] } }), true);
-  assert.equal(canStartPaidPilot({ user: { role: 'admin' } }), true);
+  assert.equal(canStartPaidPilot({ user: { role: 'admin' } }), false);
   assert.equal(canStartPaidPilot({ user: { role: 'procurement', roles: ['procurement'] } }), false);
   assert.equal(canStartPaidPilot({ user: { role: 'sales', roles: ['sales'] } }), false);
-  assert.equal(canReviewPaidImage({ user: { role: 'inventory', roles: ['inventory'] } }), true);
+  assert.equal(canReviewPaidImage({ user: { role: 'inventory', roles: ['inventory'] } }), false);
+  assert.equal(canReviewPaidImage({ user: { role: 'admin', roles: ['admin'] } }), true);
+  assert.equal(canReviewPaidImage({ user: { role: 'owner', roles: ['owner'] } }), true);
   assert.equal(canReviewPaidImage({ user: { role: 'procurement', roles: ['procurement'] } }), false);
   assert.match(html, /function canStartPaidImages\(\)/);
-  assert.match(html, /role==='owner'\|\|role==='admin'\|\|role==='inventory'/);
+  assert.match(html, /role==='owner'/);
   assert.match(html, /canStartPaidImages\(\)\?'<button type="button" class="btn sm" data-openai-pilot=/);
   assert.match(html, /canStartPaidImages\(\)\?'<button class="btn ghost sm" data-paid-regen=/);
 });
@@ -399,7 +457,7 @@ test('product audience control retires old model views but preserves product pho
   assert.match(js,/retireAudienceModelImages\(po,key,oldAudiences\.join/);
   assert.match(js,/expireStalePaidAttempts\(po\);\s*if \(\(\(po\.openaiPilot/);
   assert.match(html,/required\.indexOf\(x\.type\)>=0/);
-  assert.match(html,/id="f_audience"><option value="">Select audience/);
+  assert.match(html,/id="f_audience"><option value="">Select/);
   assert.match(js,/audience:\s*\(raw\.audience \|\| ''\)\.trim\(\)/);
 });
 
@@ -450,10 +508,58 @@ test('raw purchase photos have a permanent recovery reference', () => {
 test('design defaults retain explicit colour-level overrides', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'procurement.html'), 'utf8');
   const js = fs.readFileSync(path.join(__dirname, '..', 'modules', 'procurement.js'), 'utf8');
-  assert.match(html, /DESIGN_COMMON_FIELDS=\['designName','designCode','productType','fit','audience','perPcsYuan'\]/);
+  assert.match(html, /DESIGN_COMMON_FIELDS=\['designName','designCode','line','productType','fit','audience','perPcsYuan'\]/);
   assert.match(html, /Apply to all colours/);
   assert.match(html, /Reset to design default/);
   assert.match(html, /designOverrides\[field\]/);
   assert.match(js, /const overrides = b\.overrides/);
   assert.match(js, /l\.designOverrides\[field\] = true/);
+});
+
+test('purchase workflow provides role-targeted in-app notifications', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'procurement.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'modules', 'procurement.js'), 'utf8');
+  assert.match(js, /router\.get\('\/api\/procurement\/notifications'/);
+  assert.match(js, /router\.post\('\/api\/procurement\/notifications\/read'/);
+  assert.match(js, /addPurchaseNotification\(s, \{ roles: \['admin', 'owner'\]/);
+  assert.match(html, /id="purchaseNotificationBtn"/);
+  assert.match(html, /function loadPurchaseNotifications\(\)/);
+  assert.match(html, /window\.setInterval\(loadPurchaseNotifications,60000\)/);
+});
+
+test('new purchases use an explicit Codex image handoff and Admin approval', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'procurement.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'modules', 'procurement.js'), 'utf8');
+  assert.match(js, /router\.post\('\/api\/procurement\/pos\/:id\/image-creation-submission'/);
+  assert.match(js, /router\.post\('\/api\/procurement\/pos\/:id\/image-approval-submission'/);
+  assert.match(js, /type:'image_references_submitted'/);
+  assert.match(js, /type:'images_submitted_for_approval'/);
+  assert.match(js, /type:'image_correction_requested'/);
+  assert.match(js, /Inventory must submit the complete images for final approval first/);
+  assert.match(html, /id="submitImageRefsBtn"/);
+  assert.match(html, /id="submitImagesApprovalBtn"/);
+  assert.match(html, /data-codexbatch/);
+  assert.match(html, /data-codexreturn/);
+  assert.match(html, /data-codexseo/);
+  assert.match(html, /Number\(lastReceive\.po\.workflow\.version\)>=2\)return false/);
+});
+
+test('private exchange and freight settings are not returned to operational users', () => {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'modules', 'procurement.js'), 'utf8');
+  const route = js.match(/router\.get\('\/api\/procurement\/settings'[\s\S]*?\n\}\);/)[0];
+  assert.match(route, /if \(isAdminOrOwner\(req\)\)/);
+  assert.match(route, /warehouseLocationId:/);
+  assert.doesNotMatch(route.match(/res\.json\(\{ success: true, settings: \{[\s\S]*?\}\}\);/)[0], /exRate|freightPerGram/);
+});
+
+test('a safely refused invoice remains attached for manual entry', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'procurement.html'), 'utf8');
+  assert.match(html, /pendingInvoice=d\.invoice\|\|pendingInvoice;\s*if\(!d\.success\)/);
+});
+
+test('resumed Shopify posting still requires the owner confirmation stage', () => {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'modules', 'procurement.js'), 'utf8');
+  assert.match(js, /type:'shopify_posting_resumed'/);
+  assert.match(js, /po\.workflow\.stage = 'awaiting_shopify_confirmation'/);
+  assert.match(js, /resumed:true/);
 });

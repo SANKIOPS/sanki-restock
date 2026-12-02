@@ -105,7 +105,7 @@ test('Fresh Procurement UI has the summary, named batch fields and exact PO brid
   assert.match(fresh, /Received and posted purchases are excluded/);
   assert.match(purchases, /id="b_sourceBatch"/);
   assert.match(purchases, /sourceBatchId:el\('b_sourceBatch'\)\.value/);
-  assert.match(procurement, /sourceBatchId: normLine\(b\.line\) \?/);
+  assert.match(procurement, /if \(b\.sourceBatchId != null\) po\.sourceBatchId = po\.line \?/);
   assert.match(fresh, /\/api\/casuals\/overview\?line=/);
   assert.match(fresh, /categoryName:categoryName/);
   assert.match(fresh, /line:czLine/);

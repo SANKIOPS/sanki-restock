@@ -473,10 +473,10 @@ test('purchase pilot does not mistake initial product-detail SEO for AI-written 
 test('refresh restores the active Purchases tab from the URL',()=>{
   const html=fs.readFileSync(path.join(__dirname,'../public/procurement.html'),'utf8');
   assert.match(html,/searchParams\.set\('tab',publicName\)/);
-  assert.match(html,/requested==='audit'\?'receive'/);
+  assert.match(html,/\['audit','summary','receive','posted'\]\.indexOf\(requested\)>=0\?'receive':'advance'/);
   assert.match(html,/sessionStorage\.setItem\('procurementActiveTab'/);
   assert.match(html,/restorePurchasesTab\(\)/);
-  assert.match(html,/if\(which==='receive'\)loadPos\(\)/);
+  assert.match(html,/if\(which==='receive'\)\{loadPos\(\);loadPurchaseHistory\(\);\}/);
 });
 
 test('audit purchase detail uses compact expandable work sections',()=>{

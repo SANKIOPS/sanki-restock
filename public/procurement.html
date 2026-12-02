@@ -13,7 +13,7 @@
     }
     *{ box-sizing:border-box; }
     body{ margin:0; background:var(--ivory); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
-    .wrap{ max-width:1280px; margin:0 auto; padding:26px 22px 96px; }
+    .wrap{ max-width:1520px; margin:0 auto; padding:18px 18px 84px; }
     h1{ font-size:23px; font-weight:800; margin:0; letter-spacing:-.3px; }
     h2{ font-size:15px; font-weight:800; margin:24px 0 10px; }
     h3{ margin:0 0 8px; font-size:14px; }
@@ -27,7 +27,7 @@
     .btn.warn:hover{ filter:brightness(1.05); }
     .btn:disabled{ opacity:.5; cursor:default; }
     .btn.sm{ padding:5px 10px; font-size:12px; }
-    .panel{ background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:14px; }
+    .panel{ background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
     .po-fold{ border:1px solid var(--line); border-radius:11px; background:#fff; margin-top:12px; overflow:hidden; }
     .po-fold>summary{ list-style:none; cursor:pointer; display:flex; align-items:center; gap:10px; padding:13px 15px; font-size:14px; font-weight:800; color:var(--ink); background:#f7fbf9; user-select:none; }
     .po-fold>summary::-webkit-details-marker{ display:none; }
@@ -41,7 +41,7 @@
     .fld input,.fld select,.fld textarea{ width:100%; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
     .fld input:focus,.fld select:focus,.fld textarea:focus{ outline:2px solid var(--emerald-l); outline-offset:-1px; }
     .fld textarea{ resize:vertical; min-height:44px; }
-    .lineform{ display:grid; grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); gap:8px; align-items:end; }
+    .lineform{ display:grid; grid-template-columns:repeat(12,minmax(104px,1fr)); gap:7px; align-items:end; overflow-x:auto; padding-bottom:2px; }
     .lineform .fld.wide{ grid-column:span 2; }
     .settingsgrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; align-items:end; }
     table{ width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:12px; overflow:hidden; font-size:12.5px; }
@@ -137,6 +137,16 @@
     .purchase-table-record .money{text-align:right}
     .purchase-payment-button{font:inherit;border:0;border-radius:999px;padding:4px 9px;cursor:pointer;background:#f1f5f9;color:#334155;white-space:nowrap}
     .purchase-table-record:hover{background:#f7faf9}
+    .purchase-primary{background:linear-gradient(135deg,#fffdf6 0%,#f4fbf7 100%)}
+    .purchase-header-grid{display:grid;grid-template-columns:130px minmax(180px,1.5fr) 150px 130px minmax(150px,1fr);gap:8px;align-items:end}
+    .po-number-card{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#f2faf6;min-height:34px;font:700 13px ui-monospace,Menlo,monospace;color:var(--emerald-d)}
+    .purchase-notices{position:relative;margin-top:7px}
+    .purchase-notice-count{display:inline-flex;min-width:18px;height:18px;padding:0 5px;align-items:center;justify-content:center;border-radius:999px;background:#b42318;color:#fff;font-size:10px;font-weight:800}
+    .purchase-notice-panel{position:absolute;right:0;top:38px;z-index:80;width:min(380px,92vw);max-height:420px;overflow:auto;text-align:left;background:#fff;border:1px solid var(--line);border-radius:11px;box-shadow:0 16px 42px rgba(12,20,16,.2);padding:8px}
+    .purchase-notice-item{display:block;width:100%;border:0;border-bottom:1px solid var(--line);background:#fff;color:var(--ink);text-align:left;padding:10px;border-radius:7px;cursor:pointer}
+    .purchase-notice-item:hover{background:#f2faf6}.purchase-notice-item:last-child{border-bottom:0}
+    .compact-scroll{overflow-x:auto}
+    @media(max-width:980px){.purchase-header-grid{grid-template-columns:repeat(2,minmax(150px,1fr))}.lineform{grid-template-columns:repeat(6,minmax(112px,1fr));min-width:920px}}
   </style>
 </head>
 <body>
@@ -144,19 +154,22 @@
   <div class="wrap">
     <div class="top">
       <div>
-        <h1>Purchases · Inventory Intake</h1>
-        <p class="sub">Advance purchase → SKUs generated now · receive and weigh the goods · the purchase is saved without a separate approval request.</p>
+        <h1>Purchases</h1>
+        <p class="sub">Create, approve, receive, cost, image, barcode and post every purchase through one protected workflow.</p>
       </div>
       <div style="text-align:right">
         <div><span class="pill new" id="serialTag">serial …</span></div>
         <div style="margin-top:6px"><span class="rolebadge" id="roleBadge">…</span></div>
+        <div class="purchase-notices" id="purchaseNotices">
+          <button class="btn ghost sm" id="purchaseNotificationBtn" type="button">Notifications <span class="purchase-notice-count hidden" id="purchaseNotificationCount">0</span></button>
+          <div class="purchase-notice-panel hidden" id="purchaseNotificationPanel"><p class="sub" style="padding:8px;margin:0">Loading notifications…</p></div>
+        </div>
       </div>
     </div>
 
     <div class="tabs">
-      <div class="tab active" id="tabAdvance">① New advance purchase</div>
-      <div class="tab" id="tabReceive">② Audit Purchases</div>
-      <div class="tab" id="tabSummary">③ Purchases Summary</div>
+      <div class="tab active" id="tabAdvance">Create New Purchase</div>
+      <div class="tab" id="tabReceive">Posted Purchases</div>
     </div>
 
     <!-- ══════════ VIEW 1: ADVANCE ══════════ -->
@@ -165,7 +178,7 @@
         <span>Editing <b id="editingPoLabel"></b> — change any detail below, then <b>Update PO</b>. Size, colour and product changes update the SKU automatically.</span>
         <button class="btn ghost sm" id="cancelEditPo">Cancel edit</button>
       </div>
-      <div class="panel">
+      <div class="panel purchase-primary">
         <h2 style="margin-top:0">Auto-fill from invoice <span class="muted" style="font-size:12px;font-weight:400">— upload the vendor invoice (Chinese OK); we read it &amp; fill the lines for you to review</span></h2>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <input id="invoiceFile" type="file" accept="image/*,application/pdf" style="font-size:12px" />
@@ -175,7 +188,7 @@
         <p class="sub">Upload the bill first. Invoice vision reads Chinese receipt cards, size grids and product tables, translates them, and fills reviewable lines. Printed totals are checked against the extracted lines before you save.</p>
       </div>
 
-      <div class="panel">
+      <div class="panel hidden" aria-hidden="true">
         <h2 style="margin-top:0">Rates &amp; warehouse</h2>
         <div class="settingsgrid">
           <div class="fld" id="exRateWrap"><label>Exchange rate ₹/RMB</label><input id="exRate" type="number" step="0.01" /></div>
@@ -186,39 +199,41 @@
         <p class="sub" id="settingsNote"></p>
       </div>
 
-      <div class="panel">
-        <h2 style="margin-top:0">Vendor bill <span class="muted" style="font-size:12px;font-weight:400">— saved with this advance purchase</span></h2>
-        <div class="settingsgrid">
-          <div class="fld"><label>Vendor <span style="color:var(--err)">*</span></label><select id="b_vendor"><option value="">Select vendor…</option><option value="__new__">+ Add new vendor…</option></select></div>
-          <div class="fld"><label>Line <span style="color:var(--err)">*</span></label><select id="b_line"><option value="">Which line?…</option><option value="funky">SANKI Funky</option><option value="casuals">SANKI Casuals</option></select></div>
+      <div class="panel purchase-primary">
+        <h2 style="margin-top:0">Purchase details <span class="muted" style="font-size:12px;font-weight:400">— entered once for this PO</span></h2>
+        <div class="purchase-header-grid">
+          <div class="fld"><label>PO number</label><div class="po-number-card" id="nextPoNumber">Assigning…</div></div>
+          <div class="fld"><label>Vendor name <span style="color:var(--err)">*</span></label><select id="b_vendor"><option value="">Select vendor…</option><option value="__new__">+ Add new vendor…</option></select></div>
+          <div class="fld"><label>Bill date <span style="color:var(--err)">*</span></label><input id="b_datePurchase" type="date" /></div>
+          <div class="fld"><label>Lead time <span class="muted" style="font-weight:400;text-transform:none">optional</span></label><input id="b_leadTime" type="number" min="0" step="1" placeholder="days" /></div>
+          <div class="fld"><label>Invoice number <span class="muted" style="font-weight:400;text-transform:none">internal</span></label><input id="b_billNo" placeholder="auto-read or enter" /></div>
+          <div class="fld hidden"><label>Default group</label><select id="b_line"><option value="">Mixed / per product</option><option value="funky">SANKI Funky</option><option value="casuals">SANKI Casuals</option></select></div>
           <div class="fld" id="sourceBatchWrap" style="display:none"><label>Fresh Procurement batch</label><select id="b_sourceBatch"><option value="">Not linked</option></select></div>
-          <div class="fld"><label>Bill number <span style="color:var(--err)">*</span></label><input id="b_billNo" placeholder="vendor invoice no." /></div>
-          <div class="fld"><label>Date of purchase <span style="color:var(--err)">*</span></label><input id="b_datePurchase" type="date" /></div>
-          <div class="fld"><label>Lead time (days) <span class="muted" style="font-weight:400;text-transform:none">China→India</span></label><input id="b_leadTime" type="number" min="0" step="1" placeholder="e.g. 10" /></div>
-          <div class="fld"><label>Sourced from</label><select id="b_origin"><option value="china">China (¥ + per-kg freight)</option><option value="india">India (₹ + flat transport)</option></select></div>
+          <div class="fld hidden"><label>Sourced from</label><select id="b_origin"><option value="china" selected>China</option></select></div>
           <div class="fld" id="transportWrap" style="display:none"><label>Total transport ₹ <span class="muted" style="font-weight:400;text-transform:none">(split by pieces)</span></label><input id="b_transportTotal" type="number" min="0" step="0.01" placeholder="whole shipment" /></div>
         </div>
         <p class="sub" id="etaNote" style="margin:6px 2px 0"></p>
       </div>
 
       <div class="panel">
-        <h2 style="margin-top:0">Add intake line <span class="muted" style="font-size:12px;font-weight:400">— photo is mandatory · no weight yet</span></h2>
+        <h2 style="margin-top:0">Add product details <span class="muted" style="font-size:12px;font-weight:400">— one compact row · minimum one reference photo required</span></h2>
         <div class="lineform">
-          <div class="fld wide"><label>Design name <span class="muted" style="font-weight:400;text-transform:none">(your working name)</span></label><input id="f_designName" placeholder="e.g. Glowing" /></div>
-          <div class="fld"><label>Vendor product code</label><input id="f_designCode" placeholder="from invoice, e.g. A611" /></div>
-          <div class="fld"><label>Product</label><select id="f_productType"></select></div>
+          <div class="fld"><label>Product name</label><input id="f_designName" placeholder="e.g. Glowing" /></div>
+          <div class="fld"><label>Group</label><select id="f_group"><option value="">Select</option><option value="casuals">SANKI Casuals</option><option value="funky">SANKI Funky</option></select></div>
+          <div class="fld"><label>Category</label><select id="f_productType"></select></div>
+          <div class="fld"><label>Gender</label><select id="f_audience"><option value="">Select</option><option>Men</option><option>Women</option><option>Unisex</option></select></div>
           <div class="fld"><label>Colour</label><select id="f_colour"></select></div>
           <div class="fld"><label>Fit</label><select id="f_fit"></select></div>
-          <div class="fld"><label id="sizeLabelTxt">Size</label><select id="f_sizeLabel"></select></div>
-          <div class="fld" id="chinaWrap" style="display:none"><label>China size <span class="muted" style="font-weight:400;text-transform:none">(record only)</span></label><select id="f_chinaSize"></select></div>
-          <div class="fld"><label>Audience</label><select id="f_audience"><option value="">Select audience</option><option>Men</option><option>Women</option><option>Unisex</option></select></div>
-          <div class="fld"><label>Qty</label><input id="f_qty" type="number" min="0" value="1" /></div>
-          <div class="fld"><label id="perPcsLabel">¥/pc</label><input id="f_perPcsYuan" type="number" step="0.01" /></div>
-          <div class="fld"><label>Explicit SKU <span class="muted" style="font-weight:400;text-transform:none">(restock only)</span></label><input id="f_sku" class="mono" placeholder="auto" /></div>
-          <div class="fld wide"><label>Product photo <span style="color:var(--err)">*</span></label>
+          <div class="fld" id="chinaWrap" style="display:none"><label>China size</label><select id="f_chinaSize"></select></div>
+          <div class="fld"><label id="sizeLabelTxt">India size</label><select id="f_sizeLabel"></select></div>
+          <div class="fld"><label>Quantity</label><input id="f_qty" type="number" min="0" value="1" /></div>
+          <div class="fld"><label>Purchase cost ¥/pc</label><input id="f_perPcsYuan" type="number" step="0.01" /></div>
+          <div class="fld"><label>Product code</label><input id="f_designCode" placeholder="vendor code" /></div>
+          <div class="fld"><label>SKU</label><input id="f_sku" class="mono" placeholder="generated automatically" readonly /></div>
+          <div class="fld"><label>Reference photo <span style="color:var(--err)">*</span></label>
             <div class="photocell"><input id="f_photo" type="file" accept="image/*" style="font-size:12px" /><img id="f_photoThumb" class="thumb thumb-lg hidden" title="Click to enlarge" alt="" /></div>
           </div>
-          <div class="fld"><label>&nbsp;</label><button class="btn" id="addLine">Add line</button></div>
+          <div class="fld"><label>&nbsp;</label><button class="btn" id="addLine">Add product</button></div>
         </div>
         <p class="sub" id="photoNote"></p>
       </div>
@@ -231,7 +246,7 @@
             <button class="btn hidden" id="saveAllLinesBtn">Save all table changes</button>
             <button class="btn ghost hidden" id="cancelAllLinesBtn">Cancel edits</button>
             <button class="btn ghost" id="clearLines">Clear</button>
-            <button class="btn" id="saveAdvanceBtn">Save advance purchase →</button>
+            <button class="btn" id="saveAdvanceBtn">Submit for approval →</button>
             <button class="btn warn hidden" id="updatePoBtn">Update PO →</button>
           </div>
         </div>
@@ -356,12 +371,22 @@
     var settings = {};
     var me = { isAdmin:false, role:'', username:'' };
     function canStartPaidImages(){
+      // Purchases v2 uses downloadable Codex batches only. Keep the historical
+      // paid controls available for legacy POs, but never show them in the new
+      // workflow.
+      if(lastReceive&&lastReceive.po&&lastReceive.po.workflow&&Number(lastReceive.po.workflow.version)>=2)return false;
       var roles=(me.roles||[]).concat([me.role]).map(function(role){return String(role||'').toLowerCase();});
-      return !!me.isAdmin || roles.some(function(role){return role==='owner'||role==='admin'||role==='inventory';});
+      return roles.some(function(role){return role==='owner';});
     }
     function canReviewHeldImage(){
       var roles=(me.roles||[]).concat([me.role]).map(function(role){return String(role||'').toLowerCase();});
       return !!me.isAdmin || roles.some(function(role){return role==='owner'||role==='admin';});
+    }
+    function isOwnerUser(){
+      return (me.roles||[]).concat([me.role]).some(function(role){return String(role||'').toLowerCase()==='owner';});
+    }
+    function isAdminOrOwnerUser(){
+      return !!me.isAdmin || (me.roles||[]).concat([me.role]).some(function(role){role=String(role||'').toLowerCase();return role==='owner'||role==='admin';});
     }
     var pendingPhotoUrl = '';       // uploaded photo for the line being added
     var pendingInvoice = null;      // original vendor bill retained with the PO
@@ -392,10 +417,10 @@
     // ── category-aware fits & sizes ──
     var UPPER_FITS=['Oversized','Drop Shoulder','Boxy Fit','Relaxed Fit','Regular Fit','Slim Fit','Muscle Fit'];
     var LOWER_FITS=['Baggy Fit','Straight Fit','Relaxed Fit','Tapered Fit','Slim Fit','Skinny Fit','Narrow Fit','Wide Leg','Bootcut','Cargo Fit'];
-    var UPPER_SIZES=['FS','S','M','L','XL','XXL','3XL','4XL'];
+    var UPPER_SIZES=['FS','XS','S','M','L','XL','XXL','3XL','4XL','5XL'];
     var LOWER_SIZES_INDIA=['FS','28','30','32','34','36','38','40','42','44'];
     var TROUSER_WAIST_SIZES=['24','26','28','30','32','34','36','38','40','42','44'];
-    var CHINA_SIZES=['FS','S','M','L','XL','XXL','3XL','4XL'];
+    var CHINA_SIZES=['FS','XS','S','M','L','XL','XXL','3XL','4XL','5XL'];
     function categoryOf(p){ p=String(p||'').toLowerCase();
       if(/jean|trouser|lower|short|jogger|jort|pant|cargo|denim|bottom/.test(p)) return 'lower';
       if(/shirt|tee|t-shirt|sweat|hoodie|hood|sando|top|jacket|tank|coord|set/.test(p)) return 'upper';
@@ -418,24 +443,23 @@
 
     // ── tabs ──
     el('tabAdvance').onclick=function(){ setTab('advance'); };
-    el('tabReceive').onclick=function(){ setTab('receive'); loadPos(); };
-    el('tabSummary').onclick=function(){ setTab('summary'); loadPurchaseHistory(); };
+    el('tabReceive').onclick=function(){ setTab('receive'); loadPos(); loadPurchaseHistory(); };
     function setTab(which,skipUrl){
+      if(which==='summary'||which==='audit'||which==='posted') which='receive';
       el('tabAdvance').classList.toggle('active', which==='advance');
       el('tabReceive').classList.toggle('active', which==='receive');
-      el('tabSummary').classList.toggle('active', which==='summary');
       el('viewAdvance').classList.toggle('hidden', which!=='advance');
       el('viewReceive').classList.toggle('hidden', which!=='receive');
-      el('viewSummary').classList.toggle('hidden', which!=='summary');
-      var publicName=which==='receive'?'audit':which;
+      el('viewSummary').classList.toggle('hidden', which!=='receive');
+      var publicName=which==='receive'?'posted':which;
       try{sessionStorage.setItem('procurementActiveTab',publicName);}catch(e){}
       if(!skipUrl){var url=new URL(window.location.href);url.searchParams.set('tab',publicName);history.replaceState({purchasesTab:publicName},'',url.pathname+url.search+url.hash);}
     }
     function restorePurchasesTab(){
       var requested='';try{requested=new URLSearchParams(window.location.search).get('tab')||sessionStorage.getItem('procurementActiveTab')||'';}catch(e){}
-      var which=requested==='audit'?'receive':requested==='summary'?'summary':'advance';
+      var which=['audit','summary','receive','posted'].indexOf(requested)>=0?'receive':'advance';
       setTab(which);
-      if(which==='receive')loadPos();else if(which==='summary')loadPurchaseHistory();
+      if(which==='receive'){loadPos();loadPurchaseHistory();}
     }
 
     // ── purchases summary ──
@@ -981,7 +1005,27 @@
     el('b_line').onchange=syncSourceBatch;
     function sourceBatchName(){var b=sourceBatches.filter(function(x){return x.id===el('b_sourceBatch').value;})[0];return b?b.name:'';}
 
+    // ── in-app purchase notifications ──
+    var purchaseNotifications=[];
+    function notificationTime(value){var d=new Date(value||'');return isNaN(d.getTime())?'':d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});}
+    function renderPurchaseNotifications(unread){
+      var count=el('purchaseNotificationCount'),panel=el('purchaseNotificationPanel');
+      count.textContent=String(unread||0);count.classList.toggle('hidden',!(unread>0));
+      panel.innerHTML=purchaseNotifications.length?purchaseNotifications.map(function(item){return '<button type="button" class="purchase-notice-item" data-notice-po="'+esc(item.poId||'')+'"><b>'+esc(item.poId||'Purchases')+'</b><div style="font-size:12px;margin-top:3px">'+esc(item.message||'Purchase update')+'</div><div class="muted" style="font-size:10px;margin-top:4px">'+esc(notificationTime(item.at))+'</div></button>';}).join(''):'<p class="sub" style="padding:8px;margin:0">No purchase notifications.</p>';
+      Array.prototype.forEach.call(panel.querySelectorAll('[data-notice-po]'),function(button){button.onclick=function(){var po=this.getAttribute('data-notice-po');panel.classList.add('hidden');if(po){setTab('receive');loadPos();openPo(po);}};});
+    }
+    function loadPurchaseNotifications(){return fetch('/api/procurement/notifications').then(readJson).then(function(data){if(!data.success)throw new Error(data.error||'Could not load notifications.');purchaseNotifications=data.notifications||[];renderPurchaseNotifications(data.unread||0);}).catch(function(){/* notifications must never block Purchases */});}
+    el('purchaseNotificationBtn').onclick=function(event){event.stopPropagation();var panel=el('purchaseNotificationPanel'),opening=panel.classList.contains('hidden');panel.classList.toggle('hidden');if(opening&&purchaseNotifications.length){var ids=purchaseNotifications.map(function(item){return item.id;});fetch('/api/procurement/notifications/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids})}).then(function(){renderPurchaseNotifications(0);}).catch(function(){});}};
+    el('purchaseNotificationPanel').onclick=function(event){event.stopPropagation();};
+    document.addEventListener('click',function(){el('purchaseNotificationPanel').classList.add('hidden');});
+
     // ── boot ──
+    function loadNextPo(){
+      fetch('/api/procurement/next-po').then(function(r){return r.json();}).then(function(d){
+        if(d.success) el('nextPoNumber').textContent=d.next;
+      }).catch(function(){el('nextPoNumber').textContent='Assigned on submit';});
+    }
+    loadNextPo();
     Promise.all([
       fetch('/api/auth/me').then(r=>r.json()).catch(()=>({})),
       fetch('/api/procurement/settings').then(r=>r.json()),
@@ -1009,6 +1053,7 @@
       if(!settings.warehouseLocationId) el('settingsNote').textContent='Pick the warehouse location that receives incoming stock, then Save.';
       fillVendors((res[4]&&res[4].vendors)||[]);
       fillSourceBatches((res[5]&&res[5].batches)||[]); syncSourceBatch();
+      loadPurchaseNotifications(); window.setInterval(loadPurchaseNotifications,60000);
       restorePurchasesTab();
     });
 
@@ -1086,6 +1131,7 @@
       var isLower=categoryOf(el('f_productType').value)==='lower';
       var l={
         designName:el('f_designName').value.trim(),
+        line:el('f_group').value,
         designCode:el('f_designCode').value.trim(),
         productType:el('f_productType').value,
         colour:el('f_colour').value,
@@ -1102,6 +1148,7 @@
       };
       var miss=[];
       if(!l.designName) miss.push('design name');
+      if(!l.line) miss.push('group');
       if(!l.designCode) miss.push('vendor product code');
       if(!l.productType) miss.push('product');
       if(!l.colour) miss.push('colour');
@@ -1130,7 +1177,7 @@
     var editingAllLines=false;
     var tableEditSnapshot=[];
     var editorPhotoUrls={};
-    var DESIGN_COMMON_FIELDS=['designName','designCode','productType','fit','audience','perPcsYuan'];
+    var DESIGN_COMMON_FIELDS=['designName','designCode','line','productType','fit','audience','perPcsYuan'];
     function designIdFor(l){
       return String(l.designId||l.designCode||l.designName||('DESIGN-'+Math.random().toString(36).slice(2))).trim().toUpperCase();
     }
@@ -1165,6 +1212,7 @@
         '<td '+cellStyle+'>'+esc((el('b_vendor')&&el('b_vendor').value||'').trim()||'—')+'</td>'+
         '<td '+cellStyle+'><input aria-label="Design name" title="Design name" data-e="designName" '+fieldStyle+' value="'+esc(l.designName||'')+'"></td>'+
         '<td '+cellStyle+'><input aria-label="Vendor product code" title="Vendor product code" data-e="designCode" class="mono" '+fieldStyle+' value="'+esc(l.designCode||'')+'"></td>'+
+        '<td '+cellStyle+'><select aria-label="Group" title="Group" data-e="line" '+fieldStyle+'><option value="">Select</option><option value="casuals"'+(l.line==='casuals'?' selected':'')+'>SANKI Casuals</option><option value="funky"'+(l.line==='funky'?' selected':'')+'>SANKI Funky</option></select></td>'+
         '<td '+cellStyle+'><select aria-label="Product" title="Product" data-e="productType" data-refresh="1" '+fieldStyle+'>'+objOpts(lookups.products,p)+'</select></td>'+
         '<td '+cellStyle+'><select aria-label="Colour" title="Colour" data-e="colour" '+fieldStyle+'>'+objOpts(lookups.colours,l.colour)+'</select></td>'+
         '<td '+cellStyle+'><select aria-label="Fit" title="Fit" data-e="fit" '+fieldStyle+'>'+optList(fitsFor(p),l.fit)+'</select></td>'+
@@ -1204,10 +1252,12 @@
           ? ' <button class="btn sm" data-approveline="'+i+'" style="background:#059669;color:#fff;border-color:#059669">Approve</button>'
           : (l.photoUrl && l.photoApproved ? ' <button class="btn ghost sm" data-unapproveline="'+i+'">Undo</button>' : '');
         var photoCell=(l.photoUrl?'<img class="thumb thumb-lg" title="Click to enlarge" src="'+esc(l.photoUrl)+'">':'')+'<div style="margin-top:3px">'+photoBadge(l)+approveBtn+'</div>';
-        return '<tr>'+
+        var invoiceReasons=Array.isArray(l._invoiceReviewReasons)?l._invoiceReviewReasons:[];
+        var invoiceBadge=invoiceReasons.length?'<div class="pill await" title="'+esc(invoiceReasons.join(', '))+'" style="margin-top:4px">Check OCR: '+esc(invoiceReasons.join(', '))+'</div>':'';
+        return '<tr'+(invoiceReasons.length?' style="background:#fffbeb"':'')+'>'+
           '<td>'+photoCell+'</td>'+
           '<td>'+esc(vend||'—')+'</td>'+
-          '<td>'+esc(l.designName||'—')+'</td><td class="mono">'+esc(l.designCode||'—')+'</td>'+
+          '<td>'+esc(l.designName||'—')+invoiceBadge+'</td><td class="mono">'+esc(l.designCode||'—')+'</td><td>'+esc(l.line==='funky'?'SANKI Funky':l.line==='casuals'?'SANKI Casuals':'—')+'</td>'+
           '<td>'+esc(l.productType||'—')+'</td><td>'+esc(l.colour||'—')+'</td><td>'+esc(l.fit||'—')+'</td><td>'+esc(l.sizeLabel||'—')+'</td>'+
           '<td>'+esc(l.chinaSize||'—')+'</td><td>'+esc(l.audience||'—')+'</td>'+
           '<td>'+esc(l.qty)+'</td><td class="money">'+unit(l.perPcsYuan)+'</td><td class="money">'+unit(lineYuan(l))+'</td><td class="money">'+money(lineCost(l))+'</td>'+
@@ -1217,8 +1267,8 @@
       var totalInr  = lines.reduce(function(s,l){ return s + lineCost(l); }, 0);
       var totalQty  = lines.reduce(function(s,l){ return s + (Number(l.qty)||0); }, 0);
       var unitHdr=india?'₹/pc':'¥/pc', costHdr=india?'Purchase cost (₹)':'Purchase cost (¥)';
-      el('linesHost').innerHTML='<table style="min-width:1500px;font-size:12px"><thead><tr><th>Photo</th><th>Vendor</th><th>Design</th><th>Vendor code</th><th>Product</th><th>Colour</th><th>Fit</th><th>Size</th><th>China size</th><th>Audience</th><th>Qty</th><th>'+unitHdr+'</th><th>'+costHdr+'</th><th>Total purchase cost (₹)</th><th></th></tr></thead><tbody>'+rows+
-        '<tr class="totalrow"><td colspan="10" style="text-align:right;font-weight:600">Total</td><td style="font-weight:600">'+totalQty+'</td><td></td><td class="money" style="font-weight:700">'+unit(totalYuan)+'</td><td class="money" style="font-weight:700">'+money(totalInr)+'</td><td></td></tr>'+
+      el('linesHost').innerHTML='<table style="min-width:1580px;font-size:12px"><thead><tr><th>Photo</th><th>Vendor</th><th>Design</th><th>Vendor code</th><th>Group</th><th>Product</th><th>Colour</th><th>Fit</th><th>Size</th><th>China size</th><th>Audience</th><th>Qty</th><th>'+unitHdr+'</th><th>'+costHdr+'</th><th>Total purchase cost (₹)</th><th></th></tr></thead><tbody>'+rows+
+        '<tr class="totalrow"><td colspan="11" style="text-align:right;font-weight:600">Total</td><td style="font-weight:600">'+totalQty+'</td><td></td><td class="money" style="font-weight:700">'+unit(totalYuan)+'</td><td class="money" style="font-weight:700">'+money(totalInr)+'</td><td></td></tr>'+
         '</tbody></table>'+
         '<p class="sub">Use <b>Edit entire table</b> to change several rows, then save all changes once. Design fields flow to non-overridden colours; use Apply to all colours or Reset to design default when needed. '+(india
           ? 'Purchase cost (₹) = qty × ₹/pc; landed cost adds the shipment transport (₹'+(Number(el('b_transportTotal')&&el('b_transportTotal').value)||0).toLocaleString('en-IN')+' split by pieces) at receive.'
@@ -1294,6 +1344,8 @@
       Array.prototype.forEach.call(el('linesHost').querySelectorAll('[data-edit-row]'),function(row){
         var i=+row.getAttribute('data-edit-row'),l=lines[i];Array.prototype.forEach.call(row.querySelectorAll('[data-e]'),function(input){l[input.getAttribute('data-e')]=input.value;});
         l.photoUrl=editorPhotoUrls[i]||l.photoUrl||l.rawPhotoUrl||'';if(l.photoUrl)l.rawPhotoUrl=l.photoUrl;var ap=row.querySelector('[data-approve]');l.photoApproved=!!(ap&&ap.checked&&l.photoUrl);
+        var required=[l.designName,l.designCode,l.productType,l.colour,l.fit,l.sizeLabel,l.chinaSize,l.audience,Number(l.qty)>0,Number(l.perPcsYuan)>0];
+        if(required.every(Boolean))l._invoiceReviewReasons=[];
       });
       editingAllLines=false;tableEditSnapshot=[];editorPhotoUrls={};renderLines();el('advanceResult').innerHTML='<div class="banner ok">All table changes are ready. Save the advance purchase to store them permanently.</div>';
     };
@@ -1303,7 +1355,15 @@
     el('saveAdvanceBtn').onclick=function(){
       if(!lines.length){ alert('Add at least one line.'); return; }
       if(!el('b_vendor').value.trim()){ alert('Pick or add a vendor name before saving the PO.'); el('b_vendor').focus(); return; }
-      if(!el('b_line').value){ alert('Pick the Line — SANKI Funky or SANKI Casuals — before saving the PO.'); el('b_line').focus(); return; }
+      var noGroup=lines.filter(function(line){return line.line!=='casuals'&&line.line!=='funky';}).length;
+      if(noGroup){ alert('Choose SANKI Casuals or SANKI Funky for every product ('+noGroup+' missing).'); return; }
+      var incomplete=[];lines.forEach(function(l,i){var missing=[];
+        if(!String(l.designName||'').trim())missing.push('product name');if(!String(l.designCode||'').trim())missing.push('vendor code');
+        if(!l.productType)missing.push('category');if(!l.audience)missing.push('gender');if(!l.fit)missing.push('fit');if(!l.colour)missing.push('colour');
+        if(!l.chinaSize)missing.push('China size');if(!l.sizeLabel)missing.push('India size');if(!(Number(l.qty)>0))missing.push('quantity');if(!(Number(l.perPcsYuan)>0))missing.push('purchase cost');
+        if(missing.length)incomplete.push('Line '+(i+1)+': '+missing.join(', '));
+      });
+      if(incomplete.length){ alert('Review the invoice and complete these fields before submission:\n\n'+incomplete.slice(0,8).join('\n')); return; }
       if(!el('b_billNo').value.trim()){ alert('Enter the vendor bill number before saving the PO.'); el('b_billNo').focus(); return; }
       var noPhoto=lines.filter(function(l){ return !(l.photoUrl||'').trim(); }).length;
       if(noPhoto){ alert(noPhoto+' line(s) have no product photo. Add a photo to every line before saving.'); return; }
@@ -1317,13 +1377,14 @@
           sourceBatchId:el('b_sourceBatch').value, sourceBatchName:sourceBatchName(),
           billNo:el('b_billNo').value.trim(), datePurchase:el('b_datePurchase').value, invoice:pendingInvoice })
       }).then(r=>r.json()).then(function(d){
-        btn.disabled=false; btn.textContent='Save advance purchase →';
+        btn.disabled=false; btn.textContent='Submit for approval →';
         if(!d.success){ el('advanceResult').innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
         var skus=(d.lines||[]).map(function(l){ return '<span class="mono">'+esc(l.sku||l.skuError||'—')+'</span>'; }).join(' · ');
-        el('advanceResult').innerHTML='<div class="banner ok"><b>'+esc(d.poId)+'</b> saved as advance purchase. SKUs generated: '+skus+'.<br>Photos are stored for the AI image step. Come back under “Audit Purchases” when the goods arrive.</div>';
+        el('advanceResult').innerHTML='<div class="banner ok"><b>'+esc(d.poId)+'</b> submitted for approval. SKUs generated: '+skus+'.<br>The original invoice, product details and reference photos are safely stored. After Admin approval it appears in Posted Purchases.</div>';
         lines=[]; renderLines();
+        loadNextPo();
         fetch('/api/procurement/next-serial?refresh=1').then(r=>r.json()).then(function(s){ if(s.success){var n=s.next; el('serialTag').textContent='next serial '+n.alpha+n.num+' · '+(s.skuCount||0)+' SKUs';} });
-      }).catch(function(e){ btn.disabled=false; btn.textContent='Save advance purchase →'; el('advanceResult').innerHTML='<div class="banner err">'+esc(e.message)+'</div>'; });
+      }).catch(function(e){ btn.disabled=false; btn.textContent='Submit for approval →'; el('advanceResult').innerHTML='<div class="banner err">'+esc(e.message)+'</div>'; });
     };
 
     // ── full-PO edit: load an existing PO into the advance form ──
@@ -1350,7 +1411,7 @@
       updateEta();
       // lines (carry sku + weight so SKUs stay frozen)
       lines=(po.lines||[]).map(function(l){
-        return { designName:l.designName||'', designCode:l.designCode||'', productType:l.productType,
+        return { designName:l.designName||'', designCode:l.designCode||'', line:l.line||po.line||'', productType:l.productType,
           colour:l.colour, fit:l.fit, sizeLabel:l.sizeLabel, chinaSize:l.chinaSize||'',
           audience:l.audience||'Men', qty:l.qty, perPcsYuan:l.perPcsYuan, sku:l.sku||'',
           weightGrams:l.weightGrams||0, photoUrl:l.photoUrl||l.rawPhotoUrl||'', rawPhotoUrl:l.rawPhotoUrl||l.photoUrl||'',
@@ -1430,8 +1491,12 @@
         return fetch('/api/procurement/parse-invoice',{method:'POST',body:fd}).then(readJson);
       }).then(function(d){
         btn.disabled=false; btn.textContent='Read invoice & fill lines';
+        // Even when OCR is safely refused (for example a handwritten bill),
+        // retain the original invoice so manual entry still has a permanent
+        // auditable source document on the PO.
+        pendingInvoice=d.invoice||pendingInvoice;
         if(!d.success){ el('invoiceNote').textContent=d.error||'Could not read the invoice.'; return; }
-        var readerNote=d.reader==='openai-vision'?'Read with OpenAI invoice vision. ':d.reader==='local-ocr'?'Read locally with Chinese OCR. ':'';
+        var readerNote=d.reader==='openai-vision'?'Read with optional invoice vision. ':d.reader==='local-ocr'?'Read locally with two-pass Chinese OCR. ':d.reader==='pdf-text'?'Read from the PDF text. ':'';
         var invoiceWarnings=(d.warnings||[]).join(' ');
         // Populate bill headers from OCR. Preserve a value the user already entered.
         if(d.vendor){
@@ -1444,13 +1509,14 @@
         }
         if(d.billNo && !el('b_billNo').value.trim()){ el('b_billNo').value=d.billNo; }
         if(d.datePurchase && !el('b_datePurchase').value){ el('b_datePurchase').value=d.datePurchase; }
-        pendingInvoice=d.invoice||pendingInvoice;
         updateEta();
         // append parsed lines to the review table
         var added=(d.lines||[]).map(function(l){
           return { designName:l.designName||'', designCode:l.designCode||'', productType:l.productType||'',
             colour:l.colour||'', fit:l.fit||'', sizeLabel:l.sizeLabel||'', chinaSize:l.chinaSize||'',
-            audience:l.audience||'Men', qty:(l.qty||1), perPcsYuan:(l.perPcsYuan||0), sku:'',
+            audience:l.audience||'', qty:(l.qty||1), perPcsYuan:(l.perPcsYuan||0), sku:'',
+            sourceDescription:l.sourceDescription||'', sourceColour:l.sourceColour||'',
+            _invoiceReviewReasons:Array.isArray(l.reviewReasons)?l.reviewReasons.slice():[],
             photoUrl:'', rawPhotoUrl:'', designId:String(l.designCode||l.designName||'').toUpperCase(), designOverrides:{}, photoApproved:false, _photoBox:(l.photoBox||null) };
         });
         var startIdx=lines.length;
@@ -1521,6 +1587,7 @@
       var out=[];
       allPos.forEach(function(po){
         if(po.status!=='advance') return;
+        if(po.workflowState==='awaiting_purchase_approval'||po.workflowState==='changes_required') return;
         (po.lines||[]).forEach(function(l,i){
           var qty=Number(l.qty)||0; if(qty<=0) return;
           var lc=owLineCost(po,l);
@@ -1628,7 +1695,7 @@
       var e=el(id); if(!e) return;
       e.oninput=renderPoList; e.onchange=renderPoList;
     });
-    var STATUS_META={ advance:['adv','Advance — awaiting goods'], received:['rec','Received — weighed'], awaiting_approval:['rec','Received — weighed'], posting_partial:['rec','Posting interrupted — review Shopify'], posted:['posted','Posted to Shopify'] };
+    var STATUS_META={ advance:['adv','Advance — awaiting goods'], received:['rec','Received — weighed'], awaiting_approval:['rec','Received — weighed'], posting_partial:['rec','Posting interrupted — review Shopify'], posted:['posted','Posted to Shopify'], cancelled:['err','Cancelled — record preserved'] };
     var poIndex={};   // id → full PO (from the last list load), used for list-level edit
     var allPos=[];    // full unfiltered list from the last load (search/filter work on this)
     function loadPos(){
@@ -1713,6 +1780,10 @@
     }
     function poRow(p){
       var m=STATUS_META[p.status]||['adv',p.status];
+      if(p.workflowState==='awaiting_purchase_approval')m=['adv','Approval awaited'];
+      else if(p.workflowState==='changes_required')m=['adv','Changes required'];
+      else if(p.workflowState==='awaiting_weight_approval')m=['rec','Weight approval awaited'];
+      else if(p.workflowState==='awaiting_final_landed_cost')m=['rec','Final landed cost awaited'];
       var n=(p.lines||[]).length;
       var eta='';
       if(p.status!=='posted' && p.expectedReceiveDate){
@@ -1736,7 +1807,7 @@
       if(t&&t.id==='poEditSel'){ var ids=selectedPoIds(); if(ids.length!==1){ alert('Select exactly one PO to edit.'); return; } var po=poIndex[ids[0]]; if(po) editPoFull(po); }
       else if(t&&t.id==='poDelSel'){
         var sel=selectedPoIds(); if(!sel.length) return;
-        if(!confirm('Delete '+sel.length+' PO(s) permanently? This removes their lines and SKUs. (Nothing on Shopify is affected.)')) return;
+        if(!confirm('Cancel '+sel.length+' purchase(s)? Their invoices, lines, SKUs and audit history will be preserved.')) return;
         Promise.all(sel.map(function(id){ return fetch('/api/procurement/pos/'+encodeURIComponent(id),{method:'DELETE'}).then(r=>r.json()); }))
           .then(function(){ loadPos(); }).catch(function(err){ alert(err.message); loadPos(); });
       }
@@ -1877,7 +1948,8 @@
 
     function renderPoDetail(po){
       lastReceive=null; currentPo=po; auditDesignOverrides={};
-      var posted = po.status==='posted' || po.status==='posting_partial';
+      var posted = po.status==='posted' || po.status==='posting_partial' || po.status==='cancelled';
+      var workflowV2=!!(po.workflow&&Number(po.workflow.version)>=2);
       var india = po.origin==='india';
       var unit=function(v){ return india?money(v):yuan(v); };
       var etaHdr='';
@@ -1886,7 +1958,7 @@
         etaHdr='<div class="muted" style="font-size:12px;margin-top:2px">Expected arrival: <b>'+esc(fmtDate(po.expectedReceiveDate))+'</b> <span style="color:'+(ov?'var(--err)':'var(--emerald-d)')+';font-weight:600">('+esc(etaLabel(po.expectedReceiveDate))+')</span>'+(po.leadTimeDays!=null?(' · lead time '+esc(po.leadTimeDays)+' days'):'')+'</div>';
       }
       var actions = posted ? '' :
-        '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="editPoBtn">Edit</button><button class="btn danger sm" id="delPoBtn">Delete PO</button></div>';
+        '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="editPoBtn">Edit</button><button class="btn danger sm" id="delPoBtn">Cancel purchase</button></div>';
       var stMeta=STATUS_META[po.status]||['adv',po.status];
       var h='<div class="po-sticky"><div><b>'+esc(po.id)+'</b> <span class="muted">· Vendor: '+esc(po.vendor||'—')+(po.billNo?(' · bill '+esc(po.billNo)):'')+'</span></div>'+
         '<span class="pill '+stMeta[0]+'">'+esc(stMeta[1])+'</span></div>';
@@ -1895,9 +1967,17 @@
           '<div style="font-size:13px;margin-top:3px">Vendor: <b>'+esc(po.vendor||'—')+'</b>'+(po.billNo?(' <span class="muted">· bill '+esc(po.billNo)+'</span>'):'')+(po.sourceBatchName?(' <span class="muted">· Fresh batch '+esc(po.sourceBatchName)+'</span>'):'')+'</div>'+etaHdr+'</div>'+
         '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px"><span class="pill '+(STATUS_META[po.status]||['adv'])[0]+'">'+esc((STATUS_META[po.status]||['',po.status])[1])+'</span>'+actions+'</div></div>';
       h+=postingResultPanel(po);
-      if(po.status==='posted'&&me.canManage) h+='<div class="banner" style="margin-top:10px"><button type="button" class="btn ghost" id="repairShopifyImagesBtn">Check &amp; repair missing Shopify photos</button><span id="repairShopifyImagesStatus" class="muted" style="margin-left:8px">Uses saved approved photos only; no AI generation.</span></div>';
-      if(po.status==='posted'&&me.canManage) h+='<details class="po-fold" id="shopifyRecoveryFold"><summary>Recover deleted Shopify drafts <span class="po-fold-summary">Check saved listings and recreate only missing products</span></summary><div class="po-fold-body"><label>Inventory on recreated variants <select id="shopifyRecoveryInventory"><option value="zero">Zero — check current stock before setting inventory</option><option value="received">Restore saved received quantities from this PO</option></select></label> <label>Missing selling prices <select id="shopifyRecoveryPrices"><option value="saved">Require saved prices</option><option value="calculated">Use calculated MRP when no saved price remains</option><option value="zero">Use ₹0 on drafts when no saved price remains</option></select></label> <label><input type="checkbox" id="shopifyRecoveryRestocks"> Include deleted restock variants using saved PO quantities</label> <button type="button" class="btn ghost" id="previewShopifyRecoveryBtn">Check recovery availability</button> <button type="button" class="btn ghost" id="recoveryProgressBtn">Check recovery progress</button><div id="shopifyRecoveryPreview" style="margin-top:10px">This check does not write to Shopify. Existing stock and zero-quantity lines are preserved. Select the option to recover deleted restock variants too.</div></div></details>';
-      if(!posted) h+='<details class="po-fold" id="costCalculationFold"><summary>Cost calculation <span class="po-fold-summary">Landed cost and freight breakdown</span></summary><div class="po-fold-body">'+purchaseCalculationPanel(po)+'</div></details>';
+      if(po.workflowState==='awaiting_purchase_approval') h+='<div class="banner info" style="margin-top:10px"><b>Purchase approval awaited.</b> The submitted invoice, products and reference photos are preserved.'+(isAdminOrOwnerUser()?'<div style="margin-top:8px;display:flex;gap:6px"><button class="btn sm" id="approvePurchaseBtn">Approve purchase</button><button class="btn ghost sm" id="returnPurchaseBtn">Request changes</button></div>':'')+'</div>';
+      if(po.workflowState==='changes_required') h+='<div class="banner err" style="margin-top:10px"><b>Changes required.</b> '+esc((po.workflow&&po.workflow.purchaseApproval&&po.workflow.purchaseApproval.note)||'Edit the purchase and resubmit it.')+'</div>';
+      var shopifyCheck=po.workflow&&po.workflow.shopifyPosting;
+      if(po.status==='posted'&&shopifyCheck&&shopifyCheck.status==='awaiting_confirmation') h+='<div class="banner info" style="margin-top:10px"><b>Final check required.</b> Open a sample of the products posted to Shopify, then confirm the result.'+
+        ((shopifyCheck.sampleLinks||[]).length?'<div style="margin-top:7px">'+shopifyCheck.sampleLinks.map(function(url,i){return '<a href="'+esc(url)+'" target="_blank" rel="noopener">Open sample '+(i+1)+'</a>';}).join(' · ')+'</div>':'<div class="muted" style="margin-top:7px">This PO only updated existing variants, so no new product link was created.</div>')+
+        (isOwnerUser()?'<div style="margin-top:8px"><button class="btn sm" id="confirmShopifyBtn">Posted correctly</button> <button class="btn ghost sm" id="reportShopifyBtn">Report an issue</button></div>':'')+'</div>';
+      if(po.workflowState==='complete') h+='<div class="banner ok" style="margin-top:10px"><b>Purchase workflow complete.</b> Shopify posting was checked and confirmed.</div>';
+      if(po.workflowState==='shopify_correction_required') h+='<div class="banner err" style="margin-top:10px"><b>Shopify correction required.</b> '+esc((shopifyCheck&&shopifyCheck.note)||'Review the posted products.')+'</div>';
+      if(po.status==='posted'&&isOwnerUser()) h+='<div class="banner" style="margin-top:10px"><button type="button" class="btn ghost" id="repairShopifyImagesBtn">Check &amp; repair missing Shopify photos</button><span id="repairShopifyImagesStatus" class="muted" style="margin-left:8px">Uses saved approved photos only; no AI generation.</span></div>';
+      if(po.status==='posted'&&isOwnerUser()) h+='<details class="po-fold" id="shopifyRecoveryFold"><summary>Recover deleted Shopify drafts <span class="po-fold-summary">Check saved listings and recreate only missing products</span></summary><div class="po-fold-body"><label>Inventory on recreated variants <select id="shopifyRecoveryInventory"><option value="zero">Zero — check current stock before setting inventory</option><option value="received">Restore saved received quantities from this PO</option></select></label> <label>Missing selling prices <select id="shopifyRecoveryPrices"><option value="saved">Require saved prices</option><option value="calculated">Use calculated MRP when no saved price remains</option><option value="zero">Use ₹0 on drafts when no saved price remains</option></select></label> <label><input type="checkbox" id="shopifyRecoveryRestocks"> Include deleted restock variants using saved PO quantities</label> <button type="button" class="btn ghost" id="previewShopifyRecoveryBtn">Check recovery availability</button> <button type="button" class="btn ghost" id="recoveryProgressBtn">Check recovery progress</button><div id="shopifyRecoveryPreview" style="margin-top:10px">This check does not write to Shopify. Existing stock and zero-quantity lines are preserved. Select the option to recover deleted restock variants too.</div></div></details>';
+      if(!posted&&isAdminOrOwnerUser()) h+='<details class="po-fold" id="costCalculationFold"><summary>Cost calculation <span class="po-fold-summary">Private landed cost and freight breakdown</span></summary><div class="po-fold-body">'+purchaseCalculationPanel(po)+'</div></details>';
       h+='<details class="po-fold" id="receivedProductsFold"><summary>Received products &amp; corrections <span class="po-fold-summary">'+(po.lines||[]).length+' rows · photos, quantities, weights and product details</span></summary><div class="po-fold-body">';
       // rates + date-of-receive carried from the advance purchase — editable here before final calc
       if(!posted){
@@ -1930,9 +2010,12 @@
         // Optional back raw photo (admin, new products only). Feeds the AI back shot.
         if(!posted && me.canManage && l.classification!=='EXISTING'){
           var gk=groupKeyOf(l), backUrl=(po.backRefs&&po.backRefs[gk])||'';
+          var detailUrl=(po.detailRefs&&po.detailRefs[gk])||'';
           photoCell+='<div style="margin-top:5px;padding-top:4px;border-top:1px dashed var(--line)">'+
             (backUrl?'<img class="thumb" src="'+esc(backUrl)+'" title="Back reference — the AI back photo is built from this">':'<span class="muted" style="font-size:10px">back: none</span>')+
-            '<div style="margin-top:2px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(backUrl?'replace back':'add back photo')+' <span style="opacity:.7">(optional)</span><input type="file" accept="image/*" data-lineback="'+i+'" data-gk="'+esc(gk)+'" style="display:none"></label></div></div>';
+            '<div style="margin-top:2px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(backUrl?'replace back':'add back photo')+(po.workflow?' <b>required</b>':' <span style="opacity:.7">(legacy optional)</span>')+'<input type="file" accept="image/*" data-lineback="'+i+'" data-gk="'+esc(gk)+'" style="display:none"></label></div>'+
+            (detailUrl?'<img class="thumb" src="'+esc(detailUrl)+'" title="Detail reference" style="margin-top:5px">':'<span class="muted" style="font-size:10px;display:block;margin-top:5px">detail: none</span>')+
+            '<div style="margin-top:2px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(detailUrl?'replace detail':'add detail photo')+(po.workflow?' <b>required</b>':' <span style="opacity:.7">(legacy optional)</span>')+'<input type="file" accept="image/*" data-linedetail="'+i+'" data-gk="'+esc(gk)+'" style="display:none"></label></div></div>';
         }
         // Editable design / sku / product·colour·size cells while the PO isn't posted;
         // read-only once posted. Each edited-away-from-ordered field self-highlights.
@@ -1989,20 +2072,67 @@
           recvCtl+
           '<span class="muted" style="align-self:center;font-size:12px">Preview only — this no longer marks the PO received. Use “Mark goods received” when stock physically arrives.</span>'+
         '</div>';
+        if(po.workflowState==='received_awaiting_weight_submission') h+='<div class="banner info"><b>Next:</b> verify quantities and weights, save them, then <button class="btn sm" id="submitWeightsBtn">Submit weights for approval</button></div>';
+        if(po.workflowState==='awaiting_weight_approval') h+='<div class="banner info"><b>Weight approval awaited.</b>'+(isAdminOrOwnerUser()?' <button class="btn sm" id="approveWeightsBtn">Approve weights</button> <button class="btn ghost sm" id="returnWeightsBtn">Request changes</button>':'')+'</div>';
+        if(po.workflowState==='awaiting_final_landed_cost') h+='<div class="banner info"><b>Weight approved.</b> The Owner must confirm final landed cost.'+(isOwnerUser()?' <button class="btn sm" id="confirmLandedBtn">Copy automatic costs to final</button> <button class="btn ghost sm" id="manualLandedBtn">Enter final costs manually</button>':'')+'</div>';
+        if(po.workflowState==='awaiting_image_references') h+='<div class="banner info"><b>Next:</b> upload front, back and detail references for every new product, confirm the audience, then <button class="btn sm" id="submitImageRefsBtn">Submit references for Codex creation</button></div>';
+        if(['awaiting_image_creation','image_creation_in_progress'].indexOf(po.workflowState)>=0) h+='<div class="banner info"><b>Owner notified.</b> '+(isOwnerUser()?'Open Listing images &amp; SEO and prepare each Codex batch.':'The Owner is preparing the images through Codex. You will be notified when drafts return.')+'</div>';
+        if(po.workflowState==='image_correction_required') h+='<div class="banner warn"><b>Codex correction requested.</b> '+esc((po.workflow&&po.workflow.imageCreationSubmission&&po.workflow.imageCreationSubmission.note)||'The Owner must return a corrected image batch.')+'</div>';
+        if(po.workflowState==='images_ready_for_review') h+='<div class="banner info"><b>Codex drafts returned.</b> Inspect every image and listing field. Reject anything incorrect; when everything is complete, <button class="btn sm" id="submitImagesApprovalBtn">Submit images for final approval</button></div>';
+        if(po.workflowState==='awaiting_image_approval') h+='<div class="banner info"><b>Final image approval awaited.</b> Admin must inspect and approve the complete PO.</div>';
       }
       h+='</div></details>';
       h+='</div>';
       // AI STUDIO — available at every non-posted stage (incl. ADVANCE) so listing
       // photos + SEO are prepared during the shipping lead time, not at receive.
-      if(me.canManage && !posted){
+      var studioAllowed=!workflowV2||['awaiting_image_creation','image_creation_in_progress','images_ready_for_review','image_correction_required','awaiting_image_approval','ready_for_shopify'].indexOf(po.workflowState)>=0;
+      if(me.canManage && !posted && studioAllowed){
         h+='<section class="panel"><h2>Product images</h2><p>Original purchase photos are already attached. Create and review the same five views used in Image Review, with comments under each photo.</p><a class="btn" target="_blank" rel="noopener" href="/purchase-image-review.html?poId='+encodeURIComponent(po.id)+'">Review &amp; create purchase images</a><p class="muted">Approved images refresh here automatically. Review SEO and continue normal posting as before. No separate photo upload or paid image generation is required for the Codex queue.</p></section>';
-        h+='<details class="panel po-fold" id="studioPanel"><summary>Earlier studio &amp; SEO <span class="po-fold-summary">Saved drafts, optional paid generation and listing copy</span></summary><div class="po-fold-body"><h2 style="margin-top:0">Listing images &amp; copy — new products</h2>'+
-           '<p class="sub">Work product by product: confirm its audience and presets, generate its images, generate its SEO names, review, then approve the product. No back view is invented without a real back photo.</p>'+
-           (canStartPaidImages()?'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button type="button" class="btn" id="generatePoImagesBtn">Generate images for complete PO</button><button type="button" class="btn ghost" id="generatePoSeoBtn">Generate SEO for complete PO</button><button type="button" class="btn ghost" id="approvePoBtn">Approve complete PO</button> <button type="button" class="btn ghost" id="stopPoImagesBtn">Stop all image generation</button><span class="muted">Bulk actions skip completed products and keep every product’s saved rules.</span></div><div class="muted" id="poGenerationStatus" style="margin-bottom:8px"></div><div class="muted" id="poApprovalStatus" role="status" style="margin-bottom:8px"></div>':'')+
+        h+='<details class="panel po-fold" id="studioPanel"><summary>Earlier studio &amp; SEO <span class="po-fold-summary">Saved drafts and listing copy</span></summary><div class="po-fold-body"><h2 style="margin-top:0">Listing images &amp; copy — new products</h2>'+
+           '<p class="sub">Work product by product: confirm its audience and presets, generate its images, generate its SEO names, review, then approve the product. Bulk actions skip completed products and keep every product’s saved rules. No back view is invented without a real back photo.</p>'+
+           ((canStartPaidImages()||(canReviewHeldImage()&&(!workflowV2||po.workflowState==='awaiting_image_approval')))?'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">'+(canStartPaidImages()?'<button type="button" class="btn" id="generatePoImagesBtn">Generate images for complete PO</button><button type="button" class="btn ghost" id="generatePoSeoBtn">Generate SEO for complete PO</button><button type="button" class="btn ghost" id="stopPoImagesBtn">Stop all image generation</button>':'')+(canReviewHeldImage()&&(!workflowV2||po.workflowState==='awaiting_image_approval')?'<button type="button" class="btn ghost" id="approvePoBtn">Approve complete PO</button>':'')+'<span class="muted">Owner generates through Codex; Admin reviews and approves.</span></div><div class="muted" id="poGenerationStatus" style="margin-bottom:8px"></div><div class="muted" id="poApprovalStatus" role="status" style="margin-bottom:8px"></div>':'')+
            '<div id="studioHost"><p class="muted">Loading new products…</p></div></div></details>';
       }
       h+='<div id="receiveHost"></div>';
       el('poDetailHost').innerHTML=h;
+      function decidePurchase(decision){
+        var note='';
+        if(decision==='changes_required'){
+          note=prompt('What should be corrected before approval?')||'';
+          if(!note.trim())return;
+        }
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/purchase-approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:decision,note:note})})
+          .then(readJson).then(function(d){if(!d.success)throw new Error(d.error||'Approval failed.');loadPos();openPoId=null;el('poDetailHost').innerHTML='';})
+          .catch(function(error){alert(error.message);});
+      }
+      var approvePurchaseBtn=el('approvePurchaseBtn');if(approvePurchaseBtn)approvePurchaseBtn.onclick=function(){decidePurchase('approve');};
+      var returnPurchaseBtn=el('returnPurchaseBtn');if(returnPurchaseBtn)returnPurchaseBtn.onclick=function(){decidePurchase('changes_required');};
+      function confirmShopifyPosting(decision){var note='';if(decision==='issues'){note=prompt('What is incorrect in Shopify?')||'';if(!note.trim())return;}fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/shopify-confirmation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:decision,note:note})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});}
+      var confirmShopifyBtn=el('confirmShopifyBtn');if(confirmShopifyBtn)confirmShopifyBtn.onclick=function(){confirmShopifyPosting('correct');};
+      var reportShopifyBtn=el('reportShopifyBtn');if(reportShopifyBtn)reportShopifyBtn.onclick=function(){confirmShopifyPosting('issues');};
+      var submitWeightsBtn=el('submitWeightsBtn');if(submitWeightsBtn)submitWeightsBtn.onclick=function(){
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/weight-submission',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});
+      };
+      function decideWeights(decision){var note='';if(decision==='changes_required'){note=prompt('What should be corrected in the weights?')||'';if(!note.trim())return;}fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/weight-approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:decision,note:note})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});}
+      var approveWeightsBtn=el('approveWeightsBtn');if(approveWeightsBtn)approveWeightsBtn.onclick=function(){decideWeights('approve');};
+      var returnWeightsBtn=el('returnWeightsBtn');if(returnWeightsBtn)returnWeightsBtn.onclick=function(){decideWeights('changes_required');};
+      var confirmLandedBtn=el('confirmLandedBtn');if(confirmLandedBtn)confirmLandedBtn.onclick=function(){
+        var extra=prompt('Additional logistics charge in CNY for this PO (divided across received pieces):',po.additionalLogisticsYuan||0);if(extra===null)return;
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/final-landed-cost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({additionalLogisticsYuan:extra,copyAutomatic:true})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});
+      };
+      var manualLandedBtn=el('manualLandedBtn');if(manualLandedBtn)manualLandedBtn.onclick=function(){
+        var extra=prompt('Additional logistics charge in CNY for this PO (divided across received pieces):',po.additionalLogisticsYuan||0);if(extra===null)return;
+        var costs={};for(var ci=0;ci<(po.lines||[]).length;ci++){var line=po.lines[ci];if(!(Number(line.qty)>0))continue;var value=prompt('Final landed cost per piece for '+(line.sku||line.designName||('line '+(ci+1)))+':',line.finalLandedCost||'');if(value===null)return;if(!(Number(value)>0)){alert('Enter a positive final landed cost for every received SKU.');return;}costs[line.sku]=value;}
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/final-landed-cost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({additionalLogisticsYuan:extra,costs:costs,copyAutomatic:false})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});
+      };
+      var submitImageRefsBtn=el('submitImageRefsBtn');if(submitImageRefsBtn)submitImageRefsBtn.onclick=function(){
+        submitImageRefsBtn.disabled=true;
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/image-creation-submission',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){submitImageRefsBtn.disabled=false;alert(e.message);});
+      };
+      var submitImagesApprovalBtn=el('submitImagesApprovalBtn');if(submitImagesApprovalBtn)submitImagesApprovalBtn.onclick=function(){
+        submitImagesApprovalBtn.disabled=true;
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/image-approval-submission',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){submitImagesApprovalBtn.disabled=false;alert(e.message);});
+      };
       var resumeBtn=el('resumePostingBtn'); if(resumeBtn)resumeBtn.onclick=function(){
         resumeBtn.disabled=true; var status=el('resumePostingStatus'); status.textContent='Checking Shopify…';
         fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/resume-posting',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(readJson).then(function(d){
@@ -2107,6 +2237,9 @@
         Array.prototype.forEach.call(el('poDetailHost').querySelectorAll('[data-lineback]'),function(inp){
           inp.onchange=function(){ uploadLineBackPhoto(po.id, inp.getAttribute('data-gk'), inp.files&&inp.files[0]); };
         });
+        Array.prototype.forEach.call(el('poDetailHost').querySelectorAll('[data-linedetail]'),function(inp){
+          inp.onchange=function(){ uploadLineDetailPhoto(po.id, inp.getAttribute('data-gk'), inp.files&&inp.files[0]); };
+        });
         // live total-weight + per-line weight as the user types. A design/article
         // has one per-piece weight, so entering it once fills every colour/size.
         function auditArticleKey(index){
@@ -2143,7 +2276,7 @@
         // ── edit (full form) / delete PO ──
         el('editPoBtn').onclick=function(){ editPoFull(currentPo); };
         el('delPoBtn').onclick=function(){
-          if(!confirm('Delete '+po.id+' permanently? This removes all its lines and SKUs. (Nothing on Shopify is affected.)')) return;
+          if(!confirm('Cancel '+po.id+'? Its invoice, products, SKUs and complete audit history will be preserved.')) return;
           fetch('/api/procurement/pos/'+encodeURIComponent(po.id),{method:'DELETE'}).then(r=>r.json()).then(function(d){
             if(!d.success){ alert(d.error||'Could not delete'); return; }
             el('poDetailHost').innerHTML='<div class="banner ok">'+esc(po.id)+' deleted.</div>'; loadPos();
@@ -2258,6 +2391,15 @@
           });
       }).catch(function(e){ alert(e.message); });
     }
+    function uploadLineDetailPhoto(id, groupKey, file){
+      if(!file||!groupKey) return;
+      var fd=new FormData(); fd.append('photo',file);
+      fetch('/api/procurement/photo',{method:'POST',body:fd}).then(readJson).then(function(u){
+        if(!u.success)throw new Error(u.error||'Upload failed.');
+        return fetch('/api/procurement/pos/'+encodeURIComponent(id)+'/detail-ref',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({groupKey:groupKey,url:u.url})}).then(readJson);
+      }).then(function(r){if(!r.success)throw new Error(r.error||'Could not attach detail photo.');openPoId=null;openPo(id);})
+        .catch(function(e){alert(e.message);});
+    }
 
     function renderReceive(d, id){
       var india=d.origin==='india';
@@ -2265,12 +2407,13 @@
       var h='<div class="panel"><h2 style="margin-top:0">Final landed cost</h2>'+
         (india?'<p class="sub" style="margin:0 2px 8px">India PO — landed = ₹ unit cost + transport share (₹'+(Number(d.transportTotal)||0).toLocaleString('en-IN')+' ÷ '+((d.lines||[]).reduce(function(s,l){return s+(Number(l.qty)||0);},0)||0)+' pcs = '+money(d.transportPerPc)+'/pc).</p>':'')+
         '<p class="sub" style="margin:0 0 8px">The highest calculated MRP among received variants is the default for every colour and size of the same design. Edit any selling price to override it, or clear it to restore the automatic price, then Save selling prices. The saved amount is sent to Shopify.</p>'+
-        '<table><thead><tr><th>Design</th><th>SKU</th><th>Product / Colour / Size</th><th class="money">'+(india?'₹/pc':'¥/pc')+'</th><th class="money">'+(india?'Transport':'Freight')+'</th><th class="money">Landed</th><th class="money">Calculated MRP</th><th class="money">Selling price</th><th>Qty</th></tr></thead><tbody>';
+        '<table><thead><tr><th>Design</th><th>SKU</th><th>Product / Colour / Size</th><th class="money">'+(india?'₹/pc':'¥/pc')+'</th><th class="money">'+(india?'Transport':'Freight')+'</th><th class="money">Landed</th><th class="money">Calculated MRP</th><th class="money">Selling price</th><th class="money">Compare-at</th><th>Qty</th></tr></thead><tbody>';
       (d.lines||[]).forEach(function(l,lineIndex){
         h+='<tr><td>'+esc(l.designName||'—')+(l.designCode?(' <span class="muted mono" style="font-size:11px">'+esc(l.designCode)+'</span>'):'')+'</td>'+
           '<td class="mono">'+esc(l.sku||'—')+'</td><td>'+esc(l.productType)+' · '+esc(l.colour)+' · '+esc(l.sizeLabel)+'</td>'+
           '<td class="money">'+unit(l.perPcsYuan)+'</td><td class="money">'+money(l.freightPerPc)+'</td><td class="money">'+money(l.landed)+'</td><td class="money">'+money(l.calculatedMrp||l.suggestedMrp)+'</td>'+
-          '<td class="money"><input type="number" min="1" step="1" data-selling-price data-selling-sku="'+esc(l.sku)+'" value="'+esc(l.suggestedMrp)+'" style="width:105px;text-align:right" aria-label="Selling price for '+esc(l.sku||l.designName||('line '+(lineIndex+1)))+'">'+(l.mrpOverridden?'<div class="muted" style="font-size:10px">Manual</div>':'')+'</td><td>'+esc(l.qty)+'</td></tr>';
+          '<td class="money"><input type="number" min="1" step="1" data-selling-price data-selling-sku="'+esc(l.sku)+'" value="'+esc(l.suggestedMrp)+'" style="width:105px;text-align:right" aria-label="Selling price for '+esc(l.sku||l.designName||('line '+(lineIndex+1)))+'">'+(l.mrpOverridden?'<div class="muted" style="font-size:10px">Manual</div>':'')+'</td>'+
+          '<td class="money"><input type="number" min="1" step="1" data-compare-price data-compare-sku="'+esc(l.sku)+'" value="'+esc(l.compareAtPrice||((Number(l.suggestedMrp)||0)+500))+'" style="width:105px;text-align:right" aria-label="Compare-at price for '+esc(l.sku||l.designName||('line '+(lineIndex+1)))+'"><div class="muted" style="font-size:10px">default +₹500</div></td><td>'+esc(l.qty)+'</td></tr>';
       });
       h+='</tbody></table><div style="margin-top:10px"><button type="button" class="btn ghost" id="saveSellingPricesBtn">Save selling prices</button><span class="muted" id="sellingPriceStatus" style="margin-left:8px"></span></div></div>';
 
@@ -2285,8 +2428,8 @@
           d.existingAdds.forEach(function(e){ h+='<tr><td class="mono">'+esc(e.sku)+'</td><td>+'+e.qty+'</td><td class="money">'+money(e.landed)+'</td></tr>'; });
           h+='</tbody></table></div>';
         }
-        h+='<div class="panel" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">'+
-          '<div class="muted" style="font-size:12.5px" id="studioNote">New products are created as <b>draft</b> with their approved photos; stock lands at the <b>warehouse</b>. This writes to the live Shopify store.</div>'+
+        if(isOwnerUser()) h+='<div class="panel" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">'+
+          '<div><label style="font-size:12px;font-weight:700">Shopify visibility <select id="shopifyPostingMode" style="margin-left:6px"><option value="draft">Draft</option><option value="pos">POS only</option><option value="online">POS + Online Store</option></select></label><div class="muted" style="font-size:12.5px;margin-top:5px" id="studioNote">Group, gender and category are added as collection tags automatically. Stock lands at the saved warehouse.</div></div>'+
           '<button class="btn warn" id="postBtn">✓ Approve &amp; post to Shopify</button></div>';
       } else {
         h+='<div class="banner ok">Purchase received and saved. No separate admin approval is required.</div>';
@@ -2296,15 +2439,15 @@
       if(me.canManage){
         receiveId=id;
         var priceBtn=el('saveSellingPricesBtn');if(priceBtn)priceBtn.onclick=function(){
-          var prices={};Array.prototype.forEach.call(el('receiveHost').querySelectorAll('[data-selling-price]'),function(input){prices[input.getAttribute('data-selling-sku')]=input.value;});
+          var prices={},comparePrices={};Array.prototype.forEach.call(el('receiveHost').querySelectorAll('[data-selling-price]'),function(input){prices[input.getAttribute('data-selling-sku')]=input.value;});Array.prototype.forEach.call(el('receiveHost').querySelectorAll('[data-compare-price]'),function(input){comparePrices[input.getAttribute('data-compare-sku')]=input.value;});
           priceBtn.disabled=true;var priceStatus=el('sellingPriceStatus');priceStatus.textContent='Saving…';
-          fetch('/api/procurement/pos/'+encodeURIComponent(id)+'/selling-prices',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({prices:prices})}).then(readJson).then(function(result){
+          fetch('/api/procurement/pos/'+encodeURIComponent(id)+'/selling-prices',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({prices:prices,comparePrices:comparePrices})}).then(readJson).then(function(result){
             if(!result.success)throw new Error(result.error||'Could not save selling prices.');priceStatus.textContent='Saved. Shopify will use these prices.';priceBtn.disabled=false;computeReceive(id);
           }).catch(function(error){priceBtn.disabled=false;priceStatus.textContent=error.message;});
         };
         // Studio state was already prepared in the PO detail (initStudioFor) and
         // persists in module-level `studio`; here we just gate the post button.
-        el('postBtn').onclick=function(){ postToShopify(id); };
+        if(el('postBtn'))el('postBtn').onclick=function(){ postToShopify(id); };
         refreshPostGate();
       }
     }
@@ -2658,11 +2801,13 @@
         return error.type+': '+error.error+(api.requestId?' · Request ID: '+api.requestId:'')+(moderation.stage?' · Moderation stage: '+moderation.stage:'')+((moderation.categories||[]).length?' · Provider categories: '+moderation.categories.join(', '):'');
       }).join('; '))+'</details>';
       if(lastAttempt&&(lastAttempt.warnings||[]).length)attemptNote+=' · '+esc(lastAttempt.warnings.join('; '));
+      var codexFlow=!!(lastReceive&&lastReceive.po&&lastReceive.po.workflow&&Number(lastReceive.po.workflow.version)>=2);
+      var codexControls=codexFlow&&isOwnerUser()?'<button type="button" class="btn sm" data-codexbatch>Prepare Codex batch</button><label class="btn ghost sm" style="cursor:pointer">Import Codex image<input type="file" accept="image/*" data-codexreturn style="display:none"></label><label class="btn ghost sm" style="cursor:pointer">Import Codex SEO<input type="file" accept="application/json,.json" data-codexseo style="display:none"></label>':'';
       var head='<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'+
         '<div style="display:flex;align-items:center;gap:10px">'+thumb+
         '<div><b>'+esc(np.designName||np.designCode||'Product '+(i+1))+'</b> <span class="muted">— '+esc(np.productType)+' · '+esc(np.colour)+'</span><div class="muted" style="font-size:12px;margin-top:2px"><b>SKU:</b> '+esc(productSkus.join(', ')||'Not assigned')+'</div>'+
         (np.ambiguous?' <span class="pill err">no vendor code</span>':'')+'</div></div>'+
-        '<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn ghost sm" data-preview-prompts>View image prompts (free)</button>'+(canStartPaidImages()?'<button type="button" class="btn sm" data-openai-pilot="'+i+'"'+(openaiPilotConfig&&!openaiPilotConfig.configured?' disabled title="Set OPENAI_API_KEY in Railway first"':'')+'>'+((missing.images||[]).length?'Generate product images (paid)':'Images generated — review below')+'</button> '+(existingPaidViews.length?'<button type="button" class="btn ghost sm" data-regen-product="'+i+'"'+(openaiPilotConfig&&!openaiPilotConfig.configured?' disabled':'')+'>Regenerate product images</button> ':''):'')+(hasPaidAttempt?'<button type="button" class="btn ghost sm" data-check-generation>Check generation progress (free)</button>':'')+'<button type="button" class="btn ghost sm" data-discard-product style="color:#b42318;border-color:#fca5a5">Did not arrive — remove from posting</button></div></div>'+
+        '<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn ghost sm" data-preview-prompts>View image prompts (free)</button>'+codexControls+(canStartPaidImages()?'<button type="button" class="btn sm" data-openai-pilot="'+i+'"'+(openaiPilotConfig&&!openaiPilotConfig.configured?' disabled title="Set OPENAI_API_KEY in Railway first"':'')+'>'+((missing.images||[]).length?'Generate product images (paid)':'Images generated — review below')+'</button> '+(existingPaidViews.length?'<button type="button" class="btn ghost sm" data-regen-product="'+i+'"'+(openaiPilotConfig&&!openaiPilotConfig.configured?' disabled':'')+'>Regenerate product images</button> ':''):'')+(hasPaidAttempt?'<button type="button" class="btn ghost sm" data-check-generation>Check generation progress (free)</button>':'')+'<button type="button" class="btn ghost sm" data-discard-product style="color:#b42318;border-color:#fca5a5">Did not arrive — remove from posting</button></div></div>'+
         '<div data-pilot-message role="status" style="font-size:12px;min-height:18px;margin:6px 0;color:var(--emerald-d)">'+attemptNote+'</div>'+
         '<div data-image-prompts></div>'+
         (hasPaidAttempt&&missingNote?'<div class="muted" style="font-size:11px;margin-bottom:6px">'+esc(missingNote)+'</div>':'');
@@ -2733,7 +2878,7 @@
             '<div style="margin-top:5px"><label class="btn ghost sm" style="cursor:pointer">Upload back photo<input type="file" accept="image/*" data-backup="'+i+'" style="display:none"></label></div>';
         } else {
           empty='<div style="height:120px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px;background:var(--ivory2);border-radius:6px">— not generated —</div>'+
-            '<div style="margin-top:5px"><button class="btn ghost sm" data-regen="'+i+'" data-type="'+t[0]+'">Generate image (paid)</button>'+chg+'</div>';
+            '<div style="margin-top:5px">'+(codexFlow?'<span class="muted" style="font-size:10px">Return this view through the Codex controls above.</span>':'<button class="btn ghost sm" data-regen="'+i+'" data-type="'+t[0]+'">Generate image (paid)</button>')+chg+'</div>';
         }
         if(t[0]==='original') empty='<div style="display:flex;gap:5px;align-items:start;justify-content:center">'+
           '<div style="width:50%"><div class="muted" style="font-size:10px">Front reference</div>'+(np.photoUrl?'<img data-zoom src="'+esc(np.photoUrl)+'" title="Original front · never posted" style="width:100%;height:105px;object-fit:contain;cursor:zoom-in">':'<div class="muted">Add front in purchase lines</div>')+'</div>'+
@@ -2746,7 +2891,7 @@
           var frontImage=frontType&&byType[frontType];
           var frontReady=!frontType||(frontImage&&frontImage.url&&(frontImage.qa&&['pass','manual-reviewed'].indexOf(frontImage.qa.status)>=0));
           empty='<div class="muted" style="padding:16px 4px;font-size:12px">'+
-            (viewError?'<b>Previous attempt did not complete this view</b><br>'+esc(viewError.error):!frontReady?'Matching front view must pass its visual check first.':'Not generated yet. Use Generate missing drafts (paid).')+'</div>';
+            (viewError?'<b>Previous attempt did not complete this view</b><br>'+esc(viewError.error):!frontReady?'Matching front view must pass its visual check first.':codexFlow?'Not generated yet. Return this view through Codex.':'Not generated yet. Use Generate missing drafts (paid).')+'</div>';
         }
         grid+='<div style="border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center">'+
           '<div class="muted" style="font-size:11px;margin-bottom:4px">'+esc(t[1])+'</div>'+
@@ -2784,14 +2929,14 @@
               '<div style="font-size:10px;color:#92400e;margin:5px 0">'+esc(reason)+'</div>'+
               '<div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn sm" data-accept-held data-held-type="'+esc(image.type||'')+'" data-held-url="'+esc(image.url)+'">Use saved image</button>'+
               '<button class="btn ghost sm" data-reject-image data-image-type="'+esc(image.type||'')+'" data-image-url="'+esc(image.url)+'" style="color:#b42318">Reject image</button>'+
-              '<button class="btn ghost sm" data-regen-held data-type="'+esc(image.type||'')+'">Regenerate this view</button>'+
+              (codexFlow?'':'<button class="btn ghost sm" data-regen-held data-type="'+esc(image.type||'')+'">Regenerate this view</button>')+
               '<a class="btn ghost sm" href="'+esc(image.url)+'" download title="Download full-size held photo">⬇</a></div></div>';
           }).join('')+'</div></div>';
       }
       var seo=studio.seo[np.key];
       var seoBlock;
       if(!seo){
-        seoBlock='<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)"><button class="btn sm" data-genseo="'+i+'">Generate SEO names (paid)</button> <span class="muted" style="font-size:12px">Generate this after reviewing the product images.</span></div>';
+        seoBlock='<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">'+(codexFlow?'<span class="muted" style="font-size:12px">Import the Codex SEO JSON after reviewing the product images.</span>':'<button class="btn sm" data-genseo="'+i+'">Generate SEO names (paid)</button> <span class="muted" style="font-size:12px">Generate this after reviewing the product images.</span>')+'</div>';
       } else {
         var g=seo.editDraft||seo.seo||{};
         seoBlock='<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">'+
@@ -2805,7 +2950,7 @@
           '</div>'+
           '<div style="display:flex;gap:8px;align-items:center;margin-top:8px">'+
           '<button class="btn sm" data-saveseo="'+i+'">Save SEO edits</button>'+
-          '<button class="btn ghost sm" data-genseo="'+i+'">Regenerate SEO names (paid)</button>'+
+          (codexFlow?'':'<button class="btn ghost sm" data-genseo="'+i+'">Regenerate SEO names (paid)</button>')+
           '<button class="btn sm" data-approve-product="'+i+'" style="margin-left:auto">Approve images + SEO</button>'+
           '<span class="muted" data-seonote="'+i+'" style="font-size:12px">'+esc(seo.savedMessage||'')+'</span></div></div>';
       }
@@ -2923,7 +3068,7 @@
       var note=el('studioNote');
       if(note) note.innerHTML = pend>0
         ? '<span style="color:#b42318">'+pend+' product(s) still need all required approved views and approved SEO before posting.</span>'
-        : 'All products have approved photos + SEO. Posting creates <b>draft</b> products with their images and lands stock at the <b>warehouse</b>.';
+        : 'All products have approved photos + SEO. Choose Draft, POS only, or POS + Online Store, then post to Shopify.';
     }
     function wireStudioCard(np,i){
       var host=el('scard'+i); if(!host) return;
@@ -3184,6 +3329,8 @@
     // irreversible live-Shopify commit — approved images, names, sizes & MRP.
     function showPostPreview(id){
       var data=collectApproved(), nps=data.newProducts||[], adds=data.existingAdds||[];
+      var postingMode=(el('shopifyPostingMode')&&el('shopifyPostingMode').value)||'draft';
+      var postingLabel=postingMode==='online'?'POS + Online Store':postingMode==='pos'?'POS only':'Draft';
       var body='';
       nps.forEach(function(p){
         var seo=p.seo||{};
@@ -3209,7 +3356,7 @@
       }
       var ov=document.createElement('div'); ov.id='postPreview';
       ov.innerHTML='<div class="ppbox">'+
-        '<div class="pphead"><b>Final preview — '+esc(id)+'</b><span class="muted" style="font-size:12px">Creates '+nps.length+' new <b>draft</b> product(s)'+(adds.length?(' · adds stock to '+adds.length+' existing'):'')+' on the LIVE Shopify store.</span></div>'+
+        '<div class="pphead"><b>Final preview — '+esc(id)+'</b><span class="muted" style="font-size:12px">Creates '+nps.length+' new product(s) as <b>'+esc(postingLabel)+'</b>'+(adds.length?(' · adds stock to '+adds.length+' existing'):'')+' on the LIVE Shopify store.</span></div>'+
         '<div class="ppbody">'+(body||'<p class="muted">Nothing to post.</p>')+'</div>'+
         '<div class="ppfoot"><button class="btn ghost" id="ppCancel">Cancel</button><button class="btn warn" id="ppConfirm">✓ Confirm &amp; post to Shopify</button></div>'+
       '</div>';
@@ -3217,23 +3364,24 @@
       function close(){ if(ov.parentNode) ov.parentNode.removeChild(ov); }
       el('ppCancel').onclick=close;
       ov.onclick=function(e){ if(e.target===ov) close(); };
-      el('ppConfirm').onclick=function(){ close(); doPost(id); };
+      el('ppConfirm').onclick=function(){ close(); doPost(id,postingMode); };
     }
     function postToShopify(id){
       if(productApprovalRun||(lastReceive.newProducts||[]).some(function(np){return !studioReadyFor(np);})){alert('Wait for approval to finish and approve every product’s current images and SEO before posting.');return;}
       if(!el('warehouse').value){ alert('Choose and Save a warehouse location first (tab ①).'); return; }
       showPostPreview(id);
     }
-    function doPost(id){
+    function doPost(id,postingMode){
       if(id!==receiveId||productApprovalRun||(lastReceive.newProducts||[]).some(function(np){return !studioReadyFor(np);})){alert('The PO or its approval changed. Reopen the posting preview after approving the current images and SEO.');return;}
       var btn=el('postBtn'); btn.disabled=true; btn.textContent='Posting…';
-      var payload=collectApproved(); payload.approve=true; payload.poId=id; payload.warehouseLocationId=el('warehouse').value;
+      var payload=collectApproved(); payload.approve=true; payload.poId=id; payload.warehouseLocationId=el('warehouse').value;payload.postingMode=postingMode||'draft';
       fetch('/api/procurement/commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
         .then(r=>r.json()).then(function(d){
           btn.disabled=false; btn.textContent='✓ Approve & post to Shopify';
           if(!d.success){ el('postResult').innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
           var r=d.results;
           var out='<div class="banner ok">Posted — '+esc(d.poId)+'. Created '+r.created.length+' product(s), adjusted '+r.adjusted.length+' variant(s).'+(r.errors.length?(' '+r.errors.length+' error(s).'):'')+'</div>';
+          var links=(r.created||[]).filter(function(item){return item.handle;}).slice(0,5).map(function(item){return '<a target="_blank" rel="noopener" href="https://sanki.online/products/'+esc(item.handle)+'">'+esc(item.title||item.handle)+'</a>';});if(links.length)out+='<div class="banner info"><b>Check Shopify samples:</b> '+links.join(' · ')+'<br>Reopen this PO and click <b>Posted correctly</b> after checking.</div>';
           if(r.errors.length){ out+='<div class="banner err">'+r.errors.map(function(e){return esc((e.kind||'')+' '+(e.sku||e.product||'')+': '+e.error);}).join('<br>')+'</div>'; }
           el('postResult').innerHTML=out;
           loadPos();
