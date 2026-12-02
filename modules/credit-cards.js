@@ -252,6 +252,40 @@ router.post('/api/expenses/credit-cards/statements/:id/discard-review',(req,res)
     res.json({success:true,statement:statementView(s,next,req)});
   }catch(error){res.status(error.status||409).json({success:false,error:error.message||'The saved review could not be discarded safely. No records were changed.'});}
 });
+router.post('/api/expenses/credit-cards/statements/:id/discard-preview',(req,res)=>{
+  let quarantined='',originalFile='';
+  try{
+    const body=req.body||{},policy=expenseModule.sourceCorrectionPolicy;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['reviewRevision','reason'].includes(key)))return res.status(400).json({success:false,error:'Supply only the exact review revision and discard reason.'});
+    const reason=typeof body.reason==='string'?body.reason.trim():'';
+    if(reason.length<10||reason.length>2000)return res.status(400).json({success:false,error:'Explain why this entire preview is being discarded in 10 to 2,000 characters.'});
+    if(!req.user||typeof req.user.username!=='string'||!req.user.username.trim())return res.status(403).json({success:false,error:'A verified signed-in reviewer is required. No preview was discarded.'});
+    if(!policy||typeof policy.read!=='function')throw new Error('The accounting protection service is unavailable. No preview was discarded.');
+    const snapshot=policy.read(),s=snapshot.cards,st=s&&s.statements&&s.statements[req.params.id],c=st&&s.cards&&s.cards[st.cardId];
+    if(!st||!c||!allowed(req)||!visibleCard(req,c))return res.status(403).json({success:false,error:'This card preview is unavailable or inaccessible.'});
+    if(!reviewRevisionMatches(st,body))return res.status(409).json({success:false,error:'This statement preview changed or its revision is missing. Refresh before discarding it.'});
+    const external=Object.fromEntries(Object.entries(snapshot.external||{}).filter(([file])=>!/(?:^|[\\/])credit-cards\.json$/i.test(file)));
+    assertDiscardReview(s,st,c,snapshot.store,req,external);
+    const storedName=String(st.storedName||'');
+    if(storedName&&path.basename(storedName)!==storedName)throw new Error('The stored statement file identity is invalid. No preview was discarded.');
+    const sharedFile=!!storedName&&Object.values(s.statements).some(other=>other&&other.id!==st.id&&other.storedName===storedName);
+    originalFile=storedName&&!sharedFile?path.join(FILE_DIR,storedName):'';
+    const filePresent=!!originalFile&&fs.existsSync(originalFile);
+    const current=policy.read();
+    if(current.raw!==snapshot.raw||current.cardRaw!==snapshot.cardRaw||JSON.stringify(current.externalRaw)!==JSON.stringify(snapshot.externalRaw))return res.status(409).json({success:false,error:'The preview or its accounting protection evidence changed. Refresh and review the discard again.'});
+    if(filePresent){quarantined=originalFile+'.discarding-'+crypto.randomBytes(8).toString('hex');fs.renameSync(originalFile,quarantined);}
+    const before={id:st.id,cardId:st.cardId,kind:st.kind,status:st.status,reviewRevision:num(st.reviewRevision),originalName:st.originalName||'',storedName,fileHash:st.fileHash||'',mimeType:st.mimeType||'',uploadedAt:st.uploadedAt||'',uploadedBy:st.uploadedBy||'',periodFrom:st.periodFrom||'',periodTo:st.periodTo||'',rowCount:Array.isArray(st.rows)?st.rows.length:0,summary:st.summary||{}};
+    delete s.statements[st.id];
+    audit(s,req,'STATEMENT_PREVIEW_DISCARDED',st.id,{reason,before,after:null,storedFileRemoved:filePresent&&!sharedFile,storedFileShared:sharedFile,reviewRevision:num(st.reviewRevision)});
+    try{bankAuthorityTransaction.commit(DATA_DIR,[{fileName:'expenses.json',before:snapshot.raw,after:snapshot.raw},{fileName:'credit-cards.json',before:snapshot.cardRaw,after:JSON.stringify(s)}]);}
+    catch(error){if(quarantined&&fs.existsSync(quarantined))fs.renameSync(quarantined,originalFile);quarantined='';throw error;}
+    if(quarantined){try{fs.unlinkSync(quarantined);}catch{}quarantined='';}
+    res.json({success:true,discardedPreview:{id:st.id,cardId:st.cardId,reviewRevision:num(st.reviewRevision),fileRemoved:filePresent&&!sharedFile}});
+  }catch(error){
+    if(quarantined&&originalFile&&fs.existsSync(quarantined)&&!fs.existsSync(originalFile))try{fs.renameSync(quarantined,originalFile);}catch{}
+    res.status(error.status||409).json({success:false,error:error.message||'The entire preview could not be discarded safely. No records were changed.'});
+  }
+});
 for(const operation of ['archive','restore'])router.post('/api/expenses/credit-cards/statements/:id/'+operation+'-review',(req,res)=>{
   try{
     const body=req.body||{},policy=expenseModule.sourceCorrectionPolicy;

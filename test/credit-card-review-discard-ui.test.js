@@ -76,9 +76,20 @@ test('double clicks during discard submit only one mutation', async () => {
   h.finish({ success: true, statement: { ...h.statement, reviewRevision: 5 } }); await first;
   assert.equal(h.rendered, 1); assert.equal(h.ctx.ccReviewSubmitting, false);
 });
+test('discard entire preview is explicit, revision-bound and clears the removed period from the open review', async () => {
+  const h = harness({ response: { success: true, discardedPreview: { id: 'CCS-SYNTHETIC', cardId: 'CARD-SYNTHETIC', reviewRevision: 4, fileRemoved: true } } });
+  await h.ctx.discardCreditCardPreview(h.statement.id);
+  assert.equal(h.prompts.length, 1); assert.match(h.prompts[0], /entire preview/);
+  assert.equal(h.confirmations.length, 1); assert.match(h.confirmations[0], /Permanently discard the entire unfinished preview/);
+  assert.match(h.confirmations[0], /Finalized statements, ledger postings, bank reconciliations and other periods will not be changed/);
+  assert.equal(h.calls.length, 1); assert.match(h.calls[0].url, /\/CCS-SYNTHETIC\/discard-preview$/);
+  assert.deepEqual(JSON.parse(h.calls[0].request.body), { reviewRevision: 4, reason: 'Restart this synthetic draft review' });
+  assert.equal(h.ctx.ccReviewId, ''); assert.equal(h.rendered, 1); assert.deepEqual(h.busy, [true, false]);
+  assert.match(h.messages.at(-1).message, /upload the next period now/);
+});
 test('review actions preserve manual save and explicit finalization without autosave or apply-matching button', () => {
   const render = html.slice(html.indexOf('    function renderCreditCardReview('), html.indexOf('    window.editCreditCard='));
-  assert.match(render, /Discard saved review/); assert.match(render, /Save review/); assert.match(render, /Finalize and post to ledgers/);
+  assert.match(render, /Discard saved review/); assert.match(render, /Discard entire preview/); assert.match(render, /Save review/); assert.match(render, /Finalize and post to ledgers/);
   assert.match(render, /st\.canDiscardReview===false\?' disabled'/);
   assert.match(render, /esc\(st\.discardReviewBlockedReason/);
   assert.match(render, /fills untouched matching entries once in this statement/);
@@ -86,4 +97,6 @@ test('review actions preserve manual save and explicit finalization without auto
   assert.doesNotMatch(render, /Apply.*matching|Autosave|auto-save/i);
   assert.match(html, /CreditCardReview\.bindStatement\(reviewNodes,review,\{isBusy:function\(\)\{return ccReviewSubmitting\|\|ccCandidateRefreshBusy\(\);\},markDirty:markReviewDirty\}\)/);
   assert.match(html, /el\('cc_discard_review'\)\.onclick=function\(\)\{discardCreditCardReview\(review\.id\);\}/);
+  assert.match(html, /el\('cc_discard_preview'\)\.onclick=function\(\)\{discardCreditCardPreview\(review\.id\);\}/);
+  assert.match(html, /\/discard-preview/);
 });

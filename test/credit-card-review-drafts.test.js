@@ -16,6 +16,7 @@ test.after(() => fs.rmSync(temp, { recursive: true, force: true }));
 const cardsFile = path.join(temp, 'credit-cards.json'), expensesFile = path.join(temp, 'expenses.json');
 const reviewPath = '/api/expenses/credit-cards/statements/:id/review';
 const discardPath = '/api/expenses/credit-cards/statements/:id/discard-review';
+const discardPreviewPath = '/api/expenses/credit-cards/statements/:id/discard-preview';
 const owner = { username: 'review-tester', role: 'owner', roles: ['owner'] };
 const reason = 'Discard mistaken draft classifications and review the retained original statement again.';
 function invoke(routePath, { body = {}, id = 'CCS-TEST', user = owner } = {}) {
@@ -40,6 +41,7 @@ function fixture() {
   return { cards, expenses, statement, card };
 }
 function discard(options = {}) { return invoke(discardPath, { body: { reviewRevision: 3, reason }, ...options }); }
+function discardPreview(options = {}) { return invoke(discardPreviewPath, { body: { reviewRevision: 3, reason: 'This period is already finalized from its correct statement; remove only this duplicate preview.' }, ...options }); }
 function savedReview(fields = {}, options = {}) { return invoke(reviewPath, { body: { reviewRevision: 3, rows: [{ id: 'CCR-A', classification: 'expense', type: 'marketing', category: 'IG Meta', nature: 'SANKI', channel: 'Both', ...fields }] }, ...options }); }
 function rejected(change, pattern, options = {}) {
   const current = fixture(); change(current); write(cardsFile, current.cards); write(expensesFile, current.expenses);
@@ -74,6 +76,31 @@ test('discard resets only draft review choices, preserving original evidence, ru
   assert.equal(fs.readFileSync(expensesFile, 'utf8'), oldExpenses);
   assert.deepEqual(fs.readFileSync(path.join(temp, 'credit-card-statements', statement.storedName)), pdf);
   assert.equal(result.body.statement.canDiscardReview, true);
+});
+
+test('discard entire preview removes only a never-finalized pending period and its private upload', () => {
+  const original = fixture(), oldExpenses = fs.readFileSync(expensesFile, 'utf8'), upload = path.join(temp, 'credit-card-statements', original.statement.storedName);
+  const result = discardPreview();
+  assert.equal(result.status, 200, result.body && result.body.error);
+  assert.deepEqual(result.body.discardedPreview, { id: original.statement.id, cardId: original.card.id, reviewRevision: 3, fileRemoved: true });
+  const next = read(cardsFile);
+  assert.equal(next.statements[original.statement.id], undefined);
+  assert.deepEqual(next.statements['CCS-OTHER'], original.cards.statements['CCS-OTHER']);
+  for (const key of ['cards', 'merchantRules', 'payments', 'cardSeq', 'statementSeq', 'paymentSeq']) assert.deepEqual(next[key], original.cards[key], key);
+  assert.equal(fs.readFileSync(expensesFile, 'utf8'), oldExpenses, 'all ledger and reconciliation accounting stays byte-identical');
+  assert.equal(fs.existsSync(upload), false, 'only the discarded preview upload is removed');
+  const audit = next.audit.at(-1);
+  assert.equal(audit.action, 'STATEMENT_PREVIEW_DISCARDED'); assert.equal(audit.subjectId, original.statement.id); assert.equal(audit.by, owner.username);
+  assert.equal(audit.details.before.rowCount, 2); assert.equal(audit.details.after, null); assert.equal(audit.details.storedFileRemoved, true);
+  assert.equal(audit.details.before.rows, undefined, 'discard audit retains provenance without retaining the removed draft rows');
+});
+
+test('discard entire preview refuses finalized history and preserves its file and stores byte-for-byte', () => {
+  const current = fixture(); current.statement.status = 'finalized'; current.statement.finalizedAt = '2026-10-22T10:00:00Z'; current.statement.finalizedBy = owner.username;
+  write(cardsFile, current.cards); const before = snapshot(), upload = path.join(temp, 'credit-card-statements', current.statement.storedName), fileBefore = fs.readFileSync(upload);
+  const result = discardPreview();
+  assert.equal(result.status, 409); assert.match(result.body.error, /never-finalized|Finalized/i);
+  assert.deepEqual(snapshot(), before); assert.deepEqual(fs.readFileSync(upload), fileBefore);
 });
 
 for (const [name, body] of [['omitted revision', { reason }], ['stale revision', { reason, reviewRevision: 2 }], ['string revision', { reason, reviewRevision: '3' }], ['negative revision', { reason, reviewRevision: -1 }], ['missing reason', { reviewRevision: 3 }], ['short reason', { reviewRevision: 3, reason: 'x' }], ['oversized reason', { reviewRevision: 3, reason: 'x'.repeat(2001) }], ['forged reset fields', { reviewRevision: 3, reason, amount: 1 }]]) test('discard rejects ' + name, () => rejected(() => {}, /revision|reason|Supply|Explain/i, { body }));

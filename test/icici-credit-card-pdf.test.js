@@ -449,6 +449,31 @@ NEW YORK, USA
   assert.match(rows.find(row => row.reference === '14483368288').description, /SAN FRANCISCO, USA/);
 });
 
+test('ICICI Current Statement retains a blank-amount auto-debit return as a non-posting notice', () => {
+  const text = `VIEW CURRENT STATEMENT
+My Credit Card Details for GAGAN LAMBA-524193******8000
+Total Amount Due INR 31807.81 Purchases and Other Charges INR 4310.49
+Cash Advances INR 0 Payments and Other Credits INR 0
+Statement Date 30-11-2026 Previous Balance INR 31807.81
+Statement Period 12-11-2026 TO 30-11-2026
+Transaction Details
+Transaction Date Details Amount (INR) Reward Points Reference Number
+29-11-2026 Auto Dr.Retn- Insuff. fund 0 14662710712
+27-11-2026 Adobe Systems Software, 1199 Dr. 23 14655463681
+Bangalore, IND
+21-11-2026 GOOGLEPLAY, MUMBAI, 1950 Dr. 39 14619390836
+IND
+19-11-2026 RAILWAY, SAN FRANCISCO, 1115.42 Dr. 44 14602453571
+USA
+19-11-2026 IGST-CI@18% 7.03 Dr. 0 14602475246
+19-11-2026 Markup Fee 39.04 Dr. 0 14602475243`;
+  const rows = parseIciciCurrentStatementPdf({ text });
+  assert.equal(rows.length, 5);
+  assert.equal(rows.reduce((sum, row) => sum + row.debit, 0), 4310.49);
+  assert.equal(rows.statementSummary.closingBalance, 36118.30);
+  assert.deepEqual(rows.statementSummary.nonPostingEntries, [{ date: '2026-11-29', description: 'Auto Dr.Retn- Insuff. fund', reference: '14662710712', amount: 0, cardLast4: '8000', explanation: 'No INR amount was printed; retained as statement evidence with no accounting movement.' }]);
+});
+
 function uploadHarness(options = {}) {
   const pdf = fixture(), amount = pdf.pages[0].items.find(cell => cell.str === '125.25');
   amount.str = '129.99';

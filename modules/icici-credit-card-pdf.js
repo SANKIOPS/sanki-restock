@@ -73,8 +73,14 @@ function parseIciciCurrentStatementPdf(pdf) {
   const tableStart = text.search(/Transaction\s+Date\s+Details\s+Amount\s*\(INR\)\s+Reward\s+Points\s+Reference\s+Number/i);
   if (tableStart < 0) fail('the current transaction table heading is missing.');
   const lines = text.slice(tableStart).split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const records = [];
+  const records = [], nonPostingEntries = [];
   const transaction = /^(\d{2}-\d{2}-\d{4})\s+(.+?)\s+([0-9,]+(?:\.\d{1,2})?)\s+(Dr|Cr)\.\s+-?\d+\s+(\d{11})$/i;
+  // ICICI sometimes prints an auto-debit return notice inside this table with
+  // a date, reward-points zero and reference, but an intentionally blank INR
+  // cell. It is not a zero-value transaction: retain it as statement evidence
+  // and exclude it from accounting only when the exact bank-notice grammar is
+  // present. Every monetary row and every declared total remain mandatory.
+  const nonPostingNotice = /^(\d{2}-\d{2}-\d{4})\s+(Auto\s+Dr\.?\s*Retn-\s*Insuff\.?\s*fund)\s+0\s+(\d{11})$/i;
   let active = null;
   for (const line of lines.slice(1)) {
     const match = line.match(transaction);
@@ -86,6 +92,15 @@ function parseIciciCurrentStatementPdf(pdf) {
       active = { date, description: match[2], reference: match[5], debit: /^dr$/i.test(match[4]) ? amount : 0,
         credit: /^cr$/i.test(match[4]) ? amount : 0, row: records.length + 1, cardLast4: card[1] };
       records.push(active);
+      continue;
+    }
+    const notice = line.match(nonPostingNotice);
+    if (notice) {
+      const date = shortDate(notice[1]);
+      if (!date || date < from || date > to) fail('a current-statement bank-notice date is outside the statement period.');
+      nonPostingEntries.push({ date, description: notice[2], reference: notice[3], amount: 0, cardLast4: card[1],
+        explanation: 'No INR amount was printed; retained as statement evidence with no accounting movement.' });
+      active = null;
       continue;
     }
     if (/^\d{2}-\d{2}-\d{4}\b/.test(line)) fail('a current-statement transaction row is incomplete or malformed.');
@@ -114,10 +129,11 @@ function parseIciciCurrentStatementPdf(pdf) {
   if (running !== calculatedOutstanding) fail('transactions do not reproduce the current outstanding balance.');
   const exportedLast4 = card[1], accountLast4 = CURRENT_STATEMENT_ACCOUNT_ALIASES[exportedLast4] || exportedLast4;
   rows.forEach(row => { row.cardLast4 = accountLast4; });
+  nonPostingEntries.forEach(row => { row.cardLast4 = accountLast4; });
   rows.statementSummary = { format: 'ICICI Bank current credit-card PDF', from, to, openingBalance: opening / 100,
     closingBalance: calculatedOutstanding / 100, reportedTotalAmountDue: reportedDue / 100,
     totalDebits: debits / 100, totalCredits: parsedCredits / 100, validated: true,
-    accountType: 'credit_card', accountLast4, cardLast4s: [accountLast4], exportedLast4, nonPostingEntries: [] };
+    accountType: 'credit_card', accountLast4, cardLast4s: [accountLast4], exportedLast4, nonPostingEntries };
   return rows;
 }
 
