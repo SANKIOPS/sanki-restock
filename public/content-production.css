@@ -148,3 +148,4 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 .script-table td{min-width:0!important;white-space:normal;overflow-wrap:anywhere}
 .script-table .script-preview{display:block;-webkit-line-clamp:unset;max-width:none;max-height:340px;overflow:auto;white-space:pre-wrap;line-height:1.6;font-size:12px;overflow-wrap:anywhere}
 .script-table td:nth-child(9) textarea{min-width:0;min-height:240px}
+#postNowDialog{width:min(780px,95vw);max-height:85vh;overflow:auto}#postNowDialog .due-reminder,#contentReminders .due-reminder{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}#postNowDialog .due-reminder>span:first-child,#contentReminders .due-reminder>span:first-child{flex:1;min-width:220px}#postNowDialog small,#contentReminders .due-reminder small{display:block}#contentReminders summary{cursor:pointer;color:var(--green)}
