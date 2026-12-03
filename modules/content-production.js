@@ -148,6 +148,7 @@ function createRouter(store=createStore(),options={}){
  r.post(BASE+'/items/:id/plans',run(req=>store.plans.save(req.body,req.user,req.params.id)));
  r.get(BASE+'/december-plan',run(req=>store.decemberPlan.view(req.user)));
  r.post(BASE+'/december-plan/install',run(req=>store.decemberPlan.install(req.body,req.user)));
+ r.post(BASE+'/december-plan/:id/remove',run(req=>store.decemberPlan.remove(req.body,req.user,req.params.id)));
  r.post(BASE+'/december-plan/:id/link',run(req=>store.decemberPlan.link(req.body,req.user,req.params.id)));
  r.post(BASE+'/items/:id/review',run(req=>store.decemberPlan.review(req.body,req.user,req.params.id)));
  r.get(BASE+'/posting-calendar',run(req=>store.postingCalendar.view(req.user)));
