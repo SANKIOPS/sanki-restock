@@ -29,6 +29,8 @@ function harness() {
   }
   const context = { el: id => nodes[id] ||= node(), fmt: value => '₹' + Number(value || 0).toFixed(2), bankNature: 'SANKI', bankStatementLoadGeneration: 0,
     bankDraftId: '', bankReconView: null, cfg: { isOwner: true }, SankiNavigation: { set() {} }, ReconciliationStatus: { bank: () => '' }, bankDraftSwitcher: () => '',
+    bankDraftStatusLabel: status => status === 'waiting_approval' ? 'Waiting for Owner approval' : 'In progress',
+    bankDraftQueueView: () => '', bankDraftReadonlyRows: () => '',
     setTimeout: callback => { callback(); return 1; },
     bankAmountAuthorityHtml: () => '', bankDisplayParts: bank => ({ particulars: bank.description }),
     bankReconRow: id => context.bankReconView.rows.find(row => row.id === id), bankReconAmount: row => Number(row?.bank?.debit || row?.bank?.credit || 0),

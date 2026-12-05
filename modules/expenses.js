@@ -2,7 +2,7 @@ const sankiCategories = require('./sanki-categories');
 const categoryFinalization = require('./sanki-category-finalization');
 const { purchaseBillingAmount } = require('./purchase-payment-status');
 const { finalizedByPo } = require('./lg-invoices');
-const { calculateReconciliationOpening, verifiedReconciliationAnchor, reconciliationCoverageBook, finalizedMovementCoverageIds, pendingCarryForwardCandidates } = require('./reconciliation-opening');
+const { calculateReconciliationOpening, verifiedReconciliationAnchor, verifiedPendingReconciliationAnchor, reconciliationCoverageBook, finalizedMovementCoverageIds, pendingCarryForwardCandidates } = require('./reconciliation-opening');
 const { createPostedBankRowContext, postedBankRowMovements, pendingReconciliationAmount, postedReconciliationConflicts, findTransferCreationConflicts } = require('./reconciliation-staging');
 const { recoverReversalSourceMetadata } = require('./reconciliation-source-metadata');
 const registerBankImportSourceRepair = require('./bank-import-source-repair-routes');
@@ -6434,6 +6434,16 @@ function draftReconciliationBase(s,draft,options={}){
     &&/deferred or unreconciled closing balance/i.test(String(openingAnchor.anchorConflict.message||''))){
     openingAnchor=verifiedReconciliationAnchor(book,{before:statement.from,nature:draft.nature,account:draft.account,statementOpening:statement.openingBalance});
   }
+  // Continuing review before Owner approval must form one physical statement
+  // chain. A strictly verified consecutive unfinished close is a stronger
+  // opening for this later preview than an older finalized ledger anchor. It
+  // does not post or approve the earlier period; finalization remains
+  // oldest-first. Scope by the same statement book so another entity/account
+  // can never supply this balance.
+  const pendingAnchor=verifiedPendingReconciliationAnchor(Object.values(s.bankReconciliationDrafts||{}).filter(other=>
+    other&&bankStatementBookKey(other.nature,other.account)===bankStatementBookKey(draft.nature,draft.account)
+      &&canonicalAccountName(other.account)===canonicalAccountName(draft.account)),draft);
+  if(pendingAnchor.anchorSource==='unfinished_statement'||pendingAnchor.anchorConflict)openingAnchor=pendingAnchor;
   const effectiveFrom=openingAnchor.cutoffDate&&(!statement.to||openingAnchor.cutoffDate<statement.to)?openingAnchor.cutoffDate:'',priorLinkedIds=new Set();
   (book.imports||[]).forEach(record=>[].concat(record.reconciliationRows||[],record.carriedReconciliationRows||[]).forEach(x=>(x.linkedRecordIds||[]).forEach(id=>priorLinkedIds.add(id))));
   // A later statement can reveal a bank row on the already-finalized cutoff
@@ -6506,12 +6516,19 @@ function draftReconciliationBase(s,draft,options={}){
   const openingLinkedIds=new Set();
   (openingBook.imports||[]).forEach(record=>[].concat(record.reconciliationRows||[],record.carriedReconciliationRows||[]).forEach(row=>(row.linkedRecordIds||[]).forEach(id=>openingLinkedIds.add(id))));
   const coveredOpeningIds=new Set([...finalizedMovementCoverageIds(s,openingBook),...priorCutoffAppIds]);
+  // The unfinished statement closing is an end-of-day physical bank balance.
+  // Its cutoff-day ledger movements are already represented by that closing
+  // (or remain review differences in the earlier draft). Never carry them a
+  // second time into the next day's opening.
+  if(openingAnchor.anchorSource==='unfinished_statement')allApp.filter(x=>String(x.date||'')<=effectiveFrom)
+    .forEach(x=>[x.id].concat(x.sourceIds||[]).forEach(id=>coveredOpeningIds.add(id)));
   if(tailOnly)app.forEach(x=>[x.id].concat(x.sourceIds||[]).forEach(id=>coveredOpeningIds.add(id)));
   const companyAdjusted=usesCompanyAdjustedBankTruth(draft.nature,draft.account),openingContinuity=calculateReconciliationOpening({baseOpening,previousClosing:priorClosing,cutoffDate:effectiveFrom,statementFrom:accountingFrom,statementOpening:companyAdjusted||tailOnly?null:statement.openingBalance,movements:allApp,previouslyLinkedIds:openingLinkedIds,coveredMovementIds:coveredOpeningIds});
-  if(openingAnchor.anchorConflict)reconciliationConflicts.push({...openingAnchor.anchorConflict,bankRowIds:[]});
+  if(openingAnchor.anchorConflict&&!(draft.pendingCutoffConflict&&openingAnchor.anchorConflict.type==='pending_cutoff_balance_conflict'))reconciliationConflicts.push({...openingAnchor.anchorConflict,bankRowIds:[]});
   openingContinuity.openingAnchorSource=openingAnchor.anchorSource;
   openingContinuity.openingAnchorRecordId=openingAnchor.anchorRecordId;
   openingContinuity.historicalLedgerGapIsolated=openingAnchor.historicalLedgerGapIsolated===true;
+  openingContinuity.provisionalStatementAnchor=openingAnchor.provisionalStatementAnchor===true;
   const allFinalizedCoverage=finalizedMovementCoverageIds(s,book);
   openingContinuity.carryForwardMovements.forEach(movement=>{movement.bankEvidencePending=![movement.id].concat(movement.sourceIds||[]).some(id=>allFinalizedCoverage.has(id));});
   const currentOpening=openingContinuity.currentOpening,openingResolutionStale=!!draft.openingResolution&&(draft.openingResolution.previousAmount==null||Math.abs(num(draft.openingResolution.previousAmount)-currentOpening)>.005);

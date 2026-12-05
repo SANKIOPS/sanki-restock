@@ -32,6 +32,8 @@ function harness() {
   const context = { el: id => nodes[id] ||= node(), fmt: value => '₹' + Number(value || 0).toFixed(2),
     bankStatementLoadGeneration: 0, bankDraftId: '', bankReconView: null, cfg: { isOwner: true },
     SankiNavigation: { set() {} }, ReconciliationStatus: { bank: () => '' }, bankDraftSwitcher: () => '',
+    bankDraftStatusLabel: status => status === 'waiting_approval' ? 'Waiting for Owner approval' : 'In progress',
+    bankDraftQueueView: () => '', bankDraftReadonlyRows: () => '',
     setTimeout: callback => { callback(); return 1; } };
   vm.createContext(context);
   const escapeSource = html.split('\n').find(line => line.includes('var esc = function('));
@@ -74,6 +76,17 @@ test('exact physical statement continuity explains the isolated legacy ledger ga
   assert.match(table.innerHTML, /older ledger-only difference remains preserved in reconciliation history/);
   assert.match(table.innerHTML, /no opening adjustment or balancing entry was created/i);
   assert.match(table.innerHTML, /✓ balances agree/);
+});
+
+test('the next unfinished period shows protected continuity without implying Owner approval', () => {
+  const table = harness().render(view({ openingSource: 'previous_reconciliation',
+    openingAnchorSource: 'unfinished_statement', openingBaselineDate: '2026-12-03',
+    provisionalStatementAnchor: true }));
+  assert.match(table.innerHTML, /Continuous unfinished statement verified/);
+  assert.match(table.innerHTML, /Previous unfinished statement closing at 2026-12-03 — protected review continuity/);
+  assert.match(table.innerHTML, /reviewed rows and Owner approval remain unchanged/);
+  assert.match(table.innerHTML, /final posting remains oldest-first/);
+  assert.match(table.innerHTML, /No balancing entry was created/);
 });
 
 test('balance dates, carried movement details and conflict evidence are escaped as text', () => {

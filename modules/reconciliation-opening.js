@@ -279,6 +279,67 @@ function verifiedReconciliationAnchor(book = {}, options = {}) {
 }
 
 /**
+ * An unfinished statement is still authoritative physical-bank evidence for
+ * the *next* consecutive statement even though its accounting decisions have
+ * not yet been posted.  This is what lets reviewers continue daily work while
+ * an earlier period waits for Owner approval without treating the same money
+ * as an uncovered ledger carry.
+ *
+ * Keep this narrower than a finalized anchor: both summaries must be
+ * validated, the periods must be consecutive, and the prior closing must
+ * exactly equal the next opening.  Nothing here approves, posts, combines or
+ * mutates either draft.  Ambiguous or broken consecutive evidence is returned
+ * as a blocking conflict rather than guessed.
+ */
+function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
+  const unavailable = { cutoffDate: '', previousClosing: null, anchorSource: 'unavailable', anchorRecordId: '' };
+  const current = currentDraft.summary || {};
+  const currentFrom = calendarDate(current.from);
+  const finite = value => ['number', 'string'].includes(typeof value) && String(value).trim() !== ''
+    && Number.isFinite(Number(value)) ? cents(Number(value)) / 100 : null;
+  const currentOpening = finite(current.openingBalance);
+  if (current.validated !== true || !currentFrom || currentOpening == null) return unavailable;
+
+  const earlier = (drafts || []).filter(draft => draft && draft !== currentDraft
+    && String(draft.id || '') !== String(currentDraft.id || '')).flatMap(draft => {
+    const summary = draft.summary || {}, from = calendarDate(summary.from), to = calendarDate(summary.to);
+    return from && to && from <= to && to < currentFrom ? [{ draft, summary, from, to }] : [];
+  });
+  if (!earlier.length) return unavailable;
+  const cutoffDate = earlier.map(item => item.to).sort().at(-1);
+  const nextDate = new Date(Date.parse(cutoffDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  // A gap needs its own statement or finalized-ledger bridge; an unfinished
+  // closing cannot prove what happened during dates absent from both periods.
+  if (nextDate !== currentFrom) return unavailable;
+
+  const atCutoff = earlier.filter(item => item.to === cutoffDate);
+  const conflict = (type, message, extra = {}) => ({ ...unavailable, anchorConflict: {
+    type, cutoffDate, message, ...extra,
+  } });
+  if (atCutoff.some(item => item.summary.validated !== true || finite(item.summary.closingBalance) == null)) {
+    return conflict('unverified_pending_opening_anchor',
+      'The immediately preceding unfinished statement does not have a validated closing balance. Review that statement evidence before finalizing the next period.');
+  }
+  const closings = atCutoff.map(item => finite(item.summary.closingBalance));
+  if (new Set(closings.map(cents)).size !== 1) {
+    return conflict('ambiguous_pending_opening_anchor',
+      'Unfinished statements contain different closing balances for the same cutoff date. Review those statement periods before finalizing the next period.');
+  }
+  const previousClosing = closings[0];
+  if (cents(previousClosing) !== cents(currentOpening)) {
+    const difference = (cents(currentOpening) - cents(previousClosing)) / 100;
+    return conflict('pending_cutoff_balance_conflict',
+      'The immediately preceding unfinished statement closes at ' + previousClosing.toFixed(2)
+        + ', but this statement opens at ' + currentOpening.toFixed(2) + '. Difference: '
+        + difference.toFixed(2) + '. Review the physical statement cutoff; no balancing entry was created.',
+      { waitingClosing: previousClosing, newPeriodOpening: currentOpening, difference });
+  }
+  const selected = atCutoff.slice().sort((a, b) => String(a.draft.id || '').localeCompare(String(b.draft.id || '')))[0];
+  return { cutoffDate, previousClosing, anchorSource: 'unfinished_statement',
+    anchorRecordId: String(selected && selected.draft.id || ''), provisionalStatementAnchor: true };
+}
+
+/**
  * Return ledger identities supported by this account's finalized statement
  * book. Provenance from another account's book is deliberately insufficient:
  * confirming a transfer debit in Axis does not confirm its credit in Indus.
@@ -486,5 +547,5 @@ function calculateReconciliationOpening(options = {}) {
   };
 }
 
-module.exports = { calculateReconciliationOpening, verifiedReconciliationAnchor, reconciliationCoverageBook,
+module.exports = { calculateReconciliationOpening, verifiedReconciliationAnchor, verifiedPendingReconciliationAnchor, reconciliationCoverageBook,
   finalizedMovementCoverageIds, pendingCarryForwardCandidates };

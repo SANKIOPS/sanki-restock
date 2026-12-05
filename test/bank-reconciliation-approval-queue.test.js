@@ -128,6 +128,95 @@ test('the ledger screen explains the non-blocking approval queue', () => {
   assert.match(html, /No adjustment was created; final posting is blocked/);
 });
 
+function finalizedBook(to, closingBalance, { deferred = false } = {}) {
+  const record = { id: 'REC-' + to, draftId: 'FINAL-' + to, from: to, to,
+    statementSummary: { from: to, to, openingBalance: closingBalance, closingBalance, totalDebits: 0,
+      totalCredits: 0, validated: true }, closingBalance, ledgerClosingBalance: deferred ? closingBalance + 100 : closingBalance,
+    balanceDifference: deferred ? -100 : 0, balanceReconciled: !deferred,
+    reconciled: !deferred, closingBalanceDeferred: deferred, reconciliationBankCoverageComplete: false,
+    reconciliationRows: [], carriedReconciliationRows: [] };
+  return { reconciledThrough: to, imports: [record], transactions: {}, lastReconciliation: {
+    draftId: record.draftId, through: to, closingBalance, ledgerClosingBalance: record.ledgerClosingBalance,
+    balanceDifference: record.balanceDifference, balanceReconciled: !deferred,
+    reconciled: !deferred, closingBalanceDeferred: deferred
+  } };
+}
+
+test('3448 uses the exact preceding unfinished bank close instead of carrying its ledger difference twice', async () => {
+  const nature = 'SANKI', account = 'Axis Bank 3448';
+  const earlier = { ...draft('BRD-3448-DEC-1-3', nature, account, '2026-12-01', '2026-12-03'),
+    transactions: [{ date: '2026-12-03', description: 'Earlier statement movement', reference: '3448-EARLIER',
+      debit: 67770.27, credit: 0, balance: 690636.51 }],
+    summary: { from: '2026-12-01', to: '2026-12-03', openingBalance: 758406.78,
+      closingBalance: 690636.51, totalDebits: 67770.27, totalCredits: 0, validated: true } };
+  const later = { ...draft('BRD-3448-DEC-4', nature, account, '2026-12-04', '2026-12-04'),
+    summary: { from: '2026-12-04', to: '2026-12-04', openingBalance: 690636.51,
+      closingBalance: 690636.51, totalDebits: 0, totalCredits: 0, validated: true } };
+  const approval = { id: 'APP-3448-EARLIER', draftId: earlier.id, nature, account, from: '2026-12-01',
+    to: '2026-12-03', status: 'pending', requestedBy: reviewer.username, requestedAt: '2026-12-03T12:00:00.000Z' };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [],
+    adjustments: [{ id: 'ADJ-3448-LEDGER-TO-DEC-3', nature, account, date: '2026-12-03', amount: -67740.77,
+      note: 'Ledger carry is ₹29.50 above the physical statement close' }], reconciliationExpenses: [],
+    bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [],
+    salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [], bankDateOverrides: {}, bankReconciliationLinks: {},
+    bankStatements: { [account]: finalizedBook('2026-11-30', 758406.78) },
+    bankReconciliationDrafts: { [earlier.id]: earlier, [later.id]: later },
+    bankReconciliationApprovals: { [approval.id]: approval }, openingBalances: { [account]: 0 },
+    openingBalancesByNature: { [nature]: { [account]: 0 } }, physicalBankOpeningBalances: { [account]: 0 },
+    auditLog: [], auditSeq: 0 });
+  write(state);
+  const before = clone(read());
+  const response = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: later.id }, user: reviewer
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const view = response.body.draft;
+  assert.equal(view.openingAnchorSource, 'unfinished_statement');
+  assert.equal(view.openingAnchorRecordId, earlier.id);
+  assert.equal(view.currentOpening, 690636.51);
+  assert.equal(view.openingContinuityGap, 0);
+  assert.equal(view.balanceDifference, 0);
+  assert.equal(view.provisionalStatementAnchor, true);
+  assert.equal(view.reconciliationConflicts.some(item => /opening anchor|historical balance/i.test(item.message)), false);
+  const after = read();
+  assert.deepEqual(after.bankReconciliationDrafts[earlier.id], before.bankReconciliationDrafts[earlier.id]);
+  assert.deepEqual(after.bankReconciliationApprovals[approval.id], before.bankReconciliationApprovals[approval.id]);
+});
+
+test('8181 later periods use continuous unfinished statement evidence while the earliest historical conflict remains visible', async () => {
+  const nature = 'SANKI', account = 'IndusInd Bank 8181';
+  const earlier = { ...draft('BRD-8181-DEC-1-2', nature, account, '2026-12-01', '2026-12-02'),
+    summary: { from: '2026-12-01', to: '2026-12-02', openingBalance: 116.75,
+      closingBalance: 593.5, totalDebits: 0, totalCredits: 476.75, validated: true } };
+  const later = { ...draft('BRD-8181-DEC-3', nature, account, '2026-12-03', '2026-12-03'),
+    summary: { from: '2026-12-03', to: '2026-12-03', openingBalance: 593.5,
+      closingBalance: 593.5, totalDebits: 0, totalCredits: 0, validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [],
+    reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {},
+    loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [], bankDateOverrides: {},
+    bankReconciliationLinks: {}, bankStatements: { [account]: finalizedBook('2026-11-30', 116.75, { deferred: true }) },
+    bankReconciliationDrafts: { [earlier.id]: earlier, [later.id]: later }, bankReconciliationApprovals: {},
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0 });
+  write(state);
+  const laterResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: later.id }, user: reviewer
+  });
+  assert.equal(laterResponse.status, 200, JSON.stringify(laterResponse.body));
+  assert.equal(laterResponse.body.draft.openingAnchorSource, 'unfinished_statement');
+  assert.equal(laterResponse.body.draft.currentOpening, 593.5);
+  assert.equal(laterResponse.body.draft.openingContinuityGap, 0);
+  assert.equal(laterResponse.body.draft.reconciliationConflicts.some(item => /deferred or unreconciled/.test(item.message)), false);
+
+  const earlierResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: earlier.id }, user: reviewer
+  });
+  assert.equal(earlierResponse.status, 200, JSON.stringify(earlierResponse.body));
+  assert.equal(earlierResponse.body.draft.openingAnchorSource, 'unavailable');
+  assert.equal(earlierResponse.body.draft.reconciliationConflicts.some(item => /deferred or unreconciled/.test(item.message)), true,
+    'the oldest unresolved historical anchor is preserved and must still be fixed there');
+});
+
 test('a later personal-bank statement is saved separately while the reviewed period and approval stay unchanged', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = draft('BRD-PERSONAL-UPLOAD-EARLIER', nature, account, '2098-02-01', '2098-02-01');
