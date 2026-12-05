@@ -287,9 +287,10 @@ function verifiedReconciliationAnchor(book = {}, options = {}) {
  *
  * Keep this narrower than a finalized anchor: both summaries must be
  * validated, the periods must be consecutive, and the prior closing must
- * exactly equal the next opening.  Nothing here approves, posts, combines or
- * mutates either draft.  Ambiguous or broken consecutive evidence is returned
- * as a blocking conflict rather than guessed.
+ * exactly equal the next opening. Nothing here approves, posts, combines or
+ * mutates either draft. An unfinished preview can supply positive continuity
+ * proof, but it cannot supply negative evidence: an actual cutoff conflict is
+ * persisted by the statement-import workflow after comparing source rows.
  */
 function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
   const unavailable = { cutoffDate: '', previousClosing: null, anchorSource: 'unavailable', anchorRecordId: '' };
@@ -313,26 +314,16 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
   if (nextDate !== currentFrom) return unavailable;
 
   const atCutoff = earlier.filter(item => item.to === cutoffDate);
-  const conflict = (type, message, extra = {}) => ({ ...unavailable, anchorConflict: {
-    type, cutoffDate, message, ...extra,
-  } });
   if (atCutoff.some(item => item.summary.validated !== true || finite(item.summary.closingBalance) == null)) {
-    return conflict('unverified_pending_opening_anchor',
-      'The immediately preceding unfinished statement does not have a validated closing balance. Review that statement evidence before finalizing the next period.');
+    return unavailable;
   }
   const closings = atCutoff.map(item => finite(item.summary.closingBalance));
   if (new Set(closings.map(cents)).size !== 1) {
-    return conflict('ambiguous_pending_opening_anchor',
-      'Unfinished statements contain different closing balances for the same cutoff date. Review those statement periods before finalizing the next period.');
+    return unavailable;
   }
   const previousClosing = closings[0];
   if (cents(previousClosing) !== cents(currentOpening)) {
-    const difference = (cents(currentOpening) - cents(previousClosing)) / 100;
-    return conflict('pending_cutoff_balance_conflict',
-      'The immediately preceding unfinished statement closes at ' + previousClosing.toFixed(2)
-        + ', but this statement opens at ' + currentOpening.toFixed(2) + '. Difference: '
-        + difference.toFixed(2) + '. Review the physical statement cutoff; no balancing entry was created.',
-      { waitingClosing: previousClosing, newPeriodOpening: currentOpening, difference });
+    return unavailable;
   }
   const selected = atCutoff.slice().sort((a, b) => String(a.draft.id || '').localeCompare(String(b.draft.id || '')))[0];
   return { cutoffDate, previousClosing, anchorSource: 'unfinished_statement',

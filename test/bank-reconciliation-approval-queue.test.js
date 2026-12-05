@@ -217,6 +217,49 @@ test('8181 later periods use continuous unfinished statement evidence while the 
     'the oldest unresolved historical anchor is preserved and must still be fixed there');
 });
 
+test('0992 does not invent a remaining entry when an earlier preview differs but the selected period independently balances', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0992';
+  const earlier = { ...draft('BRD-0992-DEC-1-2', nature, account, '2026-12-01', '2026-12-02'),
+    summary: { from: '2026-12-01', to: '2026-12-02', openingBalance: 0,
+      closingBalance: 100, totalDebits: 0, totalCredits: 100, validated: true } };
+  const later = { ...draft('BRD-0992-DEC-3-4', nature, account, '2026-12-03', '2026-12-04'),
+    transactions: [{ date: '2026-12-03', description: 'Current verified receipt', reference: '0992-CURRENT',
+      debit: 0, credit: 50, balance: 200 }],
+    resolutions: { 'bank-0': { action: 'link_existing', appId: 'REC-0992-CURRENT',
+      reason: 'Existing receipt is the exact current bank transaction' } },
+    summary: { from: '2026-12-03', to: '2026-12-04', openingBalance: 150,
+      closingBalance: 200, totalDebits: 0, totalCredits: 50, validated: true } };
+  const currentApproval = { id: 'APP-0992-CURRENT', draftId: later.id, nature, account,
+    from: '2026-12-03', to: '2026-12-04', status: 'pending', requestedBy: reviewer.username,
+    requestedAt: '2026-12-04T15:34:00.000Z' };
+  const state = Object.assign(clone(baseline), { expenses: {}, transfers: [], adjustments: [],
+    receipts: [{ id: 'REC-0992-OPENING', nature, account, date: '2026-12-02', amount: 150,
+      source: 'Earlier recorded receipt' }, { id: 'REC-0992-CURRENT', nature, account, date: '2026-12-03',
+      amount: 50, source: 'Current verified receipt', bankReference: '0992-CURRENT' }],
+    reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [],
+    receivables: {}, loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [],
+    bankStatements: {}, bankDateOverrides: {}, bankReconciliationLinks: {},
+    bankReconciliationDrafts: { [earlier.id]: earlier, [later.id]: later },
+    bankReconciliationApprovals: { [currentApproval.id]: currentApproval }, openingBalances: { [account]: 0 },
+    openingBalancesByNature: { [nature]: { [account]: 0 } }, physicalBankOpeningBalances: { [account]: 0 },
+    auditLog: [], auditSeq: 0 });
+  write(state);
+  const response = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: later.id }, user: reviewer
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const view = response.body.draft;
+  assert.equal(view.workflowStatus, 'waiting_approval');
+  assert.equal(view.openingAnchorSource, 'unavailable');
+  assert.equal(view.currentOpening, 150);
+  assert.equal(view.openingContinuityGap, 0);
+  assert.equal(view.balanceDifference, 0);
+  assert.equal(view.transactionUnresolved, 0);
+  assert.equal(view.reconciliationConflictCount, 0);
+  assert.equal(view.unresolved, 0);
+  assert.equal(view.reconciliationConflicts.some(item => item.type === 'pending_cutoff_balance_conflict'), false);
+});
+
 test('a later personal-bank statement is saved separately while the reviewed period and approval stay unchanged', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = draft('BRD-PERSONAL-UPLOAD-EARLIER', nature, account, '2098-02-01', '2098-02-01');

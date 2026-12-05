@@ -6443,7 +6443,7 @@ function draftReconciliationBase(s,draft,options={}){
   const pendingAnchor=verifiedPendingReconciliationAnchor(Object.values(s.bankReconciliationDrafts||{}).filter(other=>
     other&&bankStatementBookKey(other.nature,other.account)===bankStatementBookKey(draft.nature,draft.account)
       &&canonicalAccountName(other.account)===canonicalAccountName(draft.account)),draft);
-  if(pendingAnchor.anchorSource==='unfinished_statement'||pendingAnchor.anchorConflict)openingAnchor=pendingAnchor;
+  if(pendingAnchor.anchorSource==='unfinished_statement')openingAnchor=pendingAnchor;
   const effectiveFrom=openingAnchor.cutoffDate&&(!statement.to||openingAnchor.cutoffDate<statement.to)?openingAnchor.cutoffDate:'',priorLinkedIds=new Set();
   (book.imports||[]).forEach(record=>[].concat(record.reconciliationRows||[],record.carriedReconciliationRows||[]).forEach(x=>(x.linkedRecordIds||[]).forEach(id=>priorLinkedIds.add(id))));
   // A later statement can reveal a bank row on the already-finalized cutoff
