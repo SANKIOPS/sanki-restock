@@ -5,9 +5,18 @@ const {OUTPUT_VIEWS}=require('./image-review-views');
 const TYPE={front:'model-front',detail:'detail',angle:'model-side',back:'model-back',product:'front'};
 const hash=x=>crypto.createHash('sha256').update(typeof x==='string'||Buffer.isBuffer(x)?x:JSON.stringify(x)).digest('hex');
 const fail=message=>Object.assign(new Error(message),{status:409});
+function purchaseImageProfile(po,g){
+ const group={...g,line:g.line||po.line||''},funky=String(group.line).toLowerCase()==='funky';
+ const upper=['shirt','t-shirt','t-shirt hood','sando','hoodie','jacket','top','sweatshirt','sweater'].includes(String(group.productType||'').toLowerCase());
+ const womenUpper=upper&&String(group.audience||'').toLowerCase()==='women';
+ return funky
+  ? {key:'funky',name:'SANKI Funky',summary:'Youthful Indian streetwear catalogue styling with clean sneakers and restrained optional accessories.',defaults:{modelOrigin:'Indian',aesthetic:'Streetwear',shoes:'Minimal white sneakers',tuck:womenUpper?'Tucked in':'Auto',watch:false,chain:'None',capStyle:'None',bagStyle:'None'}}
+  : {key:'casuals',name:'SANKI Casuals',summary:'Understated old-money styling with international adult models, limestone setting, loafers and a subtle watch.',defaults:{modelOrigin:'International',aesthetic:'Limestone estate',shoes:'Leather loafers',tuck:womenUpper?'Tucked in':'Auto',watch:true,chain:'None',capStyle:'None',bagStyle:'None'}};
+}
 function createPurchaseImageReview({root,loadStore,saveStore,newGroupsOf,studioSourceGroup,readPhoto,savePhoto,locked,assertIdle,normalizeStyling,sourceFingerprint,groupKey}){
  const apiBase='/api/purchase-image-review';
- const effectiveStyle=(po,g)=>({...normalizeStyling((po.imageStyling||{})[g.key],g),modelOrigin:'International',watch:true});
+ const imageProfile=purchaseImageProfile;
+ const effectiveStyle=(po,g)=>{const profile=imageProfile(po,g),group={...g,line:g.line||po.line||''};return normalizeStyling({...((po.imageStyling||{})[g.key]||{}),...profile.defaults},group);};
  const sourceOf=(po,g)=>[['front',g.photoUrl],['back',(po.backRefs||{})[g.key]],['detail',(po.detailRefs||{})[g.key]]].map(([view,url])=>({view,url,photo:readPhoto(url)})).filter(r=>r.photo);
  const sourceState=(po,g)=>hash({g,style:effectiveStyle(po,g),refs:sourceOf(po,g).map(r=>[r.view,hash(r.photo.buf)]),variants:po.lines.filter(l=>requireKey(l,g.key)).map(l=>[l.sku,l.sizeLabel,l.qty,l.photoUrl,l.designName,l.designCode,l.productType,l.audience,l.fit,l.season])});
  const requireKey=(line,key)=>groupKey(line)===key;
@@ -20,7 +29,7 @@ function createPurchaseImageReview({root,loadStore,saveStore,newGroupsOf,studioS
     if(!g.photoUrl)continue;
     const id=hash([po.id,g.key]).slice(0,32),lines=(po.lines||[]).filter(l=>requireKey(l,g.key));
     const style=effectiveStyle(po,g);
-    items.push({id,productId:'purchase:'+po.id+':'+g.key,purchaseId:po.id,purchaseGroupKey:g.key,title:g.designName||g.designCode||g.productType,handle:'',colour:g.colour,category:g.productType,collections:[po.line||'Unclassified'],genders:[g.audience],publishedAt:po.createdAt||null,shopifyStatus:'Purchase · not posted',stock:0,variants:lines.map((l,n)=>({id:String(n+1),sku:l.sku,size:l.sizeLabel,stock:0})),images:[],fingerprint:sourceState(po,g),sourceGroup:g,sourceOriginals:sourceOf(po,g).map(r=>({id:hash(r.photo.buf),view:r.view,kind:'original',url:apiBase+'/originals/'+id+'/'+r.view})),stylingStandard:{...require('../config/image-styling-standard.json'),selected:style,modelNumber},sourceMode:'purchase'});
+    items.push({id,productId:'purchase:'+po.id+':'+g.key,purchaseId:po.id,purchaseGroupKey:g.key,title:g.designName||g.designCode||g.productType,handle:'',colour:g.colour,category:g.productType,collections:[g.line||po.line||'Unclassified'],genders:[g.audience],publishedAt:po.createdAt||null,shopifyStatus:'Purchase · not posted',stock:0,variants:lines.map((l,n)=>({id:String(n+1),sku:l.sku,size:l.sizeLabel,stock:0})),images:[],fingerprint:sourceState(po,g),sourceGroup:g,sourceOriginals:sourceOf(po,g).map(r=>({id:hash(r.photo.buf),view:r.view,kind:'original',url:apiBase+'/originals/'+id+'/'+r.view})),stylingStandard:{...require('../config/image-styling-standard.json'),profile:imageProfile(po,g),selected:style,modelNumber},sourceMode:'purchase'});
    }
   }
   return items;
@@ -73,4 +82,4 @@ function reviewImages(po,key,images){
  const review=po.purchaseImageReview[key];if(review.status!=='published')throw fail('Approve all five images in purchase Image Review before posting this product.');
  return OUTPUT_VIEWS.map(view=>{const image=images.find(i=>i.reviewView===view&&i.purchaseReviewJobId===review.jobId);if(!image)throw fail('An approved purchase image changed. Reopen image review.');return {...image,alt:'SANKI review '+review.jobId+' '+view};});
 }
-module.exports={createPurchaseImageReview,listingTypes,reviewImages,TYPE};
+module.exports={createPurchaseImageReview,listingTypes,reviewImages,purchaseImageProfile,TYPE};

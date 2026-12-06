@@ -174,6 +174,27 @@
     .po-ledger-table .pill{font-size:9.5px;white-space:nowrap}
     .po-ledger-table .po-id{font-weight:800;color:var(--emerald-d)}
     .po-ledger-table .eta-overdue{color:var(--err);font-weight:700}.po-ledger-table .eta-ok{color:var(--emerald-d);font-weight:700}
+    .po-inline-detail-row>td{padding:0!important;white-space:normal!important;overflow:visible!important;background:#f6fbf8;border-bottom:2px solid var(--emerald-d)}
+    .po-inline-detail{padding:8px 10px 12px;min-width:1050px}
+    .po-workspace{margin:0;border:1px solid rgba(4,120,87,.22);border-radius:9px;background:#fff;overflow:hidden}
+    .po-workspace-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;background:var(--emerald-d);color:#fff}
+    .po-workspace-head h2{margin:0;font-size:13px;color:#fff}.po-workspace-head .muted{color:#d8f2e7}
+    .po-workspace-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .po-stage-strip{display:flex;gap:4px;overflow-x:auto;padding:7px 9px;border-bottom:1px solid var(--line);background:#f7fbf9}
+    .po-stage-step{display:flex;align-items:center;gap:5px;min-width:max-content;padding:4px 8px;border-radius:999px;background:#eef2f0;color:#68766f;font-size:10px;font-weight:700}
+    .po-stage-step.done{background:#dcfce7;color:#166534}.po-stage-step.current{background:#d1fae5;color:#065f46;box-shadow:inset 0 0 0 1px #34d399}
+    .po-level-fields{display:flex;gap:7px;align-items:end;flex-wrap:wrap;padding:8px 9px;border-bottom:1px solid var(--line);background:#fffdf6}
+    .po-level-fields .fld{min-width:130px;max-width:190px}.po-level-fields .fld label{font-size:9px}.po-level-fields .fld input{height:30px;padding:4px 7px;font-size:11px}
+    .po-unified-scroll{overflow-x:auto;max-width:100%}
+    .po-unified-table{min-width:2940px;border:0;border-radius:0;table-layout:fixed;font-size:10.5px}
+    .po-unified-table th{position:sticky;top:0;z-index:3;background:#eaf5ef;color:#345248;padding:7px 6px;font-size:8.5px;line-height:1.2;white-space:normal}
+    .po-unified-table td{padding:6px;vertical-align:top;white-space:normal;overflow:visible;line-height:1.25}
+    .po-unified-table input,.po-unified-table select{min-width:0;height:28px;padding:3px 5px;font-size:10.5px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink)}
+    .po-unified-table .thumb{width:46px;height:58px}.po-unified-table .thumb-mini{width:28px;height:35px;margin-top:3px}
+    .po-unified-table .money input{width:82px;text-align:right}
+    .po-unified-table .status-stack{display:grid;gap:3px;min-width:112px}.po-unified-table .pill{width:max-content;font-size:8.5px}
+    .po-unified-table th:nth-child(1){width:92px}.po-unified-table th:nth-child(2){width:125px}.po-unified-table th:nth-child(3){width:100px}.po-unified-table th:nth-child(4){width:105px}.po-unified-table th:nth-child(5){width:90px}.po-unified-table th:nth-child(6){width:82px}.po-unified-table th:nth-child(7){width:86px}.po-unified-table th:nth-child(8){width:120px}.po-unified-table th:nth-child(9){width:70px}.po-unified-table th:nth-child(10){width:70px}.po-unified-table th:nth-child(11){width:70px}.po-unified-table th:nth-child(12){width:70px}.po-unified-table th:nth-child(13){width:84px}.po-unified-table th:nth-child(14){width:78px}.po-unified-table th:nth-child(15){width:88px}.po-unified-table th:nth-child(16){width:90px}.po-unified-table th:nth-child(17){width:86px}.po-unified-table th:nth-child(18){width:86px}.po-unified-table th:nth-child(19){width:90px}.po-unified-table th:nth-child(20){width:92px}.po-unified-table th:nth-child(21){width:90px}.po-unified-table th:nth-child(22){width:110px}.po-unified-table th:nth-child(23){width:100px}.po-unified-table th:nth-child(24){width:150px}
+    .po-workspace-footer{padding:8px 9px;border-top:1px solid var(--line);background:#fbfdfc}
     @media(max-width:980px){.purchase-header-grid{min-width:820px}.lineform{min-width:1700px}}
   </style>
 </head>
@@ -328,7 +349,7 @@
         </div></div>
         <div id="poListHost" class="polist"></div>
       </div>
-      <div id="poDetailHost"></div>
+      <div id="poDetailParking" class="hidden" aria-hidden="true"></div>
     </div>
 
     <!-- ══════════ VIEW 3: PURCHASES SUMMARY ══════════ -->
@@ -1728,9 +1749,9 @@
     var poIndex={};   // id → full PO (from the last list load), used for list-level edit
     var allPos=[];    // full unfiltered list from the last load (search/filter work on this)
     function loadPos(){
-      openPoId=null;   // list is being rebuilt — drop the toggle state
+      var reopenPoId=openPoId;openPoId=null;
       el('poListHost').innerHTML='<p class="muted">Loading…</p>';
-      fetch('/api/procurement/pos').then(r=>r.json()).then(function(d){
+      return fetch('/api/procurement/pos').then(r=>r.json()).then(function(d){
         if(!d.success){ el('poListHost').innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
         poIndex={}; allPos=(d.pos||[]); allPos.forEach(function(p){ poIndex[p.id]=p; });
         refreshOnWayOptions(); renderOnWay();
@@ -1742,6 +1763,8 @@
           vf.innerHTML='<option value="">All vendors</option>'+vendors.map(function(v){ return '<option value="'+esc(v)+'"'+(v===cur?' selected':'')+'>'+esc(v)+'</option>'; }).join('');
         }
         renderPoList();
+        var desiredPoId=openPoId||reopenPoId;
+        if(desiredPoId){openPoId=null;openPo(desiredPoId);}
       });
     }
     // Filter allPos by the search box + vendor/status/source selects, then render.
@@ -1841,6 +1864,19 @@
     });
 
     var openPoId=null;   // which PO is currently expanded below (null = none)
+    function removeInlinePoDetail(){
+      var existing=document.querySelector('.po-inline-detail-row');
+      if(existing)existing.remove();
+    }
+    function mountInlinePoDetail(id,html){
+      removeInlinePoDetail();
+      var row=Array.prototype.find.call(document.querySelectorAll('.porow'),function(node){return node.getAttribute('data-po')===id;});
+      if(!row)return null;
+      var detailRow=document.createElement('tr');detailRow.className='po-inline-detail-row';detailRow.setAttribute('data-po-detail',id);
+      var cell=document.createElement('td');cell.colSpan=9;
+      var host=document.createElement('div');host.id='poDetailHost';host.className='po-inline-detail';host.innerHTML=html||'';
+      cell.appendChild(host);detailRow.appendChild(cell);row.parentNode.insertBefore(detailRow,row.nextSibling);return host;
+    }
     function markOpenRow(){
       Array.prototype.forEach.call(document.querySelectorAll('.porow'),function(r){
         r.classList.toggle('active', r.getAttribute('data-po')===openPoId);
@@ -1848,12 +1884,13 @@
     }
     function openPo(id){
       // Toggle: clicking the PO that's already open collapses it back to the list.
-      if(openPoId===id){ openPoId=null; el('poDetailHost').innerHTML=''; markOpenRow(); return; }
+      if(openPoId===id){ openPoId=null; removeInlinePoDetail(); markOpenRow(); return; }
       openPoId=id; markOpenRow();
-      el('poDetailHost').innerHTML='<div class="panel"><p class="muted">Loading '+esc(id)+'…</p></div>';
+      var host=mountInlinePoDetail(id,'<div class="panel"><p class="muted">Loading '+esc(id)+'…</p></div>');
+      if(!host){openPoId=null;markOpenRow();return;}
       fetch('/api/procurement/pos/'+encodeURIComponent(id)).then(r=>r.json()).then(function(d){
         if(openPoId!==id) return;   // user collapsed or switched while loading
-        if(!d.success){ el('poDetailHost').innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
+        if(!d.success){ var current=el('poDetailHost');if(current)current.innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
         renderPoDetail(d.po);
       });
     }
@@ -2004,23 +2041,33 @@
       if(po.workflowState==='shopify_correction_required') h+='<div class="banner err" style="margin-top:10px"><b>Shopify correction required.</b> '+esc((shopifyCheck&&shopifyCheck.note)||'Review the posted products.')+'</div>';
       if(po.status==='posted'&&isOwnerUser()) h+='<div class="banner" style="margin-top:10px"><button type="button" class="btn ghost" id="repairShopifyImagesBtn">Check &amp; repair missing Shopify photos</button><span id="repairShopifyImagesStatus" class="muted" style="margin-left:8px">Uses saved approved photos only; no AI generation.</span></div>';
       if(po.status==='posted'&&isOwnerUser()) h+='<details class="po-fold" id="shopifyRecoveryFold"><summary>Recover deleted Shopify drafts <span class="po-fold-summary">Check saved listings and recreate only missing products</span></summary><div class="po-fold-body"><label>Inventory on recreated variants <select id="shopifyRecoveryInventory"><option value="zero">Zero — check current stock before setting inventory</option><option value="received">Restore saved received quantities from this PO</option></select></label> <label>Missing selling prices <select id="shopifyRecoveryPrices"><option value="saved">Require saved prices</option><option value="calculated">Use calculated MRP when no saved price remains</option><option value="zero">Use ₹0 on drafts when no saved price remains</option></select></label> <label><input type="checkbox" id="shopifyRecoveryRestocks"> Include deleted restock variants using saved PO quantities</label> <button type="button" class="btn ghost" id="previewShopifyRecoveryBtn">Check recovery availability</button> <button type="button" class="btn ghost" id="recoveryProgressBtn">Check recovery progress</button><div id="shopifyRecoveryPreview" style="margin-top:10px">This check does not write to Shopify. Existing stock and zero-quantity lines are preserved. Select the option to recover deleted restock variants too.</div></div></details>';
-      if(!posted&&isAdminOrOwnerUser()) h+='<details class="po-fold" id="costCalculationFold"><summary>Cost calculation <span class="po-fold-summary">Private landed cost and freight breakdown</span></summary><div class="po-fold-body">'+purchaseCalculationPanel(po)+'</div></details>';
-      h+='<details class="po-fold" id="receivedProductsFold"><summary>Received products &amp; corrections <span class="po-fold-summary">'+(po.lines||[]).length+' rows · photos, quantities, weights and product details</span></summary><div class="po-fold-body">';
+      var stageOrder=['awaiting_purchase_approval','awaiting_delivery','received_awaiting_weight_submission','awaiting_weight_approval','awaiting_final_landed_cost','awaiting_image_references','awaiting_image_creation','image_creation_in_progress','images_ready_for_review','awaiting_image_approval','ready_for_shopify','complete'];
+      var currentStage=po.workflowState||'',stageIndex=stageOrder.indexOf(currentStage);if(stageIndex<0)stageIndex=po.status==='posted'?stageOrder.length-1:(po.status==='received'?2:1);
+      var stageGroups=[['Purchase',0],['Receive',2],['Cost',4],['Images',5],['Barcode',9],['Shopify',10]];
+      var stageStrip=stageGroups.map(function(step){var cls=stageIndex>step[1]?' done':stageIndex===step[1]?' current':'';return '<span class="po-stage-step'+cls+'">'+(cls.indexOf('done')>=0?'✓':'•')+' '+step[0]+'</span>';}).join('');
+      h+='<section class="po-workspace" style="margin-top:10px"><div class="po-workspace-head"><div><h2>Complete purchase workflow</h2><span class="muted">'+(po.lines||[]).length+' product rows · fields unlock as this PO progresses</span></div><div class="po-workspace-actions">'+
+        (!posted&&me.canManage?'<a class="btn ghost sm" target="_blank" rel="noopener" href="/purchase-image-review.html?poId='+encodeURIComponent(po.id)+'">Review &amp; create images</a>':'')+
+        '<span class="pill '+stMeta[0]+'">'+esc(stMeta[1])+'</span></div></div><div class="po-stage-strip">'+stageStrip+'</div>';
       // rates + date-of-receive carried from the advance purchase — editable here before final calc
       if(!posted){
-        h+='<div class="settingsgrid" style="margin-top:12px">'+
+        h+='<div class="po-level-fields">'+
           '<div class="fld"><label>Date of receiving</label><input id="r_dateReceive" type="date" value="'+esc(po.dateReceive||new Date().toISOString().slice(0,10))+'"></div>'+
           (india
             ? '<div class="fld"><label>Total transport ₹ <span class="muted" style="font-weight:400;text-transform:none">split by pieces</span></label><input id="r_transportTotal" type="number" min="0" step="0.01" value="'+esc(po.transportTotal!=null?po.transportTotal:'')+'"></div>'
-            : '<div class="fld"><label>Exchange rate ₹/RMB <span class="muted" style="font-weight:400;text-transform:none">from advance</span></label><input id="r_exRate" type="number" step="0.01" value="'+esc(po.exRate!=null?po.exRate:'')+'"></div>'+
-              '<div class="fld"><label>Freight ₹/gram <span class="muted" style="font-weight:400;text-transform:none">from advance</span></label><input id="r_freight" type="number" step="0.001" value="'+esc(po.freightPerGram!=null?po.freightPerGram:'')+'"></div>')+
+            : (isAdminOrOwnerUser()?'<div class="fld"><label>Exchange rate ₹/RMB</label><input id="r_exRate" type="number" step="0.01" value="'+esc(po.exRate!=null?po.exRate:'')+'"></div>'+
+              '<div class="fld"><label>Freight ₹/gram</label><input id="r_freight" type="number" step="0.001" value="'+esc(po.freightPerGram!=null?po.freightPerGram:'')+'"></div>'+
+              '<div class="fld"><label>Extra logistics CNY</label><input id="r_extraLogistics" type="number" min="0" step="0.01" value="'+esc(po.additionalLogisticsYuan!=null?po.additionalLogisticsYuan:'')+'"></div>':'<span class="muted" style="font-size:11px">Exchange rate and freight are private Admin/Owner fields.</span>'))+
         '</div>'+
         (india?'<p class="sub" style="margin:6px 2px 0">Sourced from <b>India</b> — landed cost = ₹ unit cost + a flat transport share (total ÷ pieces). No exchange rate or per-kg freight. Weights are optional.</p>':'');
       } else if(po.dateReceive){
         h+='<div class="muted" style="font-size:12px;margin-top:8px">Received on <b>'+esc(fmtDate(po.dateReceive))+'</b></div>';
       }
-      // weight-entry table
-      h+='<table style="margin-top:10px"><thead><tr><th>Photo</th><th>Design</th><th>SKU</th><th>Product / Colour / Size</th><th>Class</th><th>Qty</th><th class="money">'+(india?'₹/pc':'¥/pc')+'</th><th>Weight g/pc '+((posted||india)?'':'<span style="color:var(--err)">*</span>')+'</th><th class="money">Line weight</th></tr></thead><tbody>';
+      var costRate=Number(po.exRate!=null?po.exRate:settings.exRate)||0,costFreight=Number(po.freightPerGram!=null?po.freightPerGram:settings.freightPerGram)||0;
+      var costQty=(po.lines||[]).reduce(function(sum,line){return sum+(Number(line.qty)||0);},0);
+      var costTransport=india&&costQty?(Number(po.transportTotal)||0)/costQty:0;
+      var costExtra=!india&&costQty?(Number(po.additionalLogisticsYuan)||0)*costRate/costQty:0;
+      // One progressive line table: receipt, corrections, costing, images, barcode and Shopify stay together.
+      h+='<div class="po-unified-scroll"><table class="po-unified-table"><thead><tr><th>References</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Automatic landed</th><th>Final landed</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
       (po.lines||[]).forEach(function(l,i){
         l.designId=l.designId||String(l.designCode||l.designName||('DESIGN-'+i)).toUpperCase();
         l.designOverrides=l.designOverrides||{};
@@ -2030,52 +2077,63 @@
         var cls = l.classification==='EXISTING' ? '<span class="pill exist">restock</span>' : '<span class="pill new">new</span>';
         if(l.receiptAdded) cls+=' <span class="pill" style="background:#e0f2fe;color:#075985">Extra on arrival</span>';
         else if(Number(l.qty)===0 && l.ordered && Number(l.ordered.qty)>0) cls+=' <span class="pill" style="background:#fef3c7;color:#92400e">Not received</span>';
-        var sizeCell=esc(l.sizeLabel)+(l.chinaSize?(' <span class="muted">(CN '+esc(l.chinaSize)+')</span>'):'');
         var lw=(Number(l.weightGrams)||0)*(Number(l.qty)||0);
+        var gk=groupKeyOf(l),backUrl=(po.backRefs&&po.backRefs[gk])||'',detailUrl=(po.detailRefs&&po.detailRefs[gk])||'';
         var photoCell=(l.photoUrl?'<img class="thumb" src="'+esc(l.photoUrl)+'">':'<span class="muted" style="font-size:11px">none</span>')+
           (posted?'':'<div style="margin-top:3px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(l.photoUrl?'replace':'upload')+'<input type="file" accept="image/*" data-linephoto="'+i+'" style="display:none"></label></div>');
         // Optional back raw photo (admin, new products only). Feeds the AI back shot.
         if(!posted && me.canManage && l.classification!=='EXISTING'){
-          var gk=groupKeyOf(l), backUrl=(po.backRefs&&po.backRefs[gk])||'';
-          var detailUrl=(po.detailRefs&&po.detailRefs[gk])||'';
           photoCell+='<div style="margin-top:5px;padding-top:4px;border-top:1px dashed var(--line)">'+
-            (backUrl?'<img class="thumb" src="'+esc(backUrl)+'" title="Back reference — the AI back photo is built from this">':'<span class="muted" style="font-size:10px">back: none</span>')+
+            (backUrl?'<img class="thumb thumb-mini" src="'+esc(backUrl)+'" title="Back reference — the AI back photo is built from this">':'<span class="muted" style="font-size:10px">back: none</span>')+
             '<div style="margin-top:2px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(backUrl?'replace back':'add back photo')+(po.workflow?' <b>required</b>':' <span style="opacity:.7">(legacy optional)</span>')+'<input type="file" accept="image/*" data-lineback="'+i+'" data-gk="'+esc(gk)+'" style="display:none"></label></div>'+
-            (detailUrl?'<img class="thumb" src="'+esc(detailUrl)+'" title="Detail reference" style="margin-top:5px">':'<span class="muted" style="font-size:10px;display:block;margin-top:5px">detail: none</span>')+
+            (detailUrl?'<img class="thumb thumb-mini" src="'+esc(detailUrl)+'" title="Detail reference" style="margin-top:5px">':'<span class="muted" style="font-size:10px;display:block;margin-top:5px">detail: none</span>')+
             '<div style="margin-top:2px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(detailUrl?'replace detail':'add detail photo')+(po.workflow?' <b>required</b>':' <span style="opacity:.7">(legacy optional)</span>')+'<input type="file" accept="image/*" data-linedetail="'+i+'" data-gk="'+esc(gk)+'" style="display:none"></label></div></div>';
         }
-        // Editable design / sku / product·colour·size cells while the PO isn't posted;
-        // read-only once posted. Each edited-away-from-ordered field self-highlights.
-        var designCellRO = esc(l.designName||'—')+(l.designCode?(' <span class="muted mono" style="font-size:11px">'+esc(l.designCode)+'</span>'):'');
-        var designCell = posted ? designCellRO
-          : edInput(l,'designName',i,{ph:'design name'})+edInput(l,'designCode',i,{mono:true,ph:'vendor code',style:'margin-top:3px'})+
+        // Every agreed product field has its own compact column. It is read-only
+        // after Shopify posting and editable during receiving/correction stages.
+        var designNameCell = posted ? esc(l.designName||'—')
+          : edInput(l,'designName',i,{ph:'product name'})+
             '<div style="margin-top:4px;white-space:nowrap">'+(i===designDefaultIndex?'<button type="button" class="btn ghost sm" data-audit-apply="'+i+'">Apply to all colours</button>':'<button type="button" class="btn ghost sm" data-audit-reset="'+i+'">Reset to design default</button>')+'</div>';
+        var designCodeCell=posted?esc(l.designCode||'—'):edInput(l,'designCode',i,{mono:true,ph:'vendor code'});
         var skuCell = posted ? esc(l.sku||l.skuError||'—')
           : edInput(l,'sku',i,{mono:true,ph:'SKU'});
-        var pcsCell = posted ? (esc(l.productType)+' · '+esc(l.colour)+' · '+sizeCell+'<div class="muted" style="margin-top:3px">'+esc(l.audience||'Not specified')+' · '+esc(l.fit||'Not specified')+'</div>')
-          : edSelect(l,'productType',i,objOpts(lookups.products,l.productType))+
-            edSelect(l,'colour',i,objOpts(lookups.colours,l.colour),{style:'margin-top:3px'})+
-            '<div style="display:flex;gap:4px;margin-top:3px">'+
-              edSelect(l,'sizeLabel',i,optList(sizesFor(l.productType),l.sizeLabel),{style:'flex:1'})+
-              edSelect(l,'chinaSize',i,'<option value="">CN</option>'+optList(CHINA_SIZES,l.chinaSize),{style:'flex:1'})+
-            '</div><div style="display:flex;gap:4px;margin-top:3px">'+
-              edSelect(l,'audience',i,'<option value="">Audience</option>'+optList(['Men','Women','Unisex'],l.audience),{style:'flex:1'})+
-              edSelect(l,'fit',i,'<option value="">Fit</option>'+optList(fitsFor(l.productType),l.fit),{style:'flex:1'})+
-            '</div>';
+        var lineGroup=l.line||po.line||'';
+        var groupCell=posted?esc(lineGroup==='funky'?'SANKI Funky':lineGroup==='casuals'?'SANKI Casuals':'—'):edSelect(Object.assign({},l,{line:lineGroup}),'line',i,'<option value="">Select</option><option value="casuals"'+(lineGroup==='casuals'?' selected':'')+'>SANKI Casuals</option><option value="funky"'+(lineGroup==='funky'?' selected':'')+'>SANKI Funky</option>');
+        var productCell=posted?esc(l.productType||'—'):edSelect(l,'productType',i,objOpts(lookups.products,l.productType));
+        var audienceCell=posted?esc(l.audience||'—'):edSelect(l,'audience',i,'<option value="">Select</option>'+optList(['Men','Women','Unisex'],l.audience));
+        var fitCell=posted?esc(l.fit||'—'):edSelect(l,'fit',i,'<option value="">Select</option>'+optList(fitsFor(l.productType),l.fit));
+        var colourCell=posted?esc(l.colour||'—'):edSelect(l,'colour',i,objOpts(lookups.colours,l.colour));
+        var chinaCell=posted?esc(l.chinaSize||'—'):edSelect(l,'chinaSize',i,'<option value="">—</option>'+optList(CHINA_SIZES,l.chinaSize));
+        var sizeCell=posted?esc(l.sizeLabel||'—'):edSelect(l,'sizeLabel',i,optList(sizesFor(l.productType),l.sizeLabel));
         var qtyDiff = (!posted && isDiff(l,'qty'));
+        var orderedQty=l.ordered&&l.ordered.qty!=null?l.ordered.qty:l.qty;
+        var receivedCell=posted?esc(l.qty):'<input type="number" min="0" step="1" data-q="'+i+'" value="'+(Number(l.qty)||0)+'" class="rcell'+(qtyDiff?' diffcell':'')+'"'+(qtyDiff?(' title="'+esc(diffTitle(l,'qty'))+'"'):' title="Actual received quantity"')+'>'+(Number(l.qty)>0?'<button type="button" class="btn ghost sm" data-notreceived="'+i+'" style="margin-top:4px;white-space:nowrap">Did not arrive</button>':'');
+        var freightPerPiece=india?costTransport:(Number(l.weightGrams)||0)*costFreight,logisticsPerPiece=india?0:costExtra;
+        var autoLanded=india?(Number(l.perPcsYuan)||0)+freightPerPiece:(Number(l.perPcsYuan)||0)*costRate+freightPerPiece+logisticsPerPiece;
+        var finalLanded=Number(l.finalLandedCost)||0,selling=Number(l.manualMrp||l.suggestedMrp||l.calculatedMrp)||0,compare=Number(l.compareAtPrice)||(selling?selling+500:0);
+        var priceEnabled=!posted&&isAdminOrOwnerUser()&&(finalLanded>0||autoLanded>0);
+        var sellingCell=priceEnabled?'<input type="number" min="1" step="1" data-inline-selling data-selling-sku="'+esc(l.sku)+'" value="'+esc(selling||'')+'" placeholder="After cost">':(selling?money(selling):'<span class="muted">Locked</span>');
+        var compareCell=priceEnabled?'<input type="number" min="1" step="1" data-inline-compare data-compare-sku="'+esc(l.sku)+'" value="'+esc(compare||'')+'" placeholder="+₹500">':(compare?money(compare):'<span class="muted">Locked</span>');
+        var refs=(l.photoUrl?1:0)+(backUrl?1:0)+(detailUrl?1:0),review=(po.purchaseImageReview&&po.purchaseImageReview[gk])||{},approvedImages=((po.aiImages&&po.aiImages[gk])||[]).filter(function(image){return image.approved;}).length;
+        var imageStatus='<div class="status-stack"><span class="pill '+(refs===3?'rec':'await')+'">'+refs+'/3 references</span><span class="pill '+(review.status==='published'?'rec':'adv')+'">'+esc(review.status==='published'?'5 views approved':review.status||approvedImages+' views ready')+'</span></div>';
+        var workflowText=po.status==='posted'?'Posted to Shopify':stageIndex>=10?'Ready for Shopify':'Pending workflow';
+        var collectionText=(lineGroup==='funky'?'SANKI Funky':lineGroup==='casuals'?'SANKI Casuals':'Unclassified')+' › '+(l.audience||'Audience')+' › '+(l.productType||'Category');
+        var postingMode=(po.workflow&&po.workflow.shopifyPosting&&po.workflow.shopifyPosting.postingMode)||po.postingMode||'';
+        var sampleLink=po.workflow&&po.workflow.shopifyPosting&&(po.workflow.shopifyPosting.sampleLinks||[])[0];
+        var auditText=l.editedBy?('Edited '+esc(String(l.editedAt||'').slice(0,10))+' · '+esc(l.editedBy)):'No correction';
         h+='<tr>'+
           '<td>'+photoCell+'</td>'+
-          '<td style="min-width:150px">'+designCell+'</td>'+
-          '<td class="mono" style="min-width:120px">'+skuCell+'</td>'+
-          '<td style="min-width:150px">'+pcsCell+'</td><td>'+cls+'</td>'+
-          '<td>'+(posted?esc(l.qty):'<input type="number" min="0" step="1" data-q="'+i+'" value="'+(Number(l.qty)||0)+'" class="rcell'+(qtyDiff?' diffcell':'')+'" style="width:70px"'+(qtyDiff?(' title="'+esc(diffTitle(l,'qty'))+'"'):' title="Actual received qty — edit if it differs from ordered"')+'><div class="muted" style="font-size:10px">Billed '+esc(l.ordered&&l.ordered.qty!=null?l.ordered.qty:l.qty)+'</div>'+(Number(l.qty)>0?'<button type="button" class="btn ghost sm" data-notreceived="'+i+'" style="margin-top:4px;white-space:nowrap">Did not arrive</button>':''))+'</td><td class="money">'+(posted?unit(l.perPcsYuan):edInput(l,'perPcsYuan',i,{type:'number',step:'0.01',style:'width:86px'}))+'</td>'+
-          '<td>'+(posted?esc(l.weightGrams):'<input type="number" min="0" step="1" data-w="'+i+'" data-qty="'+(Number(l.qty)||0)+'" value="'+(l.weightGrams||'')+'" style="width:90px"'+(india?' placeholder="optional"':'')+'>')+'</td>'+
-          '<td class="money" data-lw="'+i+'">'+(lw?(lw.toLocaleString('en-IN')+' g'):'—')+'</td></tr>';
+          '<td>'+designNameCell+'<div style="margin-top:4px">'+cls+'</div></td><td class="mono">'+designCodeCell+'</td><td>'+groupCell+'</td><td>'+productCell+'</td><td>'+audienceCell+'</td><td>'+fitCell+'</td><td>'+colourCell+'</td><td class="mono">'+skuCell+'</td><td>'+chinaCell+'</td><td>'+sizeCell+'</td>'+
+          '<td>'+esc(orderedQty)+'</td><td>'+receivedCell+'</td><td class="money">'+(posted?unit(l.perPcsYuan):edInput(l,'perPcsYuan',i,{type:'number',step:'0.01'}))+'</td>'+
+          '<td>'+(posted?esc(l.weightGrams):'<input type="number" min="0" step="1" data-w="'+i+'" data-qty="'+(Number(l.qty)||0)+'" value="'+(l.weightGrams||'')+'"'+(india?' placeholder="optional"':'')+'>')+'</td>'+
+          '<td class="money" data-lw="'+i+'">'+(lw?(lw.toLocaleString('en-IN')+' g'):'—')+'</td><td class="money">'+(freightPerPiece?money(freightPerPiece):'—')+'</td><td class="money">'+(logisticsPerPiece?money(logisticsPerPiece):'—')+'</td><td class="money">'+sellingCell+'</td><td class="money">'+compareCell+'</td>'+
+          '<td class="money" data-inline-auto="'+esc(l.sku||i)+'">'+(isAdminOrOwnerUser()&&autoLanded?money(autoLanded):'<span class="muted">Private</span>')+'</td><td class="money" data-inline-final="'+esc(l.sku||i)+'">'+(finalLanded?money(finalLanded):'<span class="muted">Awaiting Owner</span>')+'</td><td>'+imageStatus+'</td>'+
+          '<td><div class="status-stack"><span class="pill await">Barcode '+esc(l.barcode||'pending setup')+'</span><span class="pill '+(po.status==='posted'?'posted':'adv')+'">'+workflowText+(postingMode?' · '+esc(postingMode):'')+'</span><span class="muted">'+esc(collectionText)+'</span><span class="muted">'+auditText+'</span>'+(sampleLink?'<a href="'+esc(sampleLink)+'" target="_blank" rel="noopener">Open Shopify sample</a>':'')+'</div></td></tr>';
       });
       var tw=(po.lines||[]).reduce(function(s,l){ return s+(Number(l.weightGrams)||0)*(Number(l.qty)||0); },0);
       var tq=(po.lines||[]).reduce(function(s,l){ return s+(Number(l.qty)||0); },0);
-      h+='<tr class="totalrow"><td colspan="5" style="text-align:right;font-weight:600">Total</td><td style="font-weight:600" id="totQty">'+tq+'</td><td></td><td></td><td class="money" id="totWeight" style="font-weight:700">'+(tw?(tw.toLocaleString('en-IN')+' g / '+(tw/1000).toFixed(2)+' kg'):'—')+'</td></tr>';
-      h+='</tbody></table>';
+      h+='<tr class="totalrow"><td colspan="11" style="text-align:right;font-weight:600">Total</td><td></td><td style="font-weight:600" id="totQty">'+tq+'</td><td></td><td></td><td class="money" id="totWeight" style="font-weight:700">'+(tw?(tw.toLocaleString('en-IN')+' g / '+(tw/1000).toFixed(2)+' kg'):'—')+'</td><td colspan="8"></td></tr>';
+      h+='</tbody></table></div>';
       if(!posted) h+='<div style="margin-top:10px"><button type="button" class="btn ghost sm" id="showReceiptAdd">+ Add product received but not on bill</button><span class="muted" style="font-size:12px;margin-left:8px">The original invoice stays attached. Missing lines remain at zero; only received pieces go to Shopify.</span></div>'+
         '<div id="receiptAddForm" class="hidden" style="margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--ivory2)"><b>Unexpected product received</b><div class="muted" style="font-size:12px;margin:4px 0 10px">Add one SKU/size row at a time. This is recorded as an arrival difference, not added to the original bill.</div><div class="lineform">'+
         '<div class="fld wide"><label>Design name</label><input data-ra="designName" placeholder="Product name"></div><div class="fld"><label>Vendor product code</label><input data-ra="designCode"></div>'+
@@ -2086,7 +2144,6 @@
         '<div class="fld"><label>Weight g/piece</label><input data-ra="weightGrams" type="number" min="0" step="1"></div><div class="fld"><label>SKU (optional)</label><input data-ra="sku" placeholder="Auto if blank"></div>'+
         '<div class="fld wide"><label>Original product photo</label><input id="receiptAddPhoto" type="file" accept="image/*"><span class="muted" id="receiptAddPhotoStatus">Required for new products</span></div></div>'+
         '<div style="display:flex;gap:8px;margin-top:10px;align-items:center"><button type="button" class="btn sm" id="saveReceiptAdd">Save extra product</button><button type="button" class="btn ghost sm" id="cancelReceiptAdd">Cancel</button><span id="receiptAddStatus" role="status" class="muted"></span></div></div>';
-      if(posted) h+=purchaseCostPanel(po);
       var nDiff=poDiffCount(po);
       if(nDiff) h+='<div class="diffnote">⚠ <b>'+nDiff+' line'+(nDiff===1?'':'s')+'</b> differ'+(nDiff===1?'s':'')+' from what was ordered — the highlighted cells were corrected after ordering. Hover a highlighted cell to see the original value.</div>';
       if(!posted){
@@ -2096,6 +2153,7 @@
         h+='<div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">'+
           '<button class="btn" id="saveCorrBtn" title="Save colour / SKU / category / size / audience / fit / design / qty corrections — differences from what was ordered stay highlighted for future audits">💾 Save corrections</button>'+
           '<button class="btn ghost" id="computeBtn">Save weights &amp; preview landed cost</button>'+
+          (isAdminOrOwnerUser()?'<button class="btn ghost" id="saveInlinePricesBtn">Save selling prices</button><span class="muted" id="inlinePriceStatus"></span>':'')+
           recvCtl+
           '<span class="muted" style="align-self:center;font-size:12px">Preview only — this no longer marks the PO received. Use “Mark goods received” when stock physically arrives.</span>'+
         '</div>';
@@ -2108,18 +2166,7 @@
         if(po.workflowState==='images_ready_for_review') h+='<div class="banner info"><b>Codex drafts returned.</b> Inspect every image and listing field. Reject anything incorrect; when everything is complete, <button class="btn sm" id="submitImagesApprovalBtn">Submit images for final approval</button></div>';
         if(po.workflowState==='awaiting_image_approval') h+='<div class="banner info"><b>Final image approval awaited.</b> Admin must inspect and approve the complete PO.</div>';
       }
-      h+='</div></details>';
-      h+='</div>';
-      // AI STUDIO — available at every non-posted stage (incl. ADVANCE) so listing
-      // photos + SEO are prepared during the shipping lead time, not at receive.
-      var studioAllowed=!workflowV2||['awaiting_image_creation','image_creation_in_progress','images_ready_for_review','image_correction_required','awaiting_image_approval','ready_for_shopify'].indexOf(po.workflowState)>=0;
-      if(me.canManage && !posted && studioAllowed){
-        h+='<section class="panel"><h2>Product images</h2><p>Original purchase photos are already attached. Create and review the same five views used in Image Review, with comments under each photo.</p><a class="btn" target="_blank" rel="noopener" href="/purchase-image-review.html?poId='+encodeURIComponent(po.id)+'">Review &amp; create purchase images</a><p class="muted">Approved images refresh here automatically. Review SEO and continue normal posting as before. No separate photo upload or paid image generation is required for the Codex queue.</p></section>';
-        h+='<details class="panel po-fold" id="studioPanel"><summary>Earlier studio &amp; SEO <span class="po-fold-summary">Saved drafts and listing copy</span></summary><div class="po-fold-body"><h2 style="margin-top:0">Listing images &amp; copy — new products</h2>'+
-           '<p class="sub">Work product by product: confirm its audience and presets, generate its images, generate its SEO names, review, then approve the product. Bulk actions skip completed products and keep every product’s saved rules. No back view is invented without a real back photo.</p>'+
-           ((canStartPaidImages()||(canReviewHeldImage()&&(!workflowV2||po.workflowState==='awaiting_image_approval')))?'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">'+(canStartPaidImages()?'<button type="button" class="btn" id="generatePoImagesBtn">Generate images for complete PO</button><button type="button" class="btn ghost" id="generatePoSeoBtn">Generate SEO for complete PO</button><button type="button" class="btn ghost" id="stopPoImagesBtn">Stop all image generation</button>':'')+(canReviewHeldImage()&&(!workflowV2||po.workflowState==='awaiting_image_approval')?'<button type="button" class="btn ghost" id="approvePoBtn">Approve complete PO</button>':'')+'<span class="muted">Owner generates through Codex; Admin reviews and approves.</span></div><div class="muted" id="poGenerationStatus" style="margin-bottom:8px"></div><div class="muted" id="poApprovalStatus" role="status" style="margin-bottom:8px"></div>':'')+
-           '<div id="studioHost"><p class="muted">Loading new products…</p></div></div></details>';
-      }
+      h+='</section></div>';
       h+='<div id="receiveHost"></div>';
       el('poDetailHost').innerHTML=h;
       function decidePurchase(decision){
@@ -2129,7 +2176,7 @@
           if(!note.trim())return;
         }
         fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/purchase-approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:decision,note:note})})
-          .then(readJson).then(function(d){if(!d.success)throw new Error(d.error||'Approval failed.');loadPos();openPoId=null;el('poDetailHost').innerHTML='';})
+          .then(readJson).then(function(d){if(!d.success)throw new Error(d.error||'Approval failed.');openPoId=null;removeInlinePoDetail();loadPos();})
           .catch(function(error){alert(error.message);});
       }
       var approvePurchaseBtn=el('approvePurchaseBtn');if(approvePurchaseBtn)approvePurchaseBtn.onclick=function(){decidePurchase('approve');};
@@ -2144,13 +2191,22 @@
       var approveWeightsBtn=el('approveWeightsBtn');if(approveWeightsBtn)approveWeightsBtn.onclick=function(){decideWeights('approve');};
       var returnWeightsBtn=el('returnWeightsBtn');if(returnWeightsBtn)returnWeightsBtn.onclick=function(){decideWeights('changes_required');};
       var confirmLandedBtn=el('confirmLandedBtn');if(confirmLandedBtn)confirmLandedBtn.onclick=function(){
-        var extra=prompt('Additional logistics charge in CNY for this PO (divided across received pieces):',po.additionalLogisticsYuan||0);if(extra===null)return;
+        var extra=el('r_extraLogistics')?el('r_extraLogistics').value:(po.additionalLogisticsYuan||0);
         fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/final-landed-cost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({additionalLogisticsYuan:extra,copyAutomatic:true})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});
       };
       var manualLandedBtn=el('manualLandedBtn');if(manualLandedBtn)manualLandedBtn.onclick=function(){
-        var extra=prompt('Additional logistics charge in CNY for this PO (divided across received pieces):',po.additionalLogisticsYuan||0);if(extra===null)return;
+        var extra=el('r_extraLogistics')?el('r_extraLogistics').value:(po.additionalLogisticsYuan||0);
         var costs={};for(var ci=0;ci<(po.lines||[]).length;ci++){var line=po.lines[ci];if(!(Number(line.qty)>0))continue;var value=prompt('Final landed cost per piece for '+(line.sku||line.designName||('line '+(ci+1)))+':',line.finalLandedCost||'');if(value===null)return;if(!(Number(value)>0)){alert('Enter a positive final landed cost for every received SKU.');return;}costs[line.sku]=value;}
         fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/final-landed-cost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({additionalLogisticsYuan:extra,costs:costs,copyAutomatic:false})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});
+      };
+      var saveInlinePricesBtn=el('saveInlinePricesBtn');if(saveInlinePricesBtn)saveInlinePricesBtn.onclick=function(){
+        var host=el('poDetailHost'),prices={},comparePrices={};
+        Array.prototype.forEach.call(host.querySelectorAll('[data-inline-selling]'),function(input){if(input.getAttribute('data-selling-sku'))prices[input.getAttribute('data-selling-sku')]=input.value;});
+        Array.prototype.forEach.call(host.querySelectorAll('[data-inline-compare]'),function(input){if(input.getAttribute('data-compare-sku'))comparePrices[input.getAttribute('data-compare-sku')]=input.value;});
+        saveInlinePricesBtn.disabled=true;var status=el('inlinePriceStatus');if(status)status.textContent='Saving…';
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/selling-prices',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({prices:prices,comparePrices:comparePrices})}).then(readJson).then(function(result){
+          if(!result.success)throw new Error(result.error||'Could not save selling prices.');if(status)status.textContent='Saved.';saveInlinePricesBtn.disabled=false;openPoId=null;openPo(po.id);
+        }).catch(function(error){saveInlinePricesBtn.disabled=false;if(status)status.textContent=error.message;});
       };
       var submitImageRefsBtn=el('submitImageRefsBtn');if(submitImageRefsBtn)submitImageRefsBtn.onclick=function(){
         submitImageRefsBtn.disabled=true;
@@ -2164,7 +2220,7 @@
         resumeBtn.disabled=true; var status=el('resumePostingStatus'); status.textContent='Checking Shopify…';
         fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/resume-posting',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(readJson).then(function(d){
           if(!d.success)throw new Error(d.error||'Could not continue posting.');
-          alert('Posting completed safely. '+(d.created||[]).length+' missing product(s) created with their approved photos; '+(d.alreadyPresent||[]).length+' existing product(s) skipped.'); loadPos(); openPoId=null; el('poDetailHost').innerHTML='';
+          alert('Posting completed safely. '+(d.created||[]).length+' missing product(s) created with their approved photos; '+(d.alreadyPresent||[]).length+' existing product(s) skipped.');openPoId=null;removeInlinePoDetail();loadPos();
         }).catch(function(e){resumeBtn.disabled=false;status.textContent=e.message;alert(e.message);});
       };
       var repairBtn=el('repairShopifyImagesBtn'); if(repairBtn)repairBtn.onclick=function(){
@@ -2180,8 +2236,6 @@
       var recoveryPrices=el('shopifyRecoveryPrices');if(recoveryPrices)recoveryPrices.onchange=function(){el('shopifyRecoveryPreview').textContent='Pricing choice changed. Check recovery availability again before recreating drafts.';};
       var recoveryRestocks=el('shopifyRecoveryRestocks');if(recoveryRestocks)recoveryRestocks.onchange=function(){el('shopifyRecoveryPreview').textContent='Restock choice changed. Check recovery availability again before recreating drafts.';};
       var recoveryMode=el('shopifyRecoveryInventory');if(recoveryMode)recoveryMode.onchange=function(){el('shopifyRecoveryPreview').textContent='Inventory choice changed. Check recovery availability again before recreating drafts.';};
-      el('poDetailHost').scrollIntoView({behavior:'smooth'});
-      if(me.canManage && !posted) initStudioFor(po.id);
       if(!posted){
         var addToggle=el('showReceiptAdd'),addForm=el('receiptAddForm');
         if(addToggle) addToggle.onclick=function(){addForm.classList.remove('hidden');addToggle.classList.add('hidden');};
@@ -2221,7 +2275,7 @@
         });
         el('computeBtn').onclick=function(){ computeReceive(po.id); };
         var scb=el('saveCorrBtn'); if(scb) scb.onclick=function(){ saveCorrections(po.id); };
-        var auditCommonFields=['designName','designCode','productType','fit','audience','perPcsYuan'];
+        var auditCommonFields=['designName','designCode','line','productType','fit','audience','perPcsYuan'];
         function auditDesignIndexes(index){
           var line=(currentPo.lines||[])[index]||{},id=String(line.designId||line.designCode||line.designName||'').toUpperCase(),out=[];
           (currentPo.lines||[]).forEach(function(other,i){if(String(other.designId||other.designCode||other.designName||'').toUpperCase()===id)out.push(i);});return out;
@@ -2306,7 +2360,7 @@
           if(!confirm('Cancel '+po.id+'? Its invoice, products, SKUs and complete audit history will be preserved.')) return;
           fetch('/api/procurement/pos/'+encodeURIComponent(po.id),{method:'DELETE'}).then(r=>r.json()).then(function(d){
             if(!d.success){ alert(d.error||'Could not delete'); return; }
-            el('poDetailHost').innerHTML='<div class="banner ok">'+esc(po.id)+' deleted.</div>'; loadPos();
+            var deletedHost=el('poDetailHost');if(deletedHost)deletedHost.innerHTML='<div class="banner ok">'+esc(po.id)+' deleted.</div>';openPoId=null;loadPos();
           }).catch(function(e){ alert(e.message); });
         };
       }
@@ -2360,7 +2414,7 @@
       fetch('/api/procurement/pos/'+encodeURIComponent(id)+'/receive',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({ weights:collectWeights(), qtys:collectQtys(),
           exRate:(el('r_exRate')?el('r_exRate').value:''),
-          freightPerGram:(el('r_freight')?el('r_freight').value:el('freightPerGram').value),
+          freightPerGram:(el('r_freight')?el('r_freight').value:(el('freightPerGram')?el('freightPerGram').value:'')),
           transportTotal:(el('r_transportTotal')?el('r_transportTotal').value:''),
           dateReceive:(el('r_dateReceive')&&el('r_dateReceive').value)?el('r_dateReceive').value:new Date().toISOString().slice(0,10) })
       }).then(r=>r.json()).then(function(d){
@@ -2429,54 +2483,22 @@
     }
 
     function renderReceive(d, id){
-      var india=d.origin==='india';
-      var unit=function(v){ return india?money(v):yuan(v); };
-      var h='<div class="panel"><h2 style="margin-top:0">Final landed cost</h2>'+
-        (india?'<p class="sub" style="margin:0 2px 8px">India PO — landed = ₹ unit cost + transport share (₹'+(Number(d.transportTotal)||0).toLocaleString('en-IN')+' ÷ '+((d.lines||[]).reduce(function(s,l){return s+(Number(l.qty)||0);},0)||0)+' pcs = '+money(d.transportPerPc)+'/pc).</p>':'')+
-        '<p class="sub" style="margin:0 0 8px">The highest calculated MRP among received variants is the default for every colour and size of the same design. Edit any selling price to override it, or clear it to restore the automatic price, then Save selling prices. The saved amount is sent to Shopify.</p>'+
-        '<table><thead><tr><th>Design</th><th>SKU</th><th>Product / Colour / Size</th><th class="money">'+(india?'₹/pc':'¥/pc')+'</th><th class="money">'+(india?'Transport':'Freight')+'</th><th class="money">Landed</th><th class="money">Calculated MRP</th><th class="money">Selling price</th><th class="money">Compare-at</th><th>Qty</th></tr></thead><tbody>';
-      (d.lines||[]).forEach(function(l,lineIndex){
-        h+='<tr><td>'+esc(l.designName||'—')+(l.designCode?(' <span class="muted mono" style="font-size:11px">'+esc(l.designCode)+'</span>'):'')+'</td>'+
-          '<td class="mono">'+esc(l.sku||'—')+'</td><td>'+esc(l.productType)+' · '+esc(l.colour)+' · '+esc(l.sizeLabel)+'</td>'+
-          '<td class="money">'+unit(l.perPcsYuan)+'</td><td class="money">'+money(l.freightPerPc)+'</td><td class="money">'+money(l.landed)+'</td><td class="money">'+money(l.calculatedMrp||l.suggestedMrp)+'</td>'+
-          '<td class="money"><input type="number" min="1" step="1" data-selling-price data-selling-sku="'+esc(l.sku)+'" value="'+esc(l.suggestedMrp)+'" style="width:105px;text-align:right" aria-label="Selling price for '+esc(l.sku||l.designName||('line '+(lineIndex+1)))+'">'+(l.mrpOverridden?'<div class="muted" style="font-size:10px">Manual</div>':'')+'</td>'+
-          '<td class="money"><input type="number" min="1" step="1" data-compare-price data-compare-sku="'+esc(l.sku)+'" value="'+esc(l.compareAtPrice||((Number(l.suggestedMrp)||0)+500))+'" style="width:105px;text-align:right" aria-label="Compare-at price for '+esc(l.sku||l.designName||('line '+(lineIndex+1)))+'"><div class="muted" style="font-size:10px">default +₹500</div></td><td>'+esc(l.qty)+'</td></tr>';
+      // Keep costing in the same progressive rows instead of opening a second table.
+      var host=el('poDetailHost');
+      function nodesFor(attribute,sku){return Array.prototype.filter.call(host.querySelectorAll('['+attribute+']'),function(node){return node.getAttribute(attribute)===String(sku);});}
+      (d.lines||[]).forEach(function(line,index){
+        var key=line.sku||index;
+        nodesFor('data-inline-auto',key).forEach(function(node){node.textContent=money(line.landed);});
+        nodesFor('data-inline-final',key).forEach(function(node){node.innerHTML=line.finalLandedCost?money(line.finalLandedCost):'<span class="muted">Awaiting Owner</span>';});
+        nodesFor('data-selling-sku',line.sku).forEach(function(input){if(input.hasAttribute('data-inline-selling'))input.value=line.suggestedMrp||line.calculatedMrp||'';});
+        nodesFor('data-compare-sku',line.sku).forEach(function(input){if(input.hasAttribute('data-inline-compare'))input.value=line.compareAtPrice||((Number(line.suggestedMrp||line.calculatedMrp)||0)+500);});
       });
-      h+='</tbody></table><div style="margin-top:10px"><button type="button" class="btn ghost" id="saveSellingPricesBtn">Save selling prices</button><span class="muted" id="sellingPriceStatus" style="margin-left:8px"></span></div></div>';
-
-      if(me.canManage){
-        if((d.newProducts||[]).length){
-          // The AI studio itself lives in the PO detail (above) so it can be
-          // prepared during lead time; here we only remind + gate the post.
-          h+='<div class="banner" style="background:#eff6ff;color:#1e3a8a;border:1px solid #bfdbfe">Listing photos &amp; SEO are managed in the <b>AI image studio</b> above. Every new product needs an approved photo + approved SEO before you can post.</div>';
-        }
-        if((d.existingAdds||[]).length){
-          h+='<h2>Existing variants — add received stock</h2><div class="panel"><table><thead><tr><th>SKU</th><th>Add qty</th><th class="money">Landed</th></tr></thead><tbody>';
-          d.existingAdds.forEach(function(e){ h+='<tr><td class="mono">'+esc(e.sku)+'</td><td>+'+e.qty+'</td><td class="money">'+money(e.landed)+'</td></tr>'; });
-          h+='</tbody></table></div>';
-        }
-        if(isOwnerUser()) h+='<div class="panel" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">'+
-          '<div><label style="font-size:12px;font-weight:700">Shopify visibility <select id="shopifyPostingMode" style="margin-left:6px"><option value="draft">Draft</option><option value="pos">POS only</option><option value="online">POS + Online Store</option></select></label><div class="muted" style="font-size:12.5px;margin-top:5px" id="studioNote">Group, gender and category are added as collection tags automatically. Stock lands at the saved warehouse.</div></div>'+
-          '<button class="btn warn" id="postBtn">✓ Approve &amp; post to Shopify</button></div>';
-      } else {
-        h+='<div class="banner ok">Purchase received and saved. No separate admin approval is required.</div>';
-      }
-      h+='<div id="postResult"></div>';
-      el('receiveHost').innerHTML=h;
-      if(me.canManage){
-        receiveId=id;
-        var priceBtn=el('saveSellingPricesBtn');if(priceBtn)priceBtn.onclick=function(){
-          var prices={},comparePrices={};Array.prototype.forEach.call(el('receiveHost').querySelectorAll('[data-selling-price]'),function(input){prices[input.getAttribute('data-selling-sku')]=input.value;});Array.prototype.forEach.call(el('receiveHost').querySelectorAll('[data-compare-price]'),function(input){comparePrices[input.getAttribute('data-compare-sku')]=input.value;});
-          priceBtn.disabled=true;var priceStatus=el('sellingPriceStatus');priceStatus.textContent='Saving…';
-          fetch('/api/procurement/pos/'+encodeURIComponent(id)+'/selling-prices',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({prices:prices,comparePrices:comparePrices})}).then(readJson).then(function(result){
-            if(!result.success)throw new Error(result.error||'Could not save selling prices.');priceStatus.textContent='Saved. Shopify will use these prices.';priceBtn.disabled=false;computeReceive(id);
-          }).catch(function(error){priceBtn.disabled=false;priceStatus.textContent=error.message;});
-        };
-        // Studio state was already prepared in the PO detail (initStudioFor) and
-        // persists in module-level `studio`; here we just gate the post button.
-        if(el('postBtn'))el('postBtn').onclick=function(){ postToShopify(id); };
-        refreshPostGate();
-      }
+      var newCount=(d.newProducts||[]).length,restockCount=(d.existingAdds||[]).length;
+      var h='<div class="banner ok"><b>Weights and costing saved in the table above.</b> '+newCount+' new product group(s) · '+restockCount+' existing variant update(s).</div>';
+      if(me.canManage&&newCount)h+='<div class="banner info">Images are handled from the <b>Review &amp; create images</b> button in this same PO. All required views and SEO must be approved before Shopify posting.</div>';
+      if(isOwnerUser())h+='<div class="po-workspace-footer"><div><label style="font-size:12px;font-weight:700">Shopify visibility <select id="shopifyPostingMode" style="margin-left:6px"><option value="draft">Draft</option><option value="pos">POS only</option><option value="online">POS + Online Store</option></select></label><div class="muted" id="studioNote" style="font-size:12px;margin-top:5px">The Owner posts only after costing, images and barcode are complete.</div></div><button class="btn warn" id="postBtn">Approve &amp; post to Shopify</button></div>';
+      h+='<div id="postResult"></div>';el('receiveHost').innerHTML=h;receiveId=id;
+      if(el('postBtn')){el('postBtn').onclick=function(){postToShopify(id);};refreshPostGate();}
     }
 
     // ══════════ AI STUDIO ══════════
@@ -3090,7 +3112,9 @@
     }
     function refreshPostGate(){
       var d=lastReceive, btn=el('postBtn'); if(!btn) return;
-      var pend=(d.newProducts||[]).filter(function(np){ return !studioReadyFor(np); }).length;
+      var review=(d.po&&d.po.purchaseImageReview)||{};
+      var ready=function(np){return review[np.key]?review[np.key].status==='published':studioReadyFor(np);};
+      var pend=(d.newProducts||[]).filter(function(np){ return !ready(np); }).length;
       btn.disabled=pend>0||!!(productApprovalRun&&receiveId===productApprovalRun.poId);
       var note=el('studioNote');
       if(note) note.innerHTML = pend>0
@@ -3345,9 +3369,13 @@
     function collectApproved(){
       var d=lastReceive;
       var nps=(d.newProducts||[]).map(function(np){
-        var seo=(studio.seo[np.key]&&studio.seo[np.key].seo)||np.seo;
+        var savedSeo=((d.po&&d.po.seoDraft)||[]).find(function(item){return item.key===np.key;});
+        var seo=(studio.seo[np.key]&&studio.seo[np.key].seo)||(savedSeo&&savedSeo.seo)||np.seo;
         var required=paidTypesFor(np);
-        var imgs=(studio.images[np.key]||[]).filter(function(x){return x.approved&&required.indexOf(x.type)>=0&&x.url!==np.photoUrl;}).map(function(x){return { url:x.url, alt:seo.imageAlt }; });
+        var purchaseReview=d.po&&d.po.purchaseImageReview&&d.po.purchaseImageReview[np.key];
+        var savedImages=(d.po&&d.po.aiImages&&d.po.aiImages[np.key])||[];
+        var imagePool=purchaseReview&&purchaseReview.status==='published'?savedImages.filter(function(image){return image.purchaseImageReviewJobId===purchaseReview.jobId;}):(studio.images[np.key]||[]).filter(function(image){return required.indexOf(image.type)>=0;});
+        var imgs=imagePool.filter(function(x){return x.approved&&x.url!==np.photoUrl;}).map(function(x){return { url:x.url, alt:(seo&&seo.imageAlt)||'' }; });
         return { key:np.key, colour:np.colour, productType:np.productType, vendor:np.vendor, designCode:np.designCode, variants:np.variants, seo:seo, images:imgs };
       });
       return { newProducts:nps, existingAdds:d.existingAdds||[] };
@@ -3394,12 +3422,14 @@
       el('ppConfirm').onclick=function(){ close(); doPost(id,postingMode); };
     }
     function postToShopify(id){
-      if(productApprovalRun||(lastReceive.newProducts||[]).some(function(np){return !studioReadyFor(np);})){alert('Wait for approval to finish and approve every product’s current images and SEO before posting.');return;}
+      var review=(lastReceive.po&&lastReceive.po.purchaseImageReview)||{};
+      if(productApprovalRun||(lastReceive.newProducts||[]).some(function(np){return review[np.key]?review[np.key].status!=='published':!studioReadyFor(np);})){alert('Approve every product’s current images and SEO before posting.');return;}
       if(!el('warehouse').value){ alert('Choose and Save a warehouse location first (tab ①).'); return; }
       showPostPreview(id);
     }
     function doPost(id,postingMode){
-      if(id!==receiveId||productApprovalRun||(lastReceive.newProducts||[]).some(function(np){return !studioReadyFor(np);})){alert('The PO or its approval changed. Reopen the posting preview after approving the current images and SEO.');return;}
+      var review=(lastReceive.po&&lastReceive.po.purchaseImageReview)||{};
+      if(id!==receiveId||productApprovalRun||(lastReceive.newProducts||[]).some(function(np){return review[np.key]?review[np.key].status!=='published':!studioReadyFor(np);})){alert('The PO or its approval changed. Reopen the posting preview after approving the current images and SEO.');return;}
       var btn=el('postBtn'); btn.disabled=true; btn.textContent='Posting…';
       var payload=collectApproved(); payload.approve=true; payload.poId=id; payload.warehouseLocationId=el('warehouse').value;payload.postingMode=postingMode||'draft';
       fetch('/api/procurement/commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
