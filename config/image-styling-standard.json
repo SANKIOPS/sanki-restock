@@ -1,5 +1,25 @@
 {
   "version": 1,
+  "profiles": {
+    "casuals": {
+      "name": "SANKI Casuals",
+      "model_origin": "International adult models",
+      "direction": "Understated old-money styling in a light limestone estate or quiet premium neutral setting",
+      "pairing": "Neutral tailored or baggy wide-leg trousers for uppers; refined plain supporting upper for bottoms",
+      "footwear": "Leather loafers or another approved refined option",
+      "accessories": "Subtle coordinated watch; other accessories off unless deliberately selected",
+      "women_uppers": "Always tucked into the supporting trousers without changing the garment construction"
+    },
+    "funky": {
+      "name": "SANKI Funky",
+      "model_origin": "Indian adult models",
+      "direction": "Youthful clean streetwear catalogue styling with a restrained neutral studio or modern urban feel",
+      "pairing": "Complementary jeans, cargos, trousers or shorts appropriate to the photographed article; the sold garment remains dominant",
+      "footwear": "Minimal white sneakers unless another approved option is selected",
+      "accessories": "Off by default; add only a deliberately selected accessory that does not cover graphics or construction",
+      "women_uppers": "Always tucked into the supporting trousers without changing the garment construction"
+    }
+  },
   "views": [
     "front",
     "detail",

@@ -767,7 +767,7 @@ function normLine(v) {
 // edit that makes a tracked field differ from `l.ordered` is a discrepancy
 // the UI highlights — so a bill audited months later still shows what was
 // corrected. The baseline is written ONCE and never overwritten.
-const ORDERED_FIELDS = ['qty', 'colour', 'productType', 'sizeLabel', 'chinaSize', 'designName', 'designCode', 'sku', 'fit', 'audience', 'perPcsYuan'];
+const ORDERED_FIELDS = ['qty', 'line', 'colour', 'productType', 'sizeLabel', 'chinaSize', 'designName', 'designCode', 'sku', 'fit', 'audience', 'perPcsYuan'];
 function orderedSnapshot(l) {
   const o = {};
   ORDERED_FIELDS.forEach(k => { o[k] = l[k] == null ? '' : l[k]; });
@@ -2581,7 +2581,7 @@ router.post('/api/procurement/pos/:id/receipt-add', async (req, res) => {
 // field that ends up differing from `ordered` is a highlighted discrepancy.
 // A direct SKU correction remains possible, but changing product type, colour
 // or size automatically rebuilds the SKU while retaining its article serial.
-const LINE_EDIT_FIELDS = ['designName', 'designCode', 'productType', 'colour', 'sizeLabel', 'chinaSize', 'fit', 'audience', 'sku', 'perPcsYuan'];
+const LINE_EDIT_FIELDS = ['designName', 'designCode', 'line', 'productType', 'colour', 'sizeLabel', 'chinaSize', 'fit', 'audience', 'sku', 'perPcsYuan'];
 const MODEL_IMAGE_TYPES = new Set(['female','male','model-front','model-side','model-side-female','model-side-male']);
 function retireAudienceModelImages(po, key, previousAudience, nextAudience) {
   const images = (po.aiImages || {})[key] || [];
@@ -2619,12 +2619,12 @@ router.post('/api/procurement/pos/:id/line-edits', async (req, res) => {
     let changed = false;
     const oldGroup = groupKey(l);
     const priorAudience = l.audience;
-    const oldCopy = ['designName', 'designCode', 'productType', 'colour', 'sizeLabel', 'fit', 'audience'].map(k => String(l[k] || ''));
+    const oldCopy = ['designName', 'designCode', 'line', 'productType', 'colour', 'sizeLabel', 'fit', 'audience'].map(k => String(l[k] || ''));
     const priorSku = l.sku;
     const priorIdentity = [l.productType, l.colour, l.sizeLabel].map(v => String(v == null ? '' : v));
     if (e) LINE_EDIT_FIELDS.forEach(k => {
       if (e[k] == null) return;
-      let v = k === 'perPcsYuan' ? Math.max(0, num(e[k])) : String(e[k]).trim();
+      let v = k === 'perPcsYuan' ? Math.max(0, num(e[k])) : k === 'line' ? normLine(e[k]) : String(e[k]).trim();
       if (k === 'sku') v = v.toUpperCase();
       const oldValue = k === 'perPcsYuan' ? Math.max(0, num(l[k])) : String(l[k] == null ? '' : l[k]);
       if (v !== oldValue) { l[k] = v; changed = true; }
@@ -2644,13 +2644,15 @@ router.post('/api/procurement/pos/:id/line-edits', async (req, res) => {
       l.serialUsed = rebuilt.serialUsed;
       l.skuError = rebuilt.error;
     }
-    if (oldCopy.some((v, idx) => v !== ['designName', 'designCode', 'productType', 'colour', 'sizeLabel', 'fit', 'audience'].map(k => String(l[k] || ''))[idx])) {
+    if (oldCopy.some((v, idx) => v !== ['designName', 'designCode', 'line', 'productType', 'colour', 'sizeLabel', 'fit', 'audience'].map(k => String(l[k] || ''))[idx])) {
       copyChanged.add(oldGroup);
       copyChanged.add(groupKey(l));
     }
     if (priorAudience !== l.audience) audienceChanged.set(oldGroup, {previous:priorAudience,next:l.audience});
     if (changed) { l.editedAt = now; l.editedBy = who; touched++; }
   });
+  const activeGroups=[...new Set((po.lines||[]).map(line=>normLine(line.line)).filter(Boolean))];
+  po.line=activeGroups.length===1?activeGroups[0]:'';
   reconcileStudioKeysAfterLineEdit(po, beforeLines, po.lines || []);
   for (const [key, audiences] of audienceChanged) retireAudienceModelImages(po,key,audiences.previous,audiences.next);
   if(audienceChanged.size){

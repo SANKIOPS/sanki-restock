@@ -51,19 +51,20 @@ test('accounts can override calculated MRP before Shopify posting', () => {
   assert.match(source, /selling-prices/);
   assert.match(source, /manualMrp \|\| calculatedMrp/);
   assert.match(source, /price: l\.suggestedMrp/);
-  assert.match(html, /Calculated MRP/);
+  assert.match(html, /Automatic landed/);
   assert.match(html, /Save selling prices/);
-  assert.match(html, /data-selling-price/);
+  assert.match(html, /data-inline-selling/);
 });
 
-test('purchase studio offers separate guarded image and SEO generation for the complete PO', () => {
+test('purchases use the unified Codex image review workflow instead of a second studio panel', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'procurement.html'), 'utf8');
-  assert.match(html, /Generate images for complete PO/);
-  assert.match(html, /Generate SEO for complete PO/);
-  assert.match(html, /generatePaidGroups\('all'\)/);
-  assert.match(html, /function generateSeoForPo/);
-  assert.match(html, /missingPaidDrafts\(item\.np\)\.images\.length/);
-  assert.match(html, /Bulk actions skip completed products and keep every product’s saved rules/);
+  const review = fs.readFileSync(path.join(__dirname, '..', 'modules', 'purchase-image-review.js'), 'utf8');
+  assert.match(html, /Review &amp; create images/);
+  assert.match(html, /purchase-image-review\.html\?poId=/);
+  assert.doesNotMatch(html, /<h2>Product images<\/h2>/);
+  assert.doesNotMatch(html, /id="studioPanel"/);
+  assert.match(review, /name:'SANKI Casuals'/);
+  assert.match(review, /name:'SANKI Funky'/);
 });
 
 test('basic women’s listing copy says Top, while winter keeps the bill product type', () => {
@@ -310,7 +311,9 @@ test('owner and procurement roles receive the full Purchases workflow in the UI'
   assert.match(html, /userRoles\.indexOf\('owner'\)>=0/);
   assert.match(html, /userRoles\.indexOf\('procurement'\)>=0/);
   assert.match(html, /userRoles\.indexOf\('inventory'\)>=0/);
-  assert.match(html, /if\(me\.canManage && !posted\)/);
+  assert.match(html, /isAdminOrOwnerUser\(\)/);
+  assert.match(html, /isOwnerUser\(\)/);
+  assert.match(html, /Complete purchase workflow/);
   assert.match(html, /Final preview/);
   assert.match(html, /Confirm &amp; post to Shopify/);
 });
@@ -456,7 +459,7 @@ test('product audience control retires old model views but preserves product pho
   assert.match(js,/const audience = audiences\.length === 1/);
   assert.match(js,/retireAudienceModelImages\(po,key,oldAudiences\.join/);
   assert.match(js,/expireStalePaidAttempts\(po\);\s*if \(\(\(po\.openaiPilot/);
-  assert.match(html,/required\.indexOf\(x\.type\)>=0/);
+  assert.match(html,/image\.purchaseImageReviewJobId===purchaseReview\.jobId/);
   assert.match(html,/id="f_audience"><option value="">Select/);
   assert.match(js,/audience:\s*\(raw\.audience \|\| ''\)\.trim\(\)/);
 });
@@ -471,7 +474,8 @@ test('receipt can record missing and extra products without deleting the billed 
   const js = fs.readFileSync(path.join(__dirname, '..', 'modules', 'procurement.js'), 'utf8');
   assert.match(html, /Did not arrive/);
   assert.match(html, /Add product received but not on bill/);
-  assert.match(html, /Billed '\+esc\(l\.ordered/);
+  assert.match(html, /<th>Ordered<\/th><th>Received<\/th>/);
+  assert.match(html, /var orderedQty=l\.ordered&&l\.ordered\.qty/);
   assert.match(js, /router\.post\('\/api\/procurement\/pos\/:id\/receipt-missing'/);
   assert.match(js, /line\.qty = 0/);
   assert.match(js, /router\.post\('\/api\/procurement\/pos\/:id\/receipt-add'/);

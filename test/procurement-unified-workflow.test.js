@@ -1,0 +1,32 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {purchaseImageProfile}=require('../modules/purchase-image-review');
+
+test('clicked purchase expands inline into one progressive workflow table',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'..','public','procurement.html'),'utf8');
+  assert.match(html,/function mountInlinePoDetail\(id,html\)/);
+  assert.match(html,/row\.parentNode\.insertBefore\(detailRow,row\.nextSibling\)/);
+  assert.match(html,/Complete purchase workflow/);
+  assert.match(html,/<th>References<\/th><th>Product name<\/th><th>Vendor code<\/th><th>Group<\/th>/);
+  assert.match(html,/<th>Ordered<\/th><th>Received<\/th><th>Purchase cost<\/th><th>Weight \/ pc<\/th>/);
+  assert.match(html,/<th>Freight \/ pc<\/th><th>Logistics \/ pc<\/th><th>Selling price<\/th><th>Compare at<\/th><th>Automatic landed<\/th><th>Final landed<\/th>/);
+  assert.match(html,/<th>Image status<\/th><th>Barcode · Shopify · activity<\/th>/);
+  assert.doesNotMatch(html,/id="costCalculationFold"|id="receivedProductsFold"|<h2>Product images<\/h2>/);
+  assert.doesNotMatch(html,/poDetailHost'\)\.scrollIntoView/);
+});
+
+test('Casuals and Funky have separate image defaults and women uppers stay tucked',()=>{
+  const casuals=purchaseImageProfile({line:'casuals'},{productType:'Shirt',audience:'Women'});
+  const funky=purchaseImageProfile({line:'funky'},{productType:'Top',audience:'Women'});
+  assert.deepEqual([casuals.name,casuals.defaults.modelOrigin,casuals.defaults.aesthetic,casuals.defaults.shoes,casuals.defaults.tuck],['SANKI Casuals','International','Limestone estate','Leather loafers','Tucked in']);
+  assert.deepEqual([funky.name,funky.defaults.modelOrigin,funky.defaults.aesthetic,funky.defaults.shoes,funky.defaults.tuck],['SANKI Funky','Indian','Streetwear','Minimal white sneakers','Tucked in']);
+  assert.equal(funky.defaults.watch,false);
+  assert.equal(casuals.defaults.watch,true);
+});
+
+test('product group can be corrected line by line and is part of the frozen ordered baseline',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'..','modules','procurement.js'),'utf8');
+  assert.match(source,/ORDERED_FIELDS = \['qty', 'line'/);
+  assert.match(source,/LINE_EDIT_FIELDS = \['designName', 'designCode', 'line'/);
+  assert.match(source,/k === 'line' \? normLine\(e\[k\]\)/);
+});
