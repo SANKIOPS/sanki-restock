@@ -1960,7 +1960,10 @@
       return '<select class="'+cls+'"'+t+' data-f="'+f+'" data-i="'+i+'"'+(o.style?(' style="'+o.style+'"'):'')+'>'+optionsHtml+'</select>'; }
     // Count and explain discrepancies against the frozen original PO. Admin and
     // Owner receive a separate, readable ordered-versus-received audit table.
-    var DIFF_FIELD_META=[['qty','Quantity'],['perPcsYuan','Purchase cost / pc'],['line','Group'],['colour','Colour'],['productType','Category'],['sizeLabel','India size'],['chinaSize','China size'],['designName','Product name'],['designCode','Vendor code'],['sku','SKU'],['fit','Fit'],['audience','Gender']];
+    // `line` is an internal merchandising classification (Funky/Casuals), not a
+    // supplier arrival variance. Keep it out of this report so the affected-line
+    // count matches the actual bill/receipt corrections.
+    var DIFF_FIELD_META=[['qty','Quantity'],['perPcsYuan','Purchase cost / pc'],['colour','Colour'],['productType','Category'],['sizeLabel','India size'],['chinaSize','China size'],['designName','Product name'],['designCode','Vendor code'],['sku','SKU'],['fit','Fit'],['audience','Gender']];
     function poDiffCount(po){ return (po.lines||[]).filter(function(l){ return l&&((l.receiptAdded&&!l.ordered)||(l.ordered&&DIFF_FIELD_META.some(function(meta){return isDiff(l,meta[0]);}))); }).length; }
     function diffCurrency(po,value){var n=Number(value)||0;return (po.origin==='india'?'₹':'¥')+n.toLocaleString('en-IN',{maximumFractionDigits:2});}
     function diffValue(po,key,value){if(key==='qty')return (Number(value)||0)+' pcs';if(key==='perPcsYuan'||key==='amount')return diffCurrency(po,value);return String(value==null||value===''?'—':value);}
