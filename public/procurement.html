@@ -172,6 +172,8 @@
     .po-ledger-table th:nth-child(1){width:42px}.po-ledger-table th:nth-child(2){width:92px}.po-ledger-table th:nth-child(3){width:170px}.po-ledger-table th:nth-child(4){width:130px}.po-ledger-table th:nth-child(5){width:104px}.po-ledger-table th:nth-child(6){width:150px}.po-ledger-table th:nth-child(7){width:64px}.po-ledger-table th:nth-child(8){width:148px}.po-ledger-table th:nth-child(9){width:190px}
     .po-ledger-table .poLineSel{width:100%;min-width:0;height:27px;font-size:10.5px!important;padding:3px 5px!important;margin:0!important;border-radius:5px!important}
     .po-ledger-table .pill{font-size:9.5px;white-space:nowrap}
+    .po-status-jump{border:0;cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:2px}
+    .po-status-jump:hover,.po-status-jump:focus{box-shadow:0 0 0 2px rgba(4,120,87,.2);outline:0}
     .po-ledger-table .po-id{font-weight:800;color:var(--emerald-d)}
     .po-ledger-table .eta-overdue{color:var(--err);font-weight:700}.po-ledger-table .eta-ok{color:var(--emerald-d);font-weight:700}
     .po-inline-detail-row>td{padding:0!important;white-space:normal!important;overflow:visible!important;background:#f6fbf8;border-bottom:2px solid var(--emerald-d)}
@@ -1804,6 +1806,9 @@
       Array.prototype.forEach.call(el('poListHost').querySelectorAll('.porow'),function(r){
         r.onclick=function(e){ if(e.target && (e.target.classList.contains('poCheck')||e.target.tagName==='LABEL')) return; openPo(r.getAttribute('data-po')); };
       });
+      Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poStatusJump'),function(button){
+        button.onclick=function(e){e.stopPropagation();openPo(button.getAttribute('data-po'),'final-landed');};
+      });
       Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poCheck'),function(c){ c.onclick=function(e){ e.stopPropagation(); }; c.onchange=updateBulkBar; });
       // Per-row Line tagging (Funky / Casuals) — posts immediately, no page reload.
       Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poLineSel'),function(sel){
@@ -1833,7 +1838,7 @@
       if(p.workflowState==='awaiting_purchase_approval')m=['adv','Approval awaited'];
       else if(p.workflowState==='changes_required')m=['adv','Changes required'];
       else if(p.workflowState==='awaiting_weight_approval')m=['rec','Weight approval awaited'];
-      else if(p.workflowState==='awaiting_final_landed_cost')m=['rec','Final landed cost awaited'];
+      else if(p.workflowState==='awaiting_final_landed_cost')m=['rec','Final landed cost awaiting Owner'];
       var n=(p.lines||[]).length;
       var eta='—';
       if(p.status!=='posted' && p.expectedReceiveDate){
@@ -1849,7 +1854,10 @@
         '<option value="funky"'+(p.line==='funky'?' selected':'')+'>SANKI Funky</option>'+
         '<option value="casuals"'+(p.line==='casuals'?' selected':'')+'>SANKI Casuals</option>'+
       '</select>';
-      return '<tr class="porow" data-po="'+esc(p.id)+'"><td>'+chk+'</td><td class="po-id">'+esc(p.id)+'</td><td title="'+esc(p.vendor||'—')+'">'+esc(p.vendor||'—')+'</td><td title="'+esc(p.billNo||'—')+'">'+esc(p.billNo||'—')+'</td><td>'+esc(p.datePurchase?fmtDate(p.datePurchase):'—')+'</td><td>'+eta+'</td><td>'+n+'</td><td>'+lineSel+'</td><td><span class="pill '+m[0]+'">'+esc(m[1])+'</span></td></tr>';
+      var statusControl=p.workflowState==='awaiting_final_landed_cost'
+        ? '<button type="button" class="pill '+m[0]+' poStatusJump" data-po="'+esc(p.id)+'" title="Open '+esc(p.id)+' at final landed cost">'+esc(m[1])+'</button>'
+        : '<span class="pill '+m[0]+'">'+esc(m[1])+'</span>';
+      return '<tr class="porow" data-po="'+esc(p.id)+'"><td>'+chk+'</td><td class="po-id">'+esc(p.id)+'</td><td title="'+esc(p.vendor||'—')+'">'+esc(p.vendor||'—')+'</td><td title="'+esc(p.billNo||'—')+'">'+esc(p.billNo||'—')+'</td><td>'+esc(p.datePurchase?fmtDate(p.datePurchase):'—')+'</td><td>'+eta+'</td><td>'+n+'</td><td>'+lineSel+'</td><td>'+statusControl+'</td></tr>';
     }
     // bulk edit / delete (delegated — the buttons live inside poListHost)
     el('poListHost').addEventListener('click',function(e){
@@ -1882,9 +1890,17 @@
         r.classList.toggle('active', r.getAttribute('data-po')===openPoId);
       });
     }
-    function openPo(id){
+    function focusOpenPoSection(focus){
+      if(focus!=='final-landed')return;
+      var target=document.querySelector('[data-po-focus="final-landed"]'),scroller=target&&target.closest('.po-unified-scroll');
+      if(!target||!scroller)return;
+      scroller.scrollLeft=Math.max(0,target.offsetLeft-scroller.clientWidth*.55);
+      target.scrollIntoView({block:'nearest',inline:'center'});
+      target.style.boxShadow='inset 0 -3px 0 #047857';
+    }
+    function openPo(id,focus){
       // Toggle: clicking the PO that's already open collapses it back to the list.
-      if(openPoId===id){ openPoId=null; removeInlinePoDetail(); markOpenRow(); return; }
+      if(openPoId===id){ if(focus){focusOpenPoSection(focus);return;} openPoId=null; removeInlinePoDetail(); markOpenRow(); return; }
       openPoId=id; markOpenRow();
       var host=mountInlinePoDetail(id,'<div class="panel"><p class="muted">Loading '+esc(id)+'…</p></div>');
       if(!host){openPoId=null;markOpenRow();return;}
@@ -1892,6 +1908,7 @@
         if(openPoId!==id) return;   // user collapsed or switched while loading
         if(!d.success){ var current=el('poDetailHost');if(current)current.innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
         renderPoDetail(d.po);
+        if(focus)setTimeout(function(){focusOpenPoSection(focus);},0);
       });
     }
     var currentPo=null;
@@ -2024,6 +2041,7 @@
       var actions = posted ? '' :
         '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="editPoBtn">Edit</button><button class="btn danger sm" id="delPoBtn">Cancel purchase</button></div>';
       var stMeta=STATUS_META[po.status]||['adv',po.status];
+      if(po.workflowState==='awaiting_final_landed_cost')stMeta=['rec','Final landed cost awaiting Owner'];
       var h='<div class="po-sticky"><div><b>'+esc(po.id)+'</b> <span class="muted">· Vendor: '+esc(po.vendor||'—')+(po.billNo?(' · bill '+esc(po.billNo)):'')+'</span></div>'+
         '<span class="pill '+stMeta[0]+'">'+esc(stMeta[1])+'</span></div>';
       h+='<div class="panel"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">'+
@@ -2067,7 +2085,7 @@
       var costTransport=india&&costQty?(Number(po.transportTotal)||0)/costQty:0;
       var costExtra=!india&&costQty?(Number(po.additionalLogisticsYuan)||0)*costRate/costQty:0;
       // One progressive line table: receipt, corrections, costing, images, barcode and Shopify stay together.
-      h+='<div class="po-unified-scroll"><table class="po-unified-table"><thead><tr><th>References</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Automatic landed</th><th>Final landed</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
+      h+='<div class="po-unified-scroll"><table class="po-unified-table"><thead><tr><th>References</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Automatic landed</th><th data-po-focus="final-landed">Final landed</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
       (po.lines||[]).forEach(function(l,i){
         l.designId=l.designId||String(l.designCode||l.designName||('DESIGN-'+i)).toUpperCase();
         l.designOverrides=l.designOverrides||{};
@@ -2111,6 +2129,10 @@
         var freightPerPiece=india?costTransport:(Number(l.weightGrams)||0)*costFreight,logisticsPerPiece=india?0:costExtra;
         var autoLanded=india?(Number(l.perPcsYuan)||0)+freightPerPiece:(Number(l.perPcsYuan)||0)*costRate+freightPerPiece+logisticsPerPiece;
         var finalLanded=Number(l.finalLandedCost)||0,selling=Number(l.manualMrp||l.suggestedMrp||l.calculatedMrp)||0,compare=Number(l.compareAtPrice)||(selling?selling+500:0);
+        var finalLandedCell=finalLanded?money(finalLanded):'<span class="muted">Awaiting Owner</span>';
+        if(!posted&&po.workflowState==='awaiting_final_landed_cost'&&isOwnerUser()&&Number(l.qty)>0){
+          finalLandedCell='<input type="number" min="0.01" step="0.01" data-final-landed-input data-final-sku="'+esc(l.sku||'')+'" value="'+esc(finalLanded||autoLanded.toFixed(2))+'" aria-label="Final landed cost for '+esc(l.sku||l.designName||('line '+(i+1)))+'">';
+        }
         var priceEnabled=!posted&&isAdminOrOwnerUser()&&(finalLanded>0||autoLanded>0);
         var sellingCell=priceEnabled?'<input type="number" min="1" step="1" data-inline-selling data-selling-sku="'+esc(l.sku)+'" value="'+esc(selling||'')+'" placeholder="After cost">':(selling?money(selling):'<span class="muted">Locked</span>');
         var compareCell=priceEnabled?'<input type="number" min="1" step="1" data-inline-compare data-compare-sku="'+esc(l.sku)+'" value="'+esc(compare||'')+'" placeholder="+₹500">':(compare?money(compare):'<span class="muted">Locked</span>');
@@ -2127,7 +2149,7 @@
           '<td>'+esc(orderedQty)+'</td><td>'+receivedCell+'</td><td class="money">'+(posted?unit(l.perPcsYuan):edInput(l,'perPcsYuan',i,{type:'number',step:'0.01'}))+'</td>'+
           '<td>'+(posted?esc(l.weightGrams):'<input type="number" min="0" step="1" data-w="'+i+'" data-qty="'+(Number(l.qty)||0)+'" value="'+(l.weightGrams||'')+'"'+(india?' placeholder="optional"':'')+'>')+'</td>'+
           '<td class="money" data-lw="'+i+'">'+(lw?(lw.toLocaleString('en-IN')+' g'):'—')+'</td><td class="money">'+(freightPerPiece?money(freightPerPiece):'—')+'</td><td class="money">'+(logisticsPerPiece?money(logisticsPerPiece):'—')+'</td><td class="money">'+sellingCell+'</td><td class="money">'+compareCell+'</td>'+
-          '<td class="money" data-inline-auto="'+esc(l.sku||i)+'">'+(isAdminOrOwnerUser()&&autoLanded?money(autoLanded):'<span class="muted">Private</span>')+'</td><td class="money" data-inline-final="'+esc(l.sku||i)+'">'+(finalLanded?money(finalLanded):'<span class="muted">Awaiting Owner</span>')+'</td><td>'+imageStatus+'</td>'+
+          '<td class="money" data-inline-auto="'+esc(l.sku||i)+'">'+(isAdminOrOwnerUser()&&autoLanded?money(autoLanded):'<span class="muted">Private</span>')+'</td><td class="money" data-inline-final="'+esc(l.sku||i)+'">'+finalLandedCell+'</td><td>'+imageStatus+'</td>'+
           '<td><div class="status-stack"><span class="pill await">Barcode '+esc(l.barcode||'pending setup')+'</span><span class="pill '+(po.status==='posted'?'posted':'adv')+'">'+workflowText+(postingMode?' · '+esc(postingMode):'')+'</span><span class="muted">'+esc(collectionText)+'</span><span class="muted">'+auditText+'</span>'+(sampleLink?'<a href="'+esc(sampleLink)+'" target="_blank" rel="noopener">Open Shopify sample</a>':'')+'</div></td></tr>';
       });
       var tw=(po.lines||[]).reduce(function(s,l){ return s+(Number(l.weightGrams)||0)*(Number(l.qty)||0); },0);
@@ -2159,7 +2181,7 @@
         '</div>';
         if(po.workflowState==='received_awaiting_weight_submission') h+='<div class="banner info"><b>Next:</b> verify quantities and weights, save them, then <button class="btn sm" id="submitWeightsBtn">Submit weights for approval</button></div>';
         if(po.workflowState==='awaiting_weight_approval') h+='<div class="banner info"><b>Weight approval awaited.</b>'+(isAdminOrOwnerUser()?' <button class="btn sm" id="approveWeightsBtn">Approve weights</button> <button class="btn ghost sm" id="returnWeightsBtn">Request changes</button>':'')+'</div>';
-        if(po.workflowState==='awaiting_final_landed_cost') h+='<div class="banner info"><b>Weight approved.</b> The Owner must confirm final landed cost.'+(isOwnerUser()?' <button class="btn sm" id="confirmLandedBtn">Copy automatic costs to final</button> <button class="btn ghost sm" id="manualLandedBtn">Enter final costs manually</button>':'')+'</div>';
+        if(po.workflowState==='awaiting_final_landed_cost') h+='<div class="banner info"><b>Weight approved.</b> The Owner can edit each Final Landed value in the table, then approve it.'+(isOwnerUser()?' <button class="btn sm" id="approveFinalLandedBtn">Approve entered final costs</button> <button class="btn ghost sm" id="confirmLandedBtn">Use automatic costs &amp; approve</button>':'')+'</div>';
         if(po.workflowState==='awaiting_image_references') h+='<div class="banner info"><b>Next:</b> upload front, back and detail references for every new product, confirm the audience, then <button class="btn sm" id="submitImageRefsBtn">Submit references for Codex creation</button></div>';
         if(['awaiting_image_creation','image_creation_in_progress'].indexOf(po.workflowState)>=0) h+='<div class="banner info"><b>Owner notified.</b> '+(isOwnerUser()?'Open Listing images &amp; SEO and prepare each Codex batch.':'The Owner is preparing the images through Codex. You will be notified when drafts return.')+'</div>';
         if(po.workflowState==='image_correction_required') h+='<div class="banner warn"><b>Codex correction requested.</b> '+esc((po.workflow&&po.workflow.imageCreationSubmission&&po.workflow.imageCreationSubmission.note)||'The Owner must return a corrected image batch.')+'</div>';
@@ -2194,10 +2216,16 @@
         var extra=el('r_extraLogistics')?el('r_extraLogistics').value:(po.additionalLogisticsYuan||0);
         fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/final-landed-cost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({additionalLogisticsYuan:extra,copyAutomatic:true})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});
       };
-      var manualLandedBtn=el('manualLandedBtn');if(manualLandedBtn)manualLandedBtn.onclick=function(){
+      var approveFinalLandedBtn=el('approveFinalLandedBtn');if(approveFinalLandedBtn)approveFinalLandedBtn.onclick=function(){
         var extra=el('r_extraLogistics')?el('r_extraLogistics').value:(po.additionalLogisticsYuan||0);
-        var costs={};for(var ci=0;ci<(po.lines||[]).length;ci++){var line=po.lines[ci];if(!(Number(line.qty)>0))continue;var value=prompt('Final landed cost per piece for '+(line.sku||line.designName||('line '+(ci+1)))+':',line.finalLandedCost||'');if(value===null)return;if(!(Number(value)>0)){alert('Enter a positive final landed cost for every received SKU.');return;}costs[line.sku]=value;}
-        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/final-landed-cost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({additionalLogisticsYuan:extra,costs:costs,copyAutomatic:false})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){alert(e.message);});
+        var costs={},invalid=[];
+        Array.prototype.forEach.call(el('poDetailHost').querySelectorAll('[data-final-landed-input]'),function(input){
+          var sku=input.getAttribute('data-final-sku'),value=Number(input.value);
+          if(!sku||!(value>0))invalid.push(sku||input.getAttribute('aria-label')||'SKU');else costs[sku]=value;
+        });
+        if(invalid.length){alert('Enter a positive final landed cost for every received SKU.');return;}
+        approveFinalLandedBtn.disabled=true;
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/final-landed-cost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({additionalLogisticsYuan:extra,costs:costs,copyAutomatic:false})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error);openPoId=null;loadPos();openPo(po.id);}).catch(function(e){approveFinalLandedBtn.disabled=false;alert(e.message);});
       };
       var saveInlinePricesBtn=el('saveInlinePricesBtn');if(saveInlinePricesBtn)saveInlinePricesBtn.onclick=function(){
         var host=el('poDetailHost'),prices={},comparePrices={};
@@ -2489,7 +2517,7 @@
       (d.lines||[]).forEach(function(line,index){
         var key=line.sku||index;
         nodesFor('data-inline-auto',key).forEach(function(node){node.textContent=money(line.landed);});
-        nodesFor('data-inline-final',key).forEach(function(node){node.innerHTML=line.finalLandedCost?money(line.finalLandedCost):'<span class="muted">Awaiting Owner</span>';});
+        nodesFor('data-inline-final',key).forEach(function(node){var input=node.querySelector('[data-final-landed-input]');if(input){input.value=line.finalLandedCost||line.landed||input.value;}else{node.innerHTML=line.finalLandedCost?money(line.finalLandedCost):'<span class="muted">Awaiting Owner</span>';}});
         nodesFor('data-selling-sku',line.sku).forEach(function(input){if(input.hasAttribute('data-inline-selling'))input.value=line.suggestedMrp||line.calculatedMrp||'';});
         nodesFor('data-compare-sku',line.sku).forEach(function(input){if(input.hasAttribute('data-inline-compare'))input.value=line.compareAtPrice||((Number(line.suggestedMrp||line.calculatedMrp)||0)+500);});
       });

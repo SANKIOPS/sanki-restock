@@ -1163,7 +1163,17 @@ function legacyWorkflowStage(po) {
   if (!po) return '';
   if (po.status === 'posted') return 'complete';
   if (po.status === 'posting_partial') return 'shopify_posting_interrupted';
-  if (po.status === 'received') return 'received_awaiting_processing';
+  if (po.status === 'received') {
+    const receivedLines = (po.lines || []).filter(line => num(line.qty) > 0);
+    const allReceivedLinesWeighed = po.origin === 'india' ||
+      (receivedLines.length > 0 && receivedLines.every(line => num(line.weightGrams) > 0));
+    const finalLandedCostMissing = receivedLines.some(line => !(num(line.finalLandedCost) > 0));
+    // Older purchases pre-date the v2 approval object. Derive their next real
+    // action from the saved line data so a fully weighed PO does not remain
+    // labelled only as "Received — weighed" while Owner COGS is outstanding.
+    if (allReceivedLinesWeighed && finalLandedCostMissing) return 'awaiting_final_landed_cost';
+    return 'received_awaiting_processing';
+  }
   return 'awaiting_delivery';
 }
 function workflowStage(po) { return String(po && po.workflow && po.workflow.stage || legacyWorkflowStage(po)); }

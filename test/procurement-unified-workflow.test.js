@@ -9,10 +9,24 @@ test('clicked purchase expands inline into one progressive workflow table',()=>{
   assert.match(html,/Complete purchase workflow/);
   assert.match(html,/<th>References<\/th><th>Product name<\/th><th>Vendor code<\/th><th>Group<\/th>/);
   assert.match(html,/<th>Ordered<\/th><th>Received<\/th><th>Purchase cost<\/th><th>Weight \/ pc<\/th>/);
-  assert.match(html,/<th>Freight \/ pc<\/th><th>Logistics \/ pc<\/th><th>Selling price<\/th><th>Compare at<\/th><th>Automatic landed<\/th><th>Final landed<\/th>/);
+  assert.match(html,/<th>Freight \/ pc<\/th><th>Logistics \/ pc<\/th><th>Selling price<\/th><th>Compare at<\/th><th>Automatic landed<\/th><th data-po-focus="final-landed">Final landed<\/th>/);
   assert.match(html,/<th>Image status<\/th><th>Barcode · Shopify · activity<\/th>/);
   assert.doesNotMatch(html,/id="costCalculationFold"|id="receivedProductsFold"|<h2>Product images<\/h2>/);
   assert.doesNotMatch(html,/poDetailHost'\)\.scrollIntoView/);
+});
+
+test('final landed cost status is explicit and opens the owner cost column',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'..','public','procurement.html'),'utf8');
+  const source=fs.readFileSync(path.join(__dirname,'..','modules','procurement.js'),'utf8');
+  assert.match(source,/allReceivedLinesWeighed && finalLandedCostMissing/);
+  assert.match(html,/Final landed cost awaiting Owner/);
+  assert.match(html,/class="pill '\+m\[0\]\+' poStatusJump"/);
+  assert.match(html,/openPo\(button\.getAttribute\('data-po'\),'final-landed'\)/);
+  assert.match(html,/function focusOpenPoSection\(focus\)/);
+  assert.match(html,/data-final-landed-input/);
+  assert.match(html,/id="approveFinalLandedBtn">Approve entered final costs/);
+  assert.match(html,/copyAutomatic:false/);
+  assert.match(source,/Only the Owner can confirm final landed cost/);
 });
 
 test('Casuals and Funky have separate image defaults and women uppers stay tucked',()=>{
