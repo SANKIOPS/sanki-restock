@@ -2198,6 +2198,14 @@ function allowedPayingAccount(req, nature, account) {
   const allowed=payingAccountsForReq(req,nature),exact=allowed.find(name=>name.toLowerCase()===candidate.toLowerCase()),digits=candidate.replace(/\D/g,''),matches=allowed.filter(name=>digits&&name.replace(/\D/g,'').endsWith(digits));
   return exact||(matches.length===1?matches[0]:undefined);
 }
+function loanPaymentNature(req, loanNature, account, requestedNature) {
+  const key=canonicalAccountName(account).toLowerCase(),loanEntity=normalizedNature(loanNature),requested=String(requestedNature||'').trim().toUpperCase();
+  const owners=NATURES.filter(nature=>companyAccountsForNature(nature).some(name=>canonicalAccountName(name).toLowerCase()===key));
+  const payingNature=requested
+    ? (NATURES.includes(requested)?requested:'')
+    : (owners.includes(loanEntity)?loanEntity:(owners.length===1?owners[0]:''));
+  return payingNature&&owners.includes(payingNature)&&approvalNatures(req).includes(payingNature)?payingNature:'';
+}
 function ledgerAccountsForNature(s, nature) {
   const n = normalizedNature(nature), names = new Set(companyAccountsForNature(n));
   if(n==='SANKI'){names.add(PAYTM_CLEARING_ACCOUNT);names.add(VELOCITY_CLEARING_ACCOUNT);names.add('Velocity Shipping Wallet');names.add(gokwikAccounting.CLEARING);}
@@ -4762,7 +4770,7 @@ router.get('/api/expenses/balances', (req, res) => {
     (s.adjustments || []).filter(x => !x.accountingExcluded&&accountVendorChargeInScope(x,nature) && posted(x.account,x.date)).forEach(x => { adj[x.account] = (adj[x.account] || 0) + num(x.amount); });
     Object.values(s.receivables||{}).filter(x=>normalizedNature(x.nature)===nature).forEach(x=>(x.collections||[]).filter(c=>posted(c.account,c.date)).forEach(c=>{collected[c.account]=(collected[c.account]||0)+num(c.amount);}));
     (s.receipts || []).filter(x=>!x.accountingExcluded&&!x.historicalOpening&&normalizedNature(x.nature)===nature&&posted(x.account,x.date)).forEach(x=>{collected[x.account]=(collected[x.account]||0)+num(x.amount);});
-    balanceProjection.loanRepayments.filter(x=>!x.linkedExpenseMovementId&&normalizedNature(x.nature)===nature&&posted(x.account,x.date)).forEach(x=>{paidOut[x.account]=(paidOut[x.account]||0)+num(x.amount);});
+    balanceProjection.loanRepayments.filter(x=>!x.linkedExpenseMovementId&&normalizedNature(x.payingNature||x.nature)===nature&&posted(x.account,x.date)).forEach(x=>{paidOut[x.account]=(paidOut[x.account]||0)+num(x.amount);});
     if(nature==='SANKI')personalFundingRows(s).forEach(f=>{
       if(posted(f.account,f.date))collected[f.account]=(collected[f.account]||0)+num(f.amount);
       (f.repayments||[]).forEach(p=>{if(posted(p.account,p.date))paidOut[p.account]=(paidOut[p.account]||0)+num(p.amount);});
@@ -5301,17 +5309,18 @@ router.post('/api/expenses/loans/:id/repay',(req,res)=>{
   const s=loadStore(),b=req.body||{},loan=(s.receipts||[]).find(r=>r.id===req.params.id&&expenseLoans.isLoan(r));
   if(!loan)return res.status(404).json({success:false,error:'Loan not found.'});
   if(!approvalNatures(req).includes(normalizedNature(loan.nature))||!accountVisibleToReq(req,loan.account))return res.status(403).json({success:false,error:'You cannot repay this loan.'});
-  const account=allowedCompanyAccount(s,loan.nature,b.account),proofs=proofList(b.proofs,b.proof);
-  if(!account)return res.status(400).json({success:false,error:'Choose a paying account in the borrowing entity.'});
+  const account=allowedPayingAccount(req,loan.nature,b.account),payingNature=account&&loanPaymentNature(req,loan.nature,account,b.payingNature),proofs=proofList(b.proofs,b.proof);
+  if(!account&&!accountVisibleToReq(req,canonicalAccountName(b.account)))return res.status(403).json({success:false,error:'This account is restricted to the Owner.'});
+  if(!account||!payingNature)return res.status(400).json({success:false,error:'Choose an authorized paying account and its correct entity.'});
   if(!accountVisibleToReq(req,account))return res.status(403).json({success:false,error:'This account is restricted to the Owner.'});
   if(!proofs.length)return res.status(400).json({success:false,error:'Repayment proof is required.'});
   try{
-    const prepared=expenseLoans.prepareRepayment(s,loan,b,{account,amount:b.amount,date:b.date,note:b.note,bankReference:b.reference,proof:proofs[0],proofs,createdBy:req.user.username,createdAt:new Date().toISOString()},appBankMovements(s,account,loan.nature));
+    const prepared=expenseLoans.prepareRepayment(s,loan,b,{account,payingNature,amount:b.amount,date:b.date,note:b.note,bankReference:b.reference,proof:proofs[0],proofs,createdBy:req.user.username,createdAt:new Date().toISOString()},appBankMovements(s,account,payingNature));
     if(prepared.existing)return res.json({success:true,repayment:prepared.existing,duplicate:true});
-    assertLoanOpenPeriod(s,loan.nature,account,prepared.candidate.date);
+    assertLoanOpenPeriod(s,payingNature,account,prepared.candidate.date);
     const repayment=expenseLoans.addRepayment(s,prepared.candidate);
     const action=num(repayment.principalAmount)>0&&num(repayment.interestAmount)>0?'LOAN_PRINCIPAL_AND_INTEREST_PAID':num(repayment.interestAmount)>0?'LOAN_INTEREST_PAID':'LOAN_PRINCIPAL_REPAID';
-    audit(s,req,action,'loan',loan.id,{nature:loan.nature,account,after:repayment,note:repayment.note});saveStore(s);
+    audit(s,req,action,'loan',loan.id,{nature:loan.nature,payingNature,account,after:repayment,note:repayment.note});saveStore(s);
     res.json({success:true,repayment,position:expenseLoans.position(s,loan)});
   }catch(error){res.status(error.status||500).json({success:false,error:error.status?error.message:'The loan change could not be saved safely. Retry once; if it continues, contact support.'});}
 });
@@ -5328,7 +5337,7 @@ router.post('/api/expenses/loans/:id/link-interest-expense',(req,res)=>{
   const source=loanInterestExpenseCandidates(s,req,[nature]).find(row=>row.movementId===movementId);
   if(!source)return res.status(404).json({success:false,error:'The paid expense is unavailable, already linked, or outside this loan entity.'});
   if(source.date<loan.date)return res.status(400).json({success:false,error:'An interest payment cannot precede the loan receipt.'});
-  const repayment=expenseLoans.addRepayment(s,{loanId:loan.id,nature,source:loan.source,account:source.account,date:source.date,
+  const repayment=expenseLoans.addRepayment(s,{loanId:loan.id,nature,payingNature:nature,source:loan.source,account:source.account,date:source.date,
     amount:source.amount,principalAmount:0,interestAmount:source.amount,chargeAmount:0,paymentKind:'interest',note,
     bankReference:String(source.reference||'').trim().toUpperCase(),proof:source.proof||'',proofs:source.proof?[source.proof]:[],
     linkedExpenseId:source.expenseId,linkedExpensePaymentId:source.paymentId,linkedExpenseMovementId:source.movementId,
@@ -5466,7 +5475,7 @@ router.get('/api/expenses/account-ledger', (req, res) => {
   (s.adjustments || []).filter(x => !x.accountingExcluded&&accountVendorChargeInScope(x,nature) && x.account === account).forEach(x => entries.push({ id:x.id,date:x.date,entity:normalizedNature(x.nature),kind:'adjustment',description:x.note||'Balance adjustment',credit:Math.max(0,num(x.amount)),debit:Math.max(0,-num(x.amount)),proof:x.proof||'',note:x.note||'',by:x.createdBy||'',editable:true,deletable:!x.reconciliationDraft&&!x.automaticAxisTransferCharge&&!x.reconciledClosingCorrection }));
   (s.vendorAdvances||[]).filter(x=>!x.accountingExcluded&&accountVendorPaymentInScope(x.nature,nature,x.account)&&x.account===account).forEach(x=>{const gross=num(x.grossPaymentAmount);entries.push({id:x.paymentReference||x.id,date:x.date,entity:normalizedNature(x.nature),kind:gross?'expense':'vendor_advance',description:(gross?'Vendor payment · ':'Vendor advance · ')+x.vendor+' · '+x.note,credit:0,debit:gross||num(x.amount),proof:x.proof||'',reference:x.bankReference||x.paymentReference||x.id,by:x.createdBy||'',vendorAdvanceAmount:gross?num(x.amount):0});});
   (s.receipts || []).filter(x=>!x.accountingExcluded&&!x.historicalOpening&&normalizedNature(x.nature)===nature&&x.account===account&&(!creditCard||!x.creditCardRefund||expenseRefunds.manualCardRefunds(s,creditCard.id,account).some(r=>r.id===x.id))).forEach(x=>{const category=x.expenseRefundId?'Expense refund':receiptCategory(x.receiptType,x.category);entries.push({id:x.id,date:x.date,reference:x.bankReference||x.bankReconciliationEvidence&&x.bankReconciliationEvidence.reference||x.id,kind:expenseLoans.isLoan(x)?'loan_received':x.expenseRefundId?'expense_refund':x.refundRecoveryExpenseId?'refund_recovery':'receipt',description:receiptLabel(x.receiptType)+' · '+x.source+(category?' · '+category:''),category,credit:creditCard&&x.creditCardRefund?0:num(x.amount),debit:creditCard&&x.creditCardRefund?num(x.amount):0,proof:x.proof,note:x.note,source:x.source||'',by:x.createdBy,manualSaleId:x.manualSaleId||'',editable:!expenseLoans.isLoan(x)&&!x.expenseRefundId&&!x.refundRecoveryExpenseId&&!x.manualSaleId&&!x.paytmTransactionId});});
-  expenseLoans.repayments(s).filter(x=>!x.linkedExpenseMovementId&&normalizedNature(x.nature)===nature&&x.account===account).forEach(x=>entries.push({id:x.id,date:x.date,kind:'loan_repayment',description:'Loan payment · '+x.source+(num(x.interestAmount)>0?' · principal ₹'+num(x.principalAmount).toLocaleString('en-IN')+' + interest ₹'+num(x.interestAmount).toLocaleString('en-IN'):''),reference:x.bankReference||x.id,debit:num(x.amount),credit:0,note:x.note,proof:x.proof,proofs:x.proofs||[],loanId:x.loanId,principalAmount:num(x.principalAmount==null?x.amount:x.principalAmount),interestAmount:num(x.interestAmount),by:x.createdBy,editable:false}));
+  expenseLoans.repayments(s).filter(x=>!x.linkedExpenseMovementId&&normalizedNature(x.payingNature||x.nature)===nature&&x.account===account).forEach(x=>entries.push({id:x.id,date:x.date,kind:'loan_repayment',entity:normalizedNature(x.nature),description:'Loan payment · '+x.source+(normalizedNature(x.nature)!==nature?' · '+normalizedNature(x.nature)+' loan':'')+(num(x.interestAmount)>0?' · principal ₹'+num(x.principalAmount).toLocaleString('en-IN')+' + interest ₹'+num(x.interestAmount).toLocaleString('en-IN'):''),reference:x.bankReference||x.id,debit:num(x.amount),credit:0,note:x.note,proof:x.proof,proofs:x.proofs||[],loanId:x.loanId,principalAmount:num(x.principalAmount==null?x.amount:x.principalAmount),interestAmount:num(x.interestAmount),by:x.createdBy,editable:false}));
   const roundingReceipts = new Set((s.receipts || []).filter(receipt => receipt.paytmRoundingTransactionId).map(receipt => receipt.id));
   entries.forEach(entry => { if (roundingReceipts.has(entry.id)) entry.editable = false; });
   if(nature==='SANKI')personalFundingRows(s).forEach(f=>{
@@ -5929,7 +5938,7 @@ function appBankMovements(s,account,nature,options={}){const rows=[],n=normalize
   (s.adjustments||[]).filter(x=>!x.accountingExcluded&&x.account===account&&(inScope(x.nature)||verifiedSharedVendorCharge(x))).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:x.note||'Adjustment',reference:x.bankReference||'',proof:x.proof||'',debit:Math.max(0,-num(x.amount)),credit:Math.max(0,num(x.amount)),automaticAxisTransferCharge:!!x.automaticAxisTransferCharge,reconciliationDraft:x.reconciliationDraft||'',bankRowId:x.bankRowId||'',entity:normalizedNature(x.nature)}));
   (s.vendorAdvances||[]).filter(x=>!x.accountingExcluded&&x.account===account&&vendorInScope(x.nature)).forEach(x=>rows.push({id:x.paymentReference||x.id,date:x.date,createdAt:x.createdAt,description:(num(x.grossPaymentAmount)>0?'Vendor payment · ':'Vendor advance · ')+x.vendor,reference:x.bankReference||x.paymentReference||'',proof:x.proof||'',debit:num(x.grossPaymentAmount)||num(x.amount),credit:0,entity:normalizedNature(x.nature)}));
   (s.receipts||[]).filter(x=>!x.accountingExcluded&&!x.historicalOpening&&x.account===account&&inScope(x.nature)).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:x.source,reference:x.bankReference||x.bankReconciliationEvidence&&x.bankReconciliationEvidence.reference||'',proof:x.proof||'',credit:num(x.amount),debit:0,entity:normalizedNature(x.nature),kind:x.expenseRefundId?'expense_refund':x.refundRecoveryExpenseId?'refund_recovery':'receipt',expenseRefundId:x.expenseRefundId||''}));
-  expenseLoans.repayments(s).filter(x=>!x.linkedExpenseMovementId&&x.account===account&&inScope(x.nature)).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:'Loan payment · '+x.source,reference:x.bankReference||'',proof:x.proof||'',debit:num(x.amount),credit:0,category:num(x.interestAmount)>0?'Loan principal / interest payment':'Loan principal repayment',loanId:x.loanId,entity:normalizedNature(x.nature)}));
+  expenseLoans.repayments(s).filter(x=>!x.linkedExpenseMovementId&&x.account===account&&inScope(x.payingNature||x.nature)).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:'Loan payment · '+x.source+(normalizedNature(x.nature)!==normalizedNature(x.payingNature||x.nature)?' · '+normalizedNature(x.nature)+' loan':''),reference:x.bankReference||'',proof:x.proof||'',debit:num(x.amount),credit:0,category:num(x.interestAmount)>0?'Loan principal / interest payment':'Loan principal repayment',loanId:x.loanId,entity:normalizedNature(x.payingNature||x.nature),loanNature:normalizedNature(x.nature)}));
   if(n==='SANKI')personalFundingRows(s).forEach(f=>{
     if(f.account===account)rows.push({id:f.id,date:f.date,createdAt:f.createdAt,description:'Prashant personal funding · '+f.bankName+' '+f.last4,reference:f.reference,proof:f.proof,credit:num(f.amount),debit:0});
     (f.repayments||[]).filter(p=>p.account===account).forEach(p=>rows.push({id:f.id+'/'+p.id,date:p.date,createdAt:p.createdAt,description:'Repayment to Prashant · '+f.bankName+' '+f.last4,reference:p.reference,proof:p.proof,credit:0,debit:num(p.amount)}));
@@ -7766,8 +7775,8 @@ router.post('/api/expenses/bank-statements/create-loan-repayment',(req,res)=>{
   const account=allowedCompanyAccount(s,postingNature,draft.account);
   if(!account)return res.status(400).json({success:false,error:'Loan repayments must use a company bank or cash account.'});
   try{
-    const prepared=expenseLoans.prepareRepayment(s,loan,b, {account,amount:bank.debit,date:bank.date,note:b.note,bankReference:bank.reference,proof:'',proofException:'Verified directly against uploaded bank statement',createdBy:req.user.username,createdAt:new Date().toISOString(),bankReconciliationEvidence:{draftId:draft.id,rowId:b.rowId,reference:String(bank.reference||''),description:String(bank.description||'')}},appBankMovements(s,account,postingNature));
-    assertLoanOpenPeriod(s,loan.nature,account,prepared.candidate.date);
+    const prepared=expenseLoans.prepareRepayment(s,loan,b, {account,payingNature:postingNature,amount:bank.debit,date:bank.date,note:b.note,bankReference:bank.reference,proof:'',proofException:'Verified directly against uploaded bank statement',createdBy:req.user.username,createdAt:new Date().toISOString(),bankReconciliationEvidence:{draftId:draft.id,rowId:b.rowId,reference:String(bank.reference||''),description:String(bank.description||'')}},appBankMovements(s,account,postingNature));
+    assertLoanOpenPeriod(s,postingNature,account,prepared.candidate.date);
     const repayment=expenseLoans.addRepayment(s,prepared.candidate);
     draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_loan_repayment',appId:repayment.id,loanId:loan.id,remark:repayment.note,reason:repayment.note,postingNature,by:req.user.username,at:repayment.createdAt};
     const action=num(repayment.principalAmount)>0&&num(repayment.interestAmount)>0?'LOAN_PRINCIPAL_AND_INTEREST_PAID_FROM_RECONCILIATION':num(repayment.interestAmount)>0?'LOAN_INTEREST_PAID_FROM_RECONCILIATION':'LOAN_PRINCIPAL_REPAID_FROM_RECONCILIATION';
@@ -8527,7 +8536,7 @@ function recordedAccountBalance(s,nature,account,asOf,projection){
   const on=d=>(!asOf||!d||String(d).slice(0,10)<=asOf)&&cashEntryIsVisible(account,d),openingMap=nature==='SANKI'?(s.openingBalances||{}):(((s.openingBalancesByNature||{})[nature])||{}),grossPaymentBatches=new Set((s.vendorAdvances||[]).filter(x=>!x.accountingExcluded&&x.account===account&&accountVendorPaymentInScope(x.nature,nature,x.account)&&x.batchPaymentId&&num(x.grossPaymentAmount)>0).map(x=>x.batchPaymentId));let total=num(openingMap[account]);
   (s.adjustments||[]).filter(x=>!x.accountingExcluded&&accountVendorChargeInScope(x,nature)&&x.account===account&&on(x.date)).forEach(x=>total+=num(x.amount));
   (s.receipts||[]).filter(x=>!x.accountingExcluded&&!x.historicalOpening&&normalizedNature(x.nature)===nature&&x.account===account&&on(x.date)).forEach(x=>total+=num(x.amount));
-  loanRepayments.filter(x=>!x.linkedExpenseMovementId&&normalizedNature(x.nature)===nature&&x.account===account&&on(x.date)).forEach(x=>total-=num(x.amount));
+  loanRepayments.filter(x=>!x.linkedExpenseMovementId&&normalizedNature(x.payingNature||x.nature)===nature&&x.account===account&&on(x.date)).forEach(x=>total-=num(x.amount));
   if(nature==='SANKI')personalFundingRows(s).forEach(f=>{if(f.account===account&&on(f.date))total+=num(f.amount);(f.repayments||[]).filter(p=>p.account===account&&on(p.date)).forEach(p=>total-=num(p.amount));});
   (s.transfers||[]).filter(x=>!x.accountingExcluded&&on(x.date)).forEach(x=>{if(normalizedNature(x.fromNature||x.nature)===nature&&x.fromAccount===account)total-=transferDebitAmount(x);if(normalizedNature(x.toNature||x.nature)===nature&&x.toAccount===account&&transferCreditsCompanyFunds(x,nature,account))total+=transferCreditAmount(x);});
   (s.vendorAdvances||[]).filter(x=>!x.accountingExcluded&&accountVendorPaymentInScope(x.nature,nature,x.account)&&x.account===account&&on(x.date)).forEach(x=>total-=num(x.grossPaymentAmount)||num(x.amount));

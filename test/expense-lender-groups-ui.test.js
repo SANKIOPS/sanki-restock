@@ -41,7 +41,7 @@ function fixture(tab) {
   node('panel');
   const sandbox = { tab, cfg: { isOwner: false, ledgers: [], approvalNatures: ['SANKI', 'SAMAST'] }, selectedNature: 'SANKI', expensesById: {},
     el: id => nodes[id] || null, opts: () => '', monthStart: () => '2026-10-01', today: () => '2026-10-12', dateDaysAgo: () => '2026-10-01',
-    esc: v => String(v), fmt: v => '₹' + Number(v), uploadFiles() {}, accountsForNature: () => ['Axis Bank 3448'], loadCash() {}, loadAccountLedger() {},
+    esc: v => String(v), fmt: v => '₹' + Number(v), uploadFiles() {}, accountsForNature: () => ['Axis Bank 3448'], loanPaymentAccountsForNature: () => [{ account: 'Axis Bank 3448', nature: 'SANKI' }], loadCash() {}, loadAccountLedger() {},
     procurementPayableCard: e => 'SOURCING:' + e.id, procurementPayableGroups: e => 'SOURCING:' + e.map(x => x.id).join(','), vendorPayableGroups: e => 'VENDORS:' + e.map(x => x.id).join(','), bindPayableLedgerSelection() {},
     vendorBalanceHtml: n => '₹' + n, vendorLedgerTable: () => '',
     api(url) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); },
@@ -95,7 +95,7 @@ test('both modified inline and shared UI scripts remain valid JavaScript', () =>
 });
 
 test('a lender repayment opened directly from either filtered screen uses the linked loan endpoint', async () => {
-  const nodes = {}, calls = []; let refreshes = 0;
+  const nodes = {}, calls = []; let refreshes = 0, uploadedFor = '';
   function node(tag) {
     const n = { style: {}, files: [], value: '', open: false, showModal() { this.open = true; }, close() { this.open = false; } };
     Object.defineProperty(n, 'innerHTML', { set(source) {
@@ -108,14 +108,15 @@ test('a lender repayment opened directly from either filtered screen uses the li
   const sandbox = { module: { exports: {} }, Date, crypto: { randomUUID: () => 'demo-repayment-request' },
     document: { getElementById: id => nodes[id] || null, createElement: node, body: { appendChild(n) { nodes[n.id] = n; } } } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/expense-loans.js'), 'utf8'), sandbox);
-  const ui = sandbox.module.exports, loan = { id: 'REC-LINKED', source: 'Example Lender', nature: 'SANKI', date: '2026-09-01', outstanding: 400000 };
+  const ui = sandbox.module.exports, loan = { id: 'REC-LINKED', source: 'Example Lender', nature: 'PERSONAL', date: '2026-09-01', outstanding: 400000, loanTerms: { interestMethod: 'interest_only' } };
   const button = { dataset: { loanRepay: loan.id } }, host = { querySelectorAll: selector => selector === '[data-loan-repay]' ? [button] : [] };
-  ui.bindParties(host, { loans: [loan] }, { nature: () => 'SANKI', accountsForNature: () => ['Axis Bank 3448'],
-    uploadFiles: async () => ['/proof.jpg'], api: async (url, options) => { calls.push({ url, body: JSON.parse(options.body) }); return { success: true }; }, refreshAccounts() { refreshes++; } });
-  button.onclick(); assert.equal(nodes.loanRepaymentDlg.open, true); assert.equal(nodes.loan_pay_principal.value, '400000');
-  nodes.loan_pay_principal.value = '100000'; nodes.loan_pay_principal.oninput(); nodes.loan_pay_note.value = 'Partial principal repayment'; nodes.loan_pay_reference.value = 'REF-LOAN-PAY'; nodes.loan_pay_proofs.files = [{}];
+  ui.bindParties(host, { loans: [loan] }, { nature: () => 'PERSONAL', accountsForNature: () => ['Gagan Personal Cash'],
+    loanPaymentAccountsForNature: () => [{ account: 'ICICI Bank 0993', nature: 'PERSONAL', label: 'ICICI Bank 0993' }, { account: 'Axis Bank 3448', nature: 'SANKI', label: 'Axis Bank 3448 · paid from SANKI' }],
+    uploadFiles: async (_, nature) => { uploadedFor = nature; return ['/proof.jpg']; }, api: async (url, options) => { calls.push({ url, body: JSON.parse(options.body) }); return { success: true }; }, refreshAccounts() { refreshes++; } });
+  button.onclick(); assert.equal(nodes.loanRepaymentDlg.open, true); assert.equal(nodes.loan_pay_type.value, 'interest');
+  nodes.loan_pay_interest.value = '12329'; nodes.loan_pay_interest.oninput(); nodes.loan_pay_note.value = 'Interest paid from Axis 3448'; nodes.loan_pay_reference.value = 'REF-LOAN-INTEREST'; nodes.loan_pay_proofs.files = [{}];
   await nodes.loan_pay_save.onclick.call(nodes.loan_pay_save);
-  assert.equal(calls.length, 1); assert.equal(calls[0].url, '/api/expenses/loans/REC-LINKED/repay'); assert.equal(calls[0].body.amount, 100000);
-  assert.equal(calls[0].body.principalAmount, 100000); assert.equal(calls[0].body.interestAmount, 0);
-  assert.equal(calls[0].body.account, 'Axis Bank 3448'); assert.equal(calls[0].body.reference, 'REF-LOAN-PAY'); assert.equal(nodes.loanRepaymentDlg.open, false); assert.equal(refreshes, 1);
+  assert.equal(calls.length, 1); assert.equal(calls[0].url, '/api/expenses/loans/REC-LINKED/repay'); assert.equal(calls[0].body.amount, 12329);
+  assert.equal(calls[0].body.principalAmount, 0); assert.equal(calls[0].body.interestAmount, 12329);
+  assert.equal(calls[0].body.account, 'Axis Bank 3448'); assert.equal(calls[0].body.payingNature, 'SANKI'); assert.equal(calls[0].body.reference, 'REF-LOAN-INTEREST'); assert.equal(uploadedFor, 'SANKI'); assert.equal(nodes.loanRepaymentDlg.open, false); assert.equal(refreshes, 1);
 });

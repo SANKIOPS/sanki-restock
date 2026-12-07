@@ -205,7 +205,7 @@ function replay(s, body, candidate, collection) {
   if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) fail('Invalid request identifier. Refresh the form and try again.');
   const previous = collection.find(r => r.requestId === requestId);
   if (!previous) return null;
-  const fields = ['loanId', 'nature', 'account', 'amount', 'principalAmount', 'interestAmount', 'date', 'source',
+  const fields = ['loanId', 'nature', 'payingNature', 'account', 'amount', 'principalAmount', 'interestAmount', 'date', 'source',
     'bankReference', 'note', 'historicalOpening', 'linkedExpenseId', 'linkedExpensePaymentId', 'linkedExpenseMovementId'];
   if (!active(previous) || fields.some(k => text(previous[k]) !== text(candidate[k])) ||
       JSON.stringify(previous.loanTerms || {}) !== JSON.stringify(candidate.loanTerms || {}))

@@ -882,6 +882,14 @@
       }
       return Array.isArray(accounts)?accounts:[];
     }
+    function loanPaymentAccountsForNature(nature){
+      var loanNature=String(nature||'SANKI').trim().toUpperCase(),byNature=cfg.accountsByNature||{};
+      return payingAccountsForNature(loanNature).map(function(account){
+        var owners=['SANKI','SAMAST','PERSONAL'].filter(function(owner){return Array.isArray(byNature[owner])&&byNature[owner].indexOf(account)>=0;});
+        var payingNature=owners.indexOf(loanNature)>=0?loanNature:(owners.length===1?owners[0]:'');
+        return {account:account,nature:payingNature,label:account+(payingNature&&payingNature!==loanNature?' · paid from '+payingNature:'')};
+      }).filter(function(item){return item.nature;});
+    }
     function vendorPaymentAccountsForNature(nature){
       var key=String(nature||'SANKI').trim().toUpperCase(),byNature=cfg.vendorPaymentAccountsByNature||{},accounts=byNature[key];
       return Array.isArray(accounts)?accounts:payingAccountsForNature(nature);
@@ -1530,7 +1538,7 @@
       el('pf_go').addEventListener('click',loadPendingPayments); loadPendingPayments();
     }
     var pendingLoadGeneration=0;
-    function loanPartyUiOptions(){return {api:api,uploadFiles:uploadFiles,accountsForNature:accountsForNature,nature:function(){return selectedNature;},refreshAccounts:function(){if(tab==='pending')loadPendingPayments();else if(tab==='vendors')loadVendors();else if(tab==='cash'){loadCash();loadAccountLedger();}}};}
+    function loanPartyUiOptions(){return {api:api,uploadFiles:uploadFiles,accountsForNature:accountsForNature,loanPaymentAccountsForNature:loanPaymentAccountsForNature,nature:function(){return selectedNature;},refreshAccounts:function(){if(tab==='pending')loadPendingPayments();else if(tab==='vendors')loadVendors();else if(tab==='cash'){loadCash();loadAccountLedger();}}};}
     function loadPendingPayments(){
       var bucket=el('pf_bucket').value,source=el('pf_source').value,host=el('ptable'),token=++pendingLoadGeneration;host.textContent='Loading…';if(el('payableLedgerToolbar'))el('payableLedgerToolbar').style.display='none';if(el('payableLedgerSelectionSummary'))el('payableLedgerSelectionSummary').textContent='0 ledgers selected · '+fmt(0);
       api('/api/expenses/pending-payments?nature='+encodeURIComponent(el('pf_nature').value)+'&vendor='+encodeURIComponent(el('pf_vendor').value)+'&from='+el('pf_from').value+'&to='+el('pf_to').value+'&bucket='+encodeURIComponent(bucket)+'&source='+encodeURIComponent(source)).then(function(d){
@@ -2527,7 +2535,7 @@
         if(!el('lg_account'))return;
         if(!deferredCashPanelsStarted){
           deferredCashPanelsStarted=true;
-          ExpenseLoans.mount({api:api,uploadFiles:uploadFiles,accountsForNature:accountsForNature,nature:function(){return selectedNature;},refreshAccounts:function(){loadCash();loadAccountLedger();}});
+          ExpenseLoans.mount({api:api,uploadFiles:uploadFiles,accountsForNature:accountsForNature,loanPaymentAccountsForNature:loanPaymentAccountsForNature,nature:function(){return selectedNature;},refreshAccounts:function(){loadCash();loadAccountLedger();}});
           loadCash();
           if(el('pfSummary'))loadPrashantFunding();
           loadReconciliationAttention();

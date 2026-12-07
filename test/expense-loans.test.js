@@ -65,6 +65,23 @@ test('principal and interest are recorded explicitly without a fixed instalment 
   assert.equal(bad.status,400,JSON.stringify(bad));assert.equal(store().loanRepayments.length,count);
   const report=buildReport({expenses:store(),orders:{orders:{}},purchases:{},opening:{lots:[]},salary:{},manualSales:{},feeds:[]},{from:day,to:'2098-12-31'});assert.equal(report.totals.expenses,1700,'only explicit interest enters Results');
 });
+test('PERSONAL loan interest may use ICICI 0993 or Axis 3448 while each debit stays in its actual account book',()=>{
+  reset({openingBalances:{[account]:0,'Axis Bank 3448':50000},openingBalancesByNature:{PERSONAL:{'ICICI Bank 0993':0}}});
+  const received=borrow({nature:'PERSONAL',account:'ICICI Bank 0993',source:'Amit BUCH',reference:'PERSONAL-LOAN-0993',requestId:'personal-loan-0993'},'owner','loan-test-owner');
+  assert.equal(received.status,200,JSON.stringify(received));const loan=received.body.receipt;
+  const icici=repay(loan.id,{amount:12329,principalAmount:0,interestAmount:12329,account:'ICICI Bank 0993',payingNature:'PERSONAL',reference:'ICICI-0993-INTEREST-12329',note:'Interest paid from ICICI 0993',requestId:'personal-interest-icici-0993'},'owner','loan-test-owner');
+  assert.equal(icici.status,200,JSON.stringify(icici));assert.equal(icici.body.repayment.nature,'PERSONAL');assert.equal(icici.body.repayment.payingNature,'PERSONAL');assert.equal(icici.body.repayment.account,'ICICI Bank 0993');assert.equal(icici.body.position.outstanding,500000);
+  const axisBefore=invoke('GET','/api/expenses/account-ledger',{role:'owner',username:'loan-test-owner',query:{nature:'SANKI',account:'Axis Bank 3448',from:day,to:'2098-12-31'}}).body.balance;
+  const axis=repay(loan.id,{amount:2500,principalAmount:0,interestAmount:2500,account:'Axis Bank 3448',payingNature:'SANKI',reference:'AXIS-3448-INTEREST-2500',note:'Interest paid from Axis 3448',requestId:'personal-interest-axis-3448'},'owner','loan-test-owner');
+  assert.equal(axis.status,200,JSON.stringify(axis));assert.equal(axis.body.repayment.nature,'PERSONAL');assert.equal(axis.body.repayment.payingNature,'SANKI');assert.equal(axis.body.repayment.account,'Axis Bank 3448');assert.equal(axis.body.position.outstanding,500000,'interest never reduces personal-loan principal');
+  const personalLedger=invoke('GET','/api/expenses/account-ledger',{role:'owner',username:'loan-test-owner',query:{nature:'PERSONAL',account:'ICICI Bank 0993',from:day,to:'2098-12-31'}}).body;
+  assert.equal(personalLedger.entries.filter(row=>row.id===icici.body.repayment.id).length,1);assert.equal(personalLedger.balance,487671);
+  const axisLedger=invoke('GET','/api/expenses/account-ledger',{role:'owner',username:'loan-test-owner',query:{nature:'SANKI',account:'Axis Bank 3448',from:day,to:'2098-12-31'}}).body;
+  assert.equal(axisLedger.entries.filter(row=>row.id===axis.body.repayment.id).length,1);assert.equal(axisLedger.balance,axisBefore-2500);assert.match(axisLedger.entries.find(row=>row.id===axis.body.repayment.id).description,/PERSONAL loan/);
+  const forged=repay(loan.id,{amount:100,principalAmount:0,interestAmount:100,account:'Axis Bank 3448',payingNature:'PERSONAL',reference:'FORGED-ACCOUNT-ENTITY',note:'Wrong account entity',requestId:'forged-axis-personal'},'owner','loan-test-owner');
+  assert.equal(forged.status,400);assert.equal(store().loanRepayments.length,2,'an account/entity mismatch cannot mutate the loan');
+  const report=buildReport({expenses:store(),orders:{orders:{}},purchases:{},opening:{lots:[]},salary:{},manualSales:{},feeds:[]},{from:day,to:'2098-12-31'});assert.equal(report.totals.expenses,0,'PERSONAL loan interest cannot enter SANKI Results');
+});
 test('a paid expense can be linked as loan interest without duplicating cash or Results',()=>{
   reset();const loan=borrow().body.receipt,s=store();s.expenses['EX-INTEREST']={id:'EX-INTEREST',nature:'SANKI',date:'2098-10-11',vendor:'OD Lender',particulars:'Monthly OD interest',ledger:'Loan Interest',type:'running',channel:'Shared',status:'paid',approvedAt:'2098-10-11T00:00:00.000Z',approvedBy:'prashant',amount:500,paidAmount:500,payments:[{id:'PAY-001',date:'2098-10-11',amount:500,account,bankReference:'OD-INTEREST-500',proof:'/api/expenses/proof/od-interest.jpg'}]};fs.writeFileSync(file,JSON.stringify(s));
   const before=position(),beforeLegacy=summaryForPL(day,'2098-12-31').Shared.running,beforeReport=buildReport({expenses:store(),orders:{orders:{}},purchases:{},opening:{lots:[]},salary:{},manualSales:{},feeds:[]},{from:day,to:'2098-12-31'}).totals.expenses;
