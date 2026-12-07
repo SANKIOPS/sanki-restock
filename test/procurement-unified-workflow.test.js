@@ -7,7 +7,8 @@ test('clicked purchase expands inline into one progressive workflow table',()=>{
   assert.match(html,/function mountInlinePoDetail\(id,html\)/);
   assert.match(html,/row\.parentNode\.insertBefore\(detailRow,row\.nextSibling\)/);
   assert.match(html,/Complete purchase workflow/);
-  assert.match(html,/<th>References<\/th><th>Product name<\/th><th>Vendor code<\/th><th>Group<\/th>/);
+  assert.match(html,/\(costReviewMode\?'Image':'References'\)/);
+  assert.match(html,/<th>Product name<\/th><th>Vendor code<\/th><th>Group<\/th>/);
   assert.match(html,/<th>Ordered<\/th><th>Received<\/th><th>Purchase cost<\/th><th>Weight \/ pc<\/th>/);
   assert.match(html,/<th>Freight \/ pc<\/th><th>Logistics \/ pc<\/th><th>Selling price<\/th><th>Compare at<\/th><th>Calculated landed<\/th><th>Final landed \(Owner\)<\/th>/);
   assert.match(html,/<th>Image status<\/th><th>Barcode · Shopify · activity<\/th>/);
@@ -27,6 +28,8 @@ test('final landed cost status is explicit and opens the owner cost column',()=>
   assert.match(html,/id="approveFinalLandedBtn">Approve final landed costs/);
   assert.match(html,/cost-review-mode/);
   assert.match(html,/Final landed cost approval/);
+  assert.match(html,/class="thumb cost-review-thumb"/);
+  assert.match(html,/title="Click to zoom"/);
   assert.match(html,/copyAutomatic:false/);
   assert.match(source,/Only the Owner can confirm final landed cost/);
 });
@@ -45,4 +48,14 @@ test('product group can be corrected line by line and is part of the frozen orde
   assert.match(source,/ORDERED_FIELDS = \['qty', 'line'/);
   assert.match(source,/LINE_EDIT_FIELDS = \['designName', 'designCode', 'line'/);
   assert.match(source,/k === 'line' \? normLine\(e\[k\]\)/);
+});
+
+test('Admin and Owner receive a separate ordered-versus-received difference report',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'..','public','procurement.html'),'utf8');
+  assert.match(html,/function poDifferenceReport\(po\)/);
+  assert.match(html,/⚠ Arrival differences/);
+  assert.match(html,/Ordered \/ desired/);
+  assert.match(html,/Actually received/);
+  assert.match(html,/Line amount/);
+  assert.match(html,/if\(isAdminOrOwnerUser\(\)\)h\+=poDifferenceReport\(po\)/);
 });

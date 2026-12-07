@@ -200,8 +200,9 @@
     .po-cost-approval-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
     .po-unified-table.cost-review-mode{min-width:1040px}
     .po-unified-table.cost-review-mode th,.po-unified-table.cost-review-mode td{vertical-align:middle;padding:5px 6px}
-    .po-unified-table.cost-review-mode th:nth-child(2){width:110px}.po-unified-table.cost-review-mode th:nth-child(3){width:95px}.po-unified-table.cost-review-mode th:nth-child(8){width:100px}
-    .po-unified-table.cost-review-mode th:nth-child(1),.po-unified-table.cost-review-mode td:nth-child(1),
+    .po-unified-table.cost-review-mode th:nth-child(1){width:54px}.po-unified-table.cost-review-mode th:nth-child(2){width:100px}.po-unified-table.cost-review-mode th:nth-child(3){width:80px}.po-unified-table.cost-review-mode th:nth-child(8){width:85px}.po-unified-table.cost-review-mode th:nth-child(9){width:110px}.po-unified-table.cost-review-mode th:nth-child(13){width:65px}.po-unified-table.cost-review-mode th:nth-child(14){width:70px}.po-unified-table.cost-review-mode th:nth-child(15){width:78px}.po-unified-table.cost-review-mode th:nth-child(16){width:84px}.po-unified-table.cost-review-mode th:nth-child(21){width:85px}.po-unified-table.cost-review-mode th:nth-child(22){width:105px}
+    .po-unified-table.cost-review-mode td:nth-child(9){white-space:nowrap;overflow:hidden;text-overflow:clip;font-size:10px;letter-spacing:-.15px}
+    .po-unified-table.cost-review-mode .cost-review-thumb{width:34px;height:42px;margin:auto;border-radius:5px}
     .po-unified-table.cost-review-mode th:nth-child(4),.po-unified-table.cost-review-mode td:nth-child(4),
     .po-unified-table.cost-review-mode th:nth-child(5),.po-unified-table.cost-review-mode td:nth-child(5),
     .po-unified-table.cost-review-mode th:nth-child(6),.po-unified-table.cost-review-mode td:nth-child(6),
@@ -214,6 +215,13 @@
     .po-unified-table.cost-review-mode th:nth-child(23),.po-unified-table.cost-review-mode td:nth-child(23),
     .po-unified-table.cost-review-mode th:nth-child(24),.po-unified-table.cost-review-mode td:nth-child(24){display:none}
     .po-unified-table.cost-review-mode .totalrow{display:none}
+    .po-difference-panel{border:1px solid #f59e0b;background:#fffbeb}
+    .po-difference-panel>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding:7px 9px;color:#92400e;font-size:11px;font-weight:800;list-style:none}
+    .po-difference-panel>summary::-webkit-details-marker{display:none}.po-difference-panel>summary:before{content:'▸';font-size:13px}.po-difference-panel[open]>summary:before{content:'▾'}
+    .po-difference-scroll{max-height:260px;overflow:auto;border-top:1px solid #fde68a}
+    .po-difference-table{min-width:900px;border:0;border-radius:0;font-size:10.5px}
+    .po-difference-table th{position:sticky;top:0;z-index:2;padding:6px;background:#fff7d6;color:#7c4a03;font-size:8.5px}.po-difference-table td{padding:5px 6px;vertical-align:middle}
+    .po-difference-table .thumb{width:30px;height:38px;border-radius:5px}
     .po-workspace-footer{padding:8px 9px;border-top:1px solid var(--line);background:#fbfdfc}
     @media(max-width:980px){.purchase-header-grid{min-width:820px}.lineform{min-width:1700px}}
   </style>
@@ -1950,8 +1958,25 @@
       var cls='rcell'+(isDiff(l,f)?' diffcell':'');
       var t=isDiff(l,f)?(' title="'+esc(diffTitle(l,f))+'"'):'';
       return '<select class="'+cls+'"'+t+' data-f="'+f+'" data-i="'+i+'"'+(o.style?(' style="'+o.style+'"'):'')+'>'+optionsHtml+'</select>'; }
-    // Count of lines with any discrepancy vs what was ordered.
-    function poDiffCount(po){ return (po.lines||[]).filter(function(l){ return l&&l.ordered && ['qty','colour','productType','sizeLabel','chinaSize','designName','designCode','sku','fit','audience','perPcsYuan'].some(function(f){return isDiff(l,f);}); }).length; }
+    // Count and explain discrepancies against the frozen original PO. Admin and
+    // Owner receive a separate, readable ordered-versus-received audit table.
+    var DIFF_FIELD_META=[['qty','Quantity'],['perPcsYuan','Purchase cost / pc'],['line','Group'],['colour','Colour'],['productType','Category'],['sizeLabel','India size'],['chinaSize','China size'],['designName','Product name'],['designCode','Vendor code'],['sku','SKU'],['fit','Fit'],['audience','Gender']];
+    function poDiffCount(po){ return (po.lines||[]).filter(function(l){ return l&&((l.receiptAdded&&!l.ordered)||(l.ordered&&DIFF_FIELD_META.some(function(meta){return isDiff(l,meta[0]);}))); }).length; }
+    function diffCurrency(po,value){var n=Number(value)||0;return (po.origin==='india'?'₹':'¥')+n.toLocaleString('en-IN',{maximumFractionDigits:2});}
+    function diffValue(po,key,value){if(key==='qty')return (Number(value)||0)+' pcs';if(key==='perPcsYuan'||key==='amount')return diffCurrency(po,value);return String(value==null||value===''?'—':value);}
+    function diffDelta(po,key,before,after){if(key==='qty'){var q=(Number(after)||0)-(Number(before)||0);return (q>0?'+':'')+q+' pcs';}if(key==='perPcsYuan'||key==='amount'){var n=(Number(after)||0)-(Number(before)||0);return (n>0?'+':'')+diffCurrency(po,n);}return 'Changed';}
+    function poDifferenceReport(po){
+      var entries=[],affected={};
+      (po.lines||[]).forEach(function(line,index){
+        if(line.receiptAdded&&!line.ordered){affected[index]=1;entries.push({line:line,key:'qty',label:'Unexpected product',before:0,after:line.qty,index:index});return;}
+        if(!line.ordered)return;
+        DIFF_FIELD_META.forEach(function(meta){var key=meta[0];if(isDiff(line,key)){affected[index]=1;entries.push({line:line,key:key,label:meta[1],before:line.ordered[key],after:line[key],index:index});}});
+        if(isDiff(line,'qty')||isDiff(line,'perPcsYuan')){affected[index]=1;entries.push({line:line,key:'amount',label:'Line amount',before:(Number(line.ordered.qty)||0)*(Number(line.ordered.perPcsYuan)||0),after:(Number(line.qty)||0)*(Number(line.perPcsYuan)||0),index:index});}
+      });
+      if(!entries.length)return '';
+      var rows=entries.map(function(entry){var line=entry.line,image=line.photoUrl?'<img class="thumb" src="'+esc(line.photoUrl)+'" alt="'+esc(line.designName||line.sku||'Product')+'" title="Click to zoom">':'<span class="muted">—</span>';var audit=(line.editedBy?esc(line.editedBy):'—')+(line.editedAt?'<div class="muted">'+esc(String(line.editedAt).slice(0,10))+'</div>':'');return '<tr><td>'+image+'</td><td><b>'+esc(line.designName||'Line '+(entry.index+1))+'</b><div class="mono muted">'+esc(line.sku||line.designCode||'—')+'</div></td><td>'+esc(entry.label)+'</td><td>'+esc(diffValue(po,entry.key,entry.before))+'</td><td>'+esc(diffValue(po,entry.key,entry.after))+'</td><td><b>'+esc(diffDelta(po,entry.key,entry.before,entry.after))+'</b></td><td>'+audit+'</td></tr>';}).join('');
+      return '<details class="po-difference-panel" open><summary><span>⚠ Arrival differences</span><span>'+Object.keys(affected).length+' affected line(s) · '+entries.length+' recorded change(s)</span></summary><div class="po-difference-scroll"><table class="po-difference-table"><thead><tr><th>Image</th><th>Product / SKU</th><th>Changed field</th><th>Ordered / desired</th><th>Actually received</th><th>Difference</th><th>Updated by</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+    }
     function postingResultPanel(po){
       if(po.status!=='posting_partial') return '';
       var results=po.results||{}, created=results.created||[], adjusted=results.adjusted||[], errors=results.errors||[];
@@ -2102,12 +2127,13 @@
       var costTransport=india&&costQty?(Number(po.transportTotal)||0)/costQty:0;
       var costExtra=!india&&costQty?(Number(po.additionalLogisticsYuan)||0)*costRate/costQty:0;
       var costReviewMode=po.workflowState==='awaiting_final_landed_cost';
+      if(isAdminOrOwnerUser())h+=poDifferenceReport(po);
       if(costReviewMode){
         h+='<div class="po-cost-approval" data-po-focus="final-landed"><div><b>Final landed cost approval</b><div class="muted">Calculated landed cost is shown beside the editable Owner final cost for every received SKU.</div></div>'+
           (isOwnerUser()?'<div class="po-cost-approval-actions"><button class="btn sm" id="approveFinalLandedBtn">Approve final landed costs</button><button class="btn ghost sm" id="confirmLandedBtn">Use all calculated costs &amp; approve</button></div>':'<span class="pill rec">Awaiting Owner</span>')+'</div>';
       }
       // One progressive line table: receipt, corrections, costing, images, barcode and Shopify stay together.
-      h+='<div class="po-unified-scroll"><table class="po-unified-table'+(costReviewMode?' cost-review-mode':'')+'"><thead><tr><th>References</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Calculated landed</th><th>Final landed (Owner)</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
+      h+='<div class="po-unified-scroll"><table class="po-unified-table'+(costReviewMode?' cost-review-mode':'')+'"><thead><tr><th>'+(costReviewMode?'Image':'References')+'</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Calculated landed</th><th>Final landed (Owner)</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
       (po.lines||[]).forEach(function(l,i){
         l.designId=l.designId||String(l.designCode||l.designName||('DESIGN-'+i)).toUpperCase();
         l.designOverrides=l.designOverrides||{};
@@ -2119,10 +2145,13 @@
         else if(Number(l.qty)===0 && l.ordered && Number(l.ordered.qty)>0) cls+=' <span class="pill" style="background:#fef3c7;color:#92400e">Not received</span>';
         var lw=(Number(l.weightGrams)||0)*(Number(l.qty)||0);
         var gk=groupKeyOf(l),backUrl=(po.backRefs&&po.backRefs[gk])||'',detailUrl=(po.detailRefs&&po.detailRefs[gk])||'';
-        var photoCell=(l.photoUrl?'<img class="thumb" src="'+esc(l.photoUrl)+'">':'<span class="muted" style="font-size:11px">none</span>')+
-          (posted?'':'<div style="margin-top:3px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(l.photoUrl?'replace':'upload')+'<input type="file" accept="image/*" data-linephoto="'+i+'" style="display:none"></label></div>');
+        var costPhotoUrl=l.photoUrl||backUrl||detailUrl;
+        var photoCell=costReviewMode
+          ? (costPhotoUrl?'<img class="thumb cost-review-thumb" src="'+esc(costPhotoUrl)+'" alt="'+esc(l.designName||l.sku||'Product')+'" title="Click to zoom">':'<span class="muted" style="font-size:9px">No image</span>')
+          : (l.photoUrl?'<img class="thumb" src="'+esc(l.photoUrl)+'">':'<span class="muted" style="font-size:11px">none</span>')+
+            (posted?'':'<div style="margin-top:3px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(l.photoUrl?'replace':'upload')+'<input type="file" accept="image/*" data-linephoto="'+i+'" style="display:none"></label></div>');
         // Optional back raw photo (admin, new products only). Feeds the AI back shot.
-        if(!posted && me.canManage && l.classification!=='EXISTING'){
+        if(!costReviewMode && !posted && me.canManage && l.classification!=='EXISTING'){
           photoCell+='<div style="margin-top:5px;padding-top:4px;border-top:1px dashed var(--line)">'+
             (backUrl?'<img class="thumb thumb-mini" src="'+esc(backUrl)+'" title="Back reference — the AI back photo is built from this">':'<span class="muted" style="font-size:10px">back: none</span>')+
             '<div style="margin-top:2px"><label class="muted" style="font-size:10px;cursor:pointer;text-decoration:underline">'+(backUrl?'replace back':'add back photo')+(po.workflow?' <b>required</b>':' <span style="opacity:.7">(legacy optional)</span>')+'<input type="file" accept="image/*" data-lineback="'+i+'" data-gk="'+esc(gk)+'" style="display:none"></label></div>'+
