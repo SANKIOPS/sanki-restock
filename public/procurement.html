@@ -196,6 +196,23 @@
     .po-unified-table .money input{width:82px;text-align:right}
     .po-unified-table .status-stack{display:grid;gap:3px;min-width:112px}.po-unified-table .pill{width:max-content;font-size:8.5px}
     .po-unified-table th:nth-child(1){width:92px}.po-unified-table th:nth-child(2){width:125px}.po-unified-table th:nth-child(3){width:100px}.po-unified-table th:nth-child(4){width:105px}.po-unified-table th:nth-child(5){width:90px}.po-unified-table th:nth-child(6){width:82px}.po-unified-table th:nth-child(7){width:86px}.po-unified-table th:nth-child(8){width:120px}.po-unified-table th:nth-child(9){width:70px}.po-unified-table th:nth-child(10){width:70px}.po-unified-table th:nth-child(11){width:70px}.po-unified-table th:nth-child(12){width:70px}.po-unified-table th:nth-child(13){width:84px}.po-unified-table th:nth-child(14){width:78px}.po-unified-table th:nth-child(15){width:88px}.po-unified-table th:nth-child(16){width:90px}.po-unified-table th:nth-child(17){width:86px}.po-unified-table th:nth-child(18){width:86px}.po-unified-table th:nth-child(19){width:90px}.po-unified-table th:nth-child(20){width:92px}.po-unified-table th:nth-child(21){width:90px}.po-unified-table th:nth-child(22){width:110px}.po-unified-table th:nth-child(23){width:100px}.po-unified-table th:nth-child(24){width:150px}
+    .po-cost-approval{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 9px;background:#ecfdf5;border-bottom:1px solid #a7f3d0;font-size:11.5px}
+    .po-cost-approval-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .po-unified-table.cost-review-mode{min-width:1040px}
+    .po-unified-table.cost-review-mode th,.po-unified-table.cost-review-mode td{vertical-align:middle;padding:5px 6px}
+    .po-unified-table.cost-review-mode th:nth-child(1),.po-unified-table.cost-review-mode td:nth-child(1),
+    .po-unified-table.cost-review-mode th:nth-child(4),.po-unified-table.cost-review-mode td:nth-child(4),
+    .po-unified-table.cost-review-mode th:nth-child(5),.po-unified-table.cost-review-mode td:nth-child(5),
+    .po-unified-table.cost-review-mode th:nth-child(6),.po-unified-table.cost-review-mode td:nth-child(6),
+    .po-unified-table.cost-review-mode th:nth-child(7),.po-unified-table.cost-review-mode td:nth-child(7),
+    .po-unified-table.cost-review-mode th:nth-child(10),.po-unified-table.cost-review-mode td:nth-child(10),
+    .po-unified-table.cost-review-mode th:nth-child(11),.po-unified-table.cost-review-mode td:nth-child(11),
+    .po-unified-table.cost-review-mode th:nth-child(12),.po-unified-table.cost-review-mode td:nth-child(12),
+    .po-unified-table.cost-review-mode th:nth-child(19),.po-unified-table.cost-review-mode td:nth-child(19),
+    .po-unified-table.cost-review-mode th:nth-child(20),.po-unified-table.cost-review-mode td:nth-child(20),
+    .po-unified-table.cost-review-mode th:nth-child(23),.po-unified-table.cost-review-mode td:nth-child(23),
+    .po-unified-table.cost-review-mode th:nth-child(24),.po-unified-table.cost-review-mode td:nth-child(24){display:none}
+    .po-unified-table.cost-review-mode .totalrow{display:none}
     .po-workspace-footer{padding:8px 9px;border-top:1px solid var(--line);background:#fbfdfc}
     @media(max-width:980px){.purchase-header-grid{min-width:820px}.lineform{min-width:1700px}}
   </style>
@@ -1892,10 +1909,9 @@
     }
     function focusOpenPoSection(focus){
       if(focus!=='final-landed')return;
-      var target=document.querySelector('[data-po-focus="final-landed"]'),scroller=target&&target.closest('.po-unified-scroll');
-      if(!target||!scroller)return;
-      scroller.scrollLeft=Math.max(0,target.offsetLeft-scroller.clientWidth*.55);
-      target.scrollIntoView({block:'nearest',inline:'center'});
+      var target=document.querySelector('[data-po-focus="final-landed"]');
+      if(!target)return;
+      target.scrollIntoView({block:'center',inline:'nearest'});
       target.style.boxShadow='inset 0 -3px 0 #047857';
     }
     function openPo(id,focus){
@@ -2084,8 +2100,13 @@
       var costQty=(po.lines||[]).reduce(function(sum,line){return sum+(Number(line.qty)||0);},0);
       var costTransport=india&&costQty?(Number(po.transportTotal)||0)/costQty:0;
       var costExtra=!india&&costQty?(Number(po.additionalLogisticsYuan)||0)*costRate/costQty:0;
+      var costReviewMode=po.workflowState==='awaiting_final_landed_cost';
+      if(costReviewMode){
+        h+='<div class="po-cost-approval" data-po-focus="final-landed"><div><b>Final landed cost approval</b><div class="muted">Calculated landed cost is shown beside the editable Owner final cost for every received SKU.</div></div>'+
+          (isOwnerUser()?'<div class="po-cost-approval-actions"><button class="btn sm" id="approveFinalLandedBtn">Approve final landed costs</button><button class="btn ghost sm" id="confirmLandedBtn">Use all calculated costs &amp; approve</button></div>':'<span class="pill rec">Awaiting Owner</span>')+'</div>';
+      }
       // One progressive line table: receipt, corrections, costing, images, barcode and Shopify stay together.
-      h+='<div class="po-unified-scroll"><table class="po-unified-table"><thead><tr><th>References</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Automatic landed</th><th data-po-focus="final-landed">Final landed</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
+      h+='<div class="po-unified-scroll"><table class="po-unified-table'+(costReviewMode?' cost-review-mode':'')+'"><thead><tr><th>References</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Calculated landed</th><th>Final landed (Owner)</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
       (po.lines||[]).forEach(function(l,i){
         l.designId=l.designId||String(l.designCode||l.designName||('DESIGN-'+i)).toUpperCase();
         l.designOverrides=l.designOverrides||{};
@@ -2109,11 +2130,11 @@
         }
         // Every agreed product field has its own compact column. It is read-only
         // after Shopify posting and editable during receiving/correction stages.
-        var designNameCell = posted ? esc(l.designName||'—')
+        var designNameCell = (posted||costReviewMode) ? esc(l.designName||'—')
           : edInput(l,'designName',i,{ph:'product name'})+
             '<div style="margin-top:4px;white-space:nowrap">'+(i===designDefaultIndex?'<button type="button" class="btn ghost sm" data-audit-apply="'+i+'">Apply to all colours</button>':'<button type="button" class="btn ghost sm" data-audit-reset="'+i+'">Reset to design default</button>')+'</div>';
-        var designCodeCell=posted?esc(l.designCode||'—'):edInput(l,'designCode',i,{mono:true,ph:'vendor code'});
-        var skuCell = posted ? esc(l.sku||l.skuError||'—')
+        var designCodeCell=(posted||costReviewMode)?esc(l.designCode||'—'):edInput(l,'designCode',i,{mono:true,ph:'vendor code'});
+        var skuCell = (posted||costReviewMode) ? esc(l.sku||l.skuError||'—')
           : edInput(l,'sku',i,{mono:true,ph:'SKU'});
         var lineGroup=l.line||po.line||'';
         var groupCell=posted?esc(lineGroup==='funky'?'SANKI Funky':lineGroup==='casuals'?'SANKI Casuals':'—'):edSelect(Object.assign({},l,{line:lineGroup}),'line',i,'<option value="">Select</option><option value="casuals"'+(lineGroup==='casuals'?' selected':'')+'>SANKI Casuals</option><option value="funky"'+(lineGroup==='funky'?' selected':'')+'>SANKI Funky</option>');
@@ -2125,7 +2146,7 @@
         var sizeCell=posted?esc(l.sizeLabel||'—'):edSelect(l,'sizeLabel',i,optList(sizesFor(l.productType),l.sizeLabel));
         var qtyDiff = (!posted && isDiff(l,'qty'));
         var orderedQty=l.ordered&&l.ordered.qty!=null?l.ordered.qty:l.qty;
-        var receivedCell=posted?esc(l.qty):'<input type="number" min="0" step="1" data-q="'+i+'" value="'+(Number(l.qty)||0)+'" class="rcell'+(qtyDiff?' diffcell':'')+'"'+(qtyDiff?(' title="'+esc(diffTitle(l,'qty'))+'"'):' title="Actual received quantity"')+'>'+(Number(l.qty)>0?'<button type="button" class="btn ghost sm" data-notreceived="'+i+'" style="margin-top:4px;white-space:nowrap">Did not arrive</button>':'');
+        var receivedCell=(posted||costReviewMode)?esc(l.qty):'<input type="number" min="0" step="1" data-q="'+i+'" value="'+(Number(l.qty)||0)+'" class="rcell'+(qtyDiff?' diffcell':'')+'"'+(qtyDiff?(' title="'+esc(diffTitle(l,'qty'))+'"'):' title="Actual received quantity"')+'>'+(Number(l.qty)>0?'<button type="button" class="btn ghost sm" data-notreceived="'+i+'" style="margin-top:4px;white-space:nowrap">Did not arrive</button>':'');
         var freightPerPiece=india?costTransport:(Number(l.weightGrams)||0)*costFreight,logisticsPerPiece=india?0:costExtra;
         var autoLanded=india?(Number(l.perPcsYuan)||0)+freightPerPiece:(Number(l.perPcsYuan)||0)*costRate+freightPerPiece+logisticsPerPiece;
         var finalLanded=Number(l.finalLandedCost)||0,selling=Number(l.manualMrp||l.suggestedMrp||l.calculatedMrp)||0,compare=Number(l.compareAtPrice)||(selling?selling+500:0);
@@ -2146,8 +2167,8 @@
         h+='<tr>'+
           '<td>'+photoCell+'</td>'+
           '<td>'+designNameCell+'<div style="margin-top:4px">'+cls+'</div></td><td class="mono">'+designCodeCell+'</td><td>'+groupCell+'</td><td>'+productCell+'</td><td>'+audienceCell+'</td><td>'+fitCell+'</td><td>'+colourCell+'</td><td class="mono">'+skuCell+'</td><td>'+chinaCell+'</td><td>'+sizeCell+'</td>'+
-          '<td>'+esc(orderedQty)+'</td><td>'+receivedCell+'</td><td class="money">'+(posted?unit(l.perPcsYuan):edInput(l,'perPcsYuan',i,{type:'number',step:'0.01'}))+'</td>'+
-          '<td>'+(posted?esc(l.weightGrams):'<input type="number" min="0" step="1" data-w="'+i+'" data-qty="'+(Number(l.qty)||0)+'" value="'+(l.weightGrams||'')+'"'+(india?' placeholder="optional"':'')+'>')+'</td>'+
+          '<td>'+esc(orderedQty)+'</td><td>'+receivedCell+'</td><td class="money">'+((posted||costReviewMode)?unit(l.perPcsYuan):edInput(l,'perPcsYuan',i,{type:'number',step:'0.01'}))+'</td>'+
+          '<td>'+((posted||costReviewMode)?esc(l.weightGrams):'<input type="number" min="0" step="1" data-w="'+i+'" data-qty="'+(Number(l.qty)||0)+'" value="'+(l.weightGrams||'')+'"'+(india?' placeholder="optional"':'')+'>')+'</td>'+
           '<td class="money" data-lw="'+i+'">'+(lw?(lw.toLocaleString('en-IN')+' g'):'—')+'</td><td class="money">'+(freightPerPiece?money(freightPerPiece):'—')+'</td><td class="money">'+(logisticsPerPiece?money(logisticsPerPiece):'—')+'</td><td class="money">'+sellingCell+'</td><td class="money">'+compareCell+'</td>'+
           '<td class="money" data-inline-auto="'+esc(l.sku||i)+'">'+(isAdminOrOwnerUser()&&autoLanded?money(autoLanded):'<span class="muted">Private</span>')+'</td><td class="money" data-inline-final="'+esc(l.sku||i)+'">'+finalLandedCell+'</td><td>'+imageStatus+'</td>'+
           '<td><div class="status-stack"><span class="pill await">Barcode '+esc(l.barcode||'pending setup')+'</span><span class="pill '+(po.status==='posted'?'posted':'adv')+'">'+workflowText+(postingMode?' · '+esc(postingMode):'')+'</span><span class="muted">'+esc(collectionText)+'</span><span class="muted">'+auditText+'</span>'+(sampleLink?'<a href="'+esc(sampleLink)+'" target="_blank" rel="noopener">Open Shopify sample</a>':'')+'</div></td></tr>';
@@ -2181,7 +2202,6 @@
         '</div>';
         if(po.workflowState==='received_awaiting_weight_submission') h+='<div class="banner info"><b>Next:</b> verify quantities and weights, save them, then <button class="btn sm" id="submitWeightsBtn">Submit weights for approval</button></div>';
         if(po.workflowState==='awaiting_weight_approval') h+='<div class="banner info"><b>Weight approval awaited.</b>'+(isAdminOrOwnerUser()?' <button class="btn sm" id="approveWeightsBtn">Approve weights</button> <button class="btn ghost sm" id="returnWeightsBtn">Request changes</button>':'')+'</div>';
-        if(po.workflowState==='awaiting_final_landed_cost') h+='<div class="banner info"><b>Weight approved.</b> The Owner can edit each Final Landed value in the table, then approve it.'+(isOwnerUser()?' <button class="btn sm" id="approveFinalLandedBtn">Approve entered final costs</button> <button class="btn ghost sm" id="confirmLandedBtn">Use automatic costs &amp; approve</button>':'')+'</div>';
         if(po.workflowState==='awaiting_image_references') h+='<div class="banner info"><b>Next:</b> upload front, back and detail references for every new product, confirm the audience, then <button class="btn sm" id="submitImageRefsBtn">Submit references for Codex creation</button></div>';
         if(['awaiting_image_creation','image_creation_in_progress'].indexOf(po.workflowState)>=0) h+='<div class="banner info"><b>Owner notified.</b> '+(isOwnerUser()?'Open Listing images &amp; SEO and prepare each Codex batch.':'The Owner is preparing the images through Codex. You will be notified when drafts return.')+'</div>';
         if(po.workflowState==='image_correction_required') h+='<div class="banner warn"><b>Codex correction requested.</b> '+esc((po.workflow&&po.workflow.imageCreationSubmission&&po.workflow.imageCreationSubmission.note)||'The Owner must return a corrected image batch.')+'</div>';

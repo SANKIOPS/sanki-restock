@@ -9,7 +9,7 @@ test('clicked purchase expands inline into one progressive workflow table',()=>{
   assert.match(html,/Complete purchase workflow/);
   assert.match(html,/<th>References<\/th><th>Product name<\/th><th>Vendor code<\/th><th>Group<\/th>/);
   assert.match(html,/<th>Ordered<\/th><th>Received<\/th><th>Purchase cost<\/th><th>Weight \/ pc<\/th>/);
-  assert.match(html,/<th>Freight \/ pc<\/th><th>Logistics \/ pc<\/th><th>Selling price<\/th><th>Compare at<\/th><th>Automatic landed<\/th><th data-po-focus="final-landed">Final landed<\/th>/);
+  assert.match(html,/<th>Freight \/ pc<\/th><th>Logistics \/ pc<\/th><th>Selling price<\/th><th>Compare at<\/th><th>Calculated landed<\/th><th>Final landed \(Owner\)<\/th>/);
   assert.match(html,/<th>Image status<\/th><th>Barcode · Shopify · activity<\/th>/);
   assert.doesNotMatch(html,/id="costCalculationFold"|id="receivedProductsFold"|<h2>Product images<\/h2>/);
   assert.doesNotMatch(html,/poDetailHost'\)\.scrollIntoView/);
@@ -24,7 +24,9 @@ test('final landed cost status is explicit and opens the owner cost column',()=>
   assert.match(html,/openPo\(button\.getAttribute\('data-po'\),'final-landed'\)/);
   assert.match(html,/function focusOpenPoSection\(focus\)/);
   assert.match(html,/data-final-landed-input/);
-  assert.match(html,/id="approveFinalLandedBtn">Approve entered final costs/);
+  assert.match(html,/id="approveFinalLandedBtn">Approve final landed costs/);
+  assert.match(html,/cost-review-mode/);
+  assert.match(html,/Final landed cost approval/);
   assert.match(html,/copyAutomatic:false/);
   assert.match(source,/Only the Owner can confirm final landed cost/);
 });

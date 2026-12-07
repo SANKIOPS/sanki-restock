@@ -51,7 +51,7 @@ test('accounts can override calculated MRP before Shopify posting', () => {
   assert.match(source, /selling-prices/);
   assert.match(source, /manualMrp \|\| calculatedMrp/);
   assert.match(source, /price: l\.suggestedMrp/);
-  assert.match(html, /Automatic landed/);
+  assert.match(html, /Calculated landed/);
   assert.match(html, /Save selling prices/);
   assert.match(html, /data-inline-selling/);
 });
