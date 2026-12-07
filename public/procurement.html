@@ -200,6 +200,7 @@
     .po-cost-approval-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
     .po-unified-table.cost-review-mode{min-width:1040px}
     .po-unified-table.cost-review-mode th,.po-unified-table.cost-review-mode td{vertical-align:middle;padding:5px 6px}
+    .po-unified-table.cost-review-mode th:nth-child(2){width:110px}.po-unified-table.cost-review-mode th:nth-child(3){width:95px}.po-unified-table.cost-review-mode th:nth-child(8){width:100px}
     .po-unified-table.cost-review-mode th:nth-child(1),.po-unified-table.cost-review-mode td:nth-child(1),
     .po-unified-table.cost-review-mode th:nth-child(4),.po-unified-table.cost-review-mode td:nth-child(4),
     .po-unified-table.cost-review-mode th:nth-child(5),.po-unified-table.cost-review-mode td:nth-child(5),
@@ -2166,7 +2167,7 @@
         var auditText=l.editedBy?('Edited '+esc(String(l.editedAt||'').slice(0,10))+' · '+esc(l.editedBy)):'No correction';
         h+='<tr>'+
           '<td>'+photoCell+'</td>'+
-          '<td>'+designNameCell+'<div style="margin-top:4px">'+cls+'</div></td><td class="mono">'+designCodeCell+'</td><td>'+groupCell+'</td><td>'+productCell+'</td><td>'+audienceCell+'</td><td>'+fitCell+'</td><td>'+colourCell+'</td><td class="mono">'+skuCell+'</td><td>'+chinaCell+'</td><td>'+sizeCell+'</td>'+
+          '<td>'+designNameCell+(costReviewMode?'':'<div style="margin-top:4px">'+cls+'</div>')+'</td><td class="mono">'+designCodeCell+'</td><td>'+groupCell+'</td><td>'+productCell+'</td><td>'+audienceCell+'</td><td>'+fitCell+'</td><td>'+colourCell+'</td><td class="mono">'+skuCell+'</td><td>'+chinaCell+'</td><td>'+sizeCell+'</td>'+
           '<td>'+esc(orderedQty)+'</td><td>'+receivedCell+'</td><td class="money">'+((posted||costReviewMode)?unit(l.perPcsYuan):edInput(l,'perPcsYuan',i,{type:'number',step:'0.01'}))+'</td>'+
           '<td>'+((posted||costReviewMode)?esc(l.weightGrams):'<input type="number" min="0" step="1" data-w="'+i+'" data-qty="'+(Number(l.qty)||0)+'" value="'+(l.weightGrams||'')+'"'+(india?' placeholder="optional"':'')+'>')+'</td>'+
           '<td class="money" data-lw="'+i+'">'+(lw?(lw.toLocaleString('en-IN')+' g'):'—')+'</td><td class="money">'+(freightPerPiece?money(freightPerPiece):'—')+'</td><td class="money">'+(logisticsPerPiece?money(logisticsPerPiece):'—')+'</td><td class="money">'+sellingCell+'</td><td class="money">'+compareCell+'</td>'+
