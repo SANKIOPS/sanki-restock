@@ -109,12 +109,13 @@ test('a lender repayment opened directly from either filtered screen uses the li
     document: { getElementById: id => nodes[id] || null, createElement: node, body: { appendChild(n) { nodes[n.id] = n; } } } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/expense-loans.js'), 'utf8'), sandbox);
   const ui = sandbox.module.exports, loan = { id: 'REC-LINKED', source: 'Example Lender', nature: 'SANKI', date: '2026-09-01', outstanding: 400000 };
-  const button = { dataset: { loanRepay: loan.id } }, host = { querySelectorAll: () => [button] };
+  const button = { dataset: { loanRepay: loan.id } }, host = { querySelectorAll: selector => selector === '[data-loan-repay]' ? [button] : [] };
   ui.bindParties(host, { loans: [loan] }, { nature: () => 'SANKI', accountsForNature: () => ['Axis Bank 3448'],
     uploadFiles: async () => ['/proof.jpg'], api: async (url, options) => { calls.push({ url, body: JSON.parse(options.body) }); return { success: true }; }, refreshAccounts() { refreshes++; } });
-  button.onclick(); assert.equal(nodes.loanRepaymentDlg.open, true); assert.equal(nodes.loan_pay_amount.value, '400000');
-  nodes.loan_pay_amount.value = '100000'; nodes.loan_pay_note.value = 'Partial principal repayment'; nodes.loan_pay_reference.value = 'REF-LOAN-PAY'; nodes.loan_pay_proofs.files = [{}];
+  button.onclick(); assert.equal(nodes.loanRepaymentDlg.open, true); assert.equal(nodes.loan_pay_principal.value, '400000');
+  nodes.loan_pay_principal.value = '100000'; nodes.loan_pay_principal.oninput(); nodes.loan_pay_note.value = 'Partial principal repayment'; nodes.loan_pay_reference.value = 'REF-LOAN-PAY'; nodes.loan_pay_proofs.files = [{}];
   await nodes.loan_pay_save.onclick.call(nodes.loan_pay_save);
   assert.equal(calls.length, 1); assert.equal(calls[0].url, '/api/expenses/loans/REC-LINKED/repay'); assert.equal(calls[0].body.amount, 100000);
+  assert.equal(calls[0].body.principalAmount, 100000); assert.equal(calls[0].body.interestAmount, 0);
   assert.equal(calls[0].body.account, 'Axis Bank 3448'); assert.equal(calls[0].body.reference, 'REF-LOAN-PAY'); assert.equal(nodes.loanRepaymentDlg.open, false); assert.equal(refreshes, 1);
 });

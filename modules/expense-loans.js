@@ -18,6 +18,13 @@ function amount(value) {
     fail('Enter a positive principal amount with at most two decimal places.');
   return money(value);
 }
+function nonNegativeAmount(value, label) {
+  if (value === '' || value == null) return 0;
+  if (!Number.isFinite(Number(value)) || Number(value) < 0 || !Number.isSafeInteger(cents(value)) ||
+      Math.abs(Number(value) * 100 - cents(value)) > .00001)
+    fail('Enter a valid ' + label + ' with at most two decimal places.');
+  return money(value);
+}
 function validDate(v) {
   const d = text(v), n = Date.parse(d + 'T00:00:00Z');
   return /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(n) && new Date(n).toISOString().slice(0, 10) === d;
@@ -101,6 +108,18 @@ function allocation(s, loan, paymentAmount) {
   if (remaining) fail('Payment exceeds the remaining scheduled principal and interest.');
   return { principalAmount: principal / 100, interestAmount: interest / 100, chargeAmount: 0 };
 }
+function repaymentAllocation(s, loan, paymentAmount, body = {}) {
+  const explicit = Object.prototype.hasOwnProperty.call(body, 'principalAmount') ||
+    Object.prototype.hasOwnProperty.call(body, 'interestAmount');
+  if (!explicit) return allocation(s, loan, paymentAmount);
+  const principalAmount = nonNegativeAmount(body.principalAmount, 'principal amount');
+  const interestAmount = nonNegativeAmount(body.interestAmount, 'interest amount');
+  if (!(cents(principalAmount) + cents(interestAmount))) fail('Enter a principal amount, an interest amount, or both.');
+  if (cents(principalAmount) + cents(interestAmount) !== cents(paymentAmount))
+    fail('Principal and interest must add up exactly to the payment amount.');
+  return { principalAmount, interestAmount, chargeAmount: 0,
+    paymentKind: principalAmount > 0 && interestAmount > 0 ? 'principal_and_interest' : principalAmount > 0 ? 'principal' : 'interest' };
+}
 function schedulePosition(s, loan, asOf = '') {
   const plan = schedule(loan), payments = repayments(s).filter(p => p.loanId === loan.id && (!asOf || p.date <= asOf));
   let principalPaid = payments.reduce((n, p) => n + cents(p.principalAmount == null ? p.amount : p.principalAmount), 0) / 100;
@@ -170,7 +189,8 @@ function lenderBooks(entries, { from = '', search = '' } = {}) {
     }).sort((a, b) => a.name.localeCompare(b.name) || a.nature.localeCompare(b.nature));
 }
 function protectsMovement(s, id) {
-  return (s.receipts || []).some(r => isLoan(r) && r.id === id) || (s.loanRepayments || []).some(p => p.id === id);
+  return (s.receipts || []).some(r => isLoan(r) && r.id === id) || (s.loanRepayments || []).some(p =>
+    p.id === id || p.linkedExpenseMovementId === id);
 }
 const reference = r => text(r.bankReference || r.reference || r.bankReconciliationEvidence && r.bankReconciliationEvidence.reference).toUpperCase();
 function assertUniqueMovement(movements, entry, direction) {
@@ -185,7 +205,8 @@ function replay(s, body, candidate, collection) {
   if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) fail('Invalid request identifier. Refresh the form and try again.');
   const previous = collection.find(r => r.requestId === requestId);
   if (!previous) return null;
-  const fields = ['loanId', 'nature', 'account', 'amount', 'date', 'source', 'bankReference', 'note', 'historicalOpening'];
+  const fields = ['loanId', 'nature', 'account', 'amount', 'principalAmount', 'interestAmount', 'date', 'source',
+    'bankReference', 'note', 'historicalOpening', 'linkedExpenseId', 'linkedExpensePaymentId', 'linkedExpenseMovementId'];
   if (!active(previous) || fields.some(k => text(previous[k]) !== text(candidate[k])) ||
       JSON.stringify(previous.loanTerms || {}) !== JSON.stringify(candidate.loanTerms || {}))
     fail('This submission identifier was already used for a different transaction. Refresh the form.', 409);
@@ -212,11 +233,11 @@ function prepareRepayment(s, loan, body, base, movements) {
     amount: principal(base.amount, base.account), date: date(base.date), note: text(base.note), bankReference: reference(base) });
   if (!candidate.note) fail('Enter a repayment note for the audit trail.');
   if (candidate.date < loan.date) fail('A repayment cannot precede the loan receipt.');
+  Object.assign(candidate, repaymentAllocation(s, loan, candidate.amount, body));
   const existing = replay(s, body, candidate, s.loanRepayments || []);
   if (existing) return { existing };
   // Check both the historical and current position: backdating cannot overpay
   // the loan once later repayments are included.
-  Object.assign(candidate, allocation(s, loan, candidate.amount));
   if (cents(candidate.principalAmount) > cents(position(s, loan, candidate.date).outstanding) ||
       cents(candidate.principalAmount) > cents(position(s, loan).outstanding)) fail('Repayment exceeds the outstanding loan principal.');
   if (!/cash/i.test(candidate.account) && !candidate.bankReference && !candidate.bankReconciliationEvidence)
@@ -232,4 +253,4 @@ function addRepayment(s, candidate) {
   s.loanRepayments = s.loanRepayments || []; s.loanRepayments.push(p); return p;
 }
 module.exports = { TYPE, CATEGORY, isLoan, loans, repayments, catalog, position, lenderBooks, protectsMovement,
-  amount, validDate, date, terms, schedule, schedulePosition, allocation, prepareReceipt, prepareRepayment, addRepayment };
+  amount, validDate, date, terms, schedule, schedulePosition, allocation, repaymentAllocation, prepareReceipt, prepareRepayment, addRepayment };

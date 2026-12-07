@@ -370,7 +370,9 @@ function buildReport(sources = {}, options = {}) {
   // balance-sheet liability movement and never becomes an expense.
   for (const payment of list(books.loanRepayments)) {
     const interest = number(payment.interestAmount);
-    if (!business(payment.nature) || payment.accountingExcluded || payment.voided || !(interest > 0)) continue;
+    // A linked expense is already recognised by its original payment record.
+    // The loan link supplies classification/evidence only, never a second cost.
+    if (payment.linkedExpenseMovementId || !business(payment.nature) || payment.accountingExcluded || payment.voided || !(interest > 0)) continue;
     paymentExpense({ id: payment.id, date: payment.date, type: 'running', ledger: 'Loan Interest', vendor: payment.source,
       particulars: 'Loan interest · ' + payment.source }, { id: 'LOAN-INTEREST', refundPaymentId: payment.id,
       date: payment.date, amount: interest, account: payment.account, paymentType: 'Loan instalment', proof: payment.proof }, interest, 'loan_interest');
