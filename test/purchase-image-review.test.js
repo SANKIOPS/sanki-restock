@@ -37,3 +37,11 @@ test('purchase image roles do not gain purchase, stock, finance, worker or publi
  }
  assert.equal(canAccessPurchase({roles:['sales']},'/api/purchase-image-review/catalogue'),false);
 });
+test('Prashant can review and queue purchase images without owner-only worker or approval powers',()=>{
+ const user={username:' Prashant ',roles:['claimant']};
+ assert.equal(canAccessPurchase(user,'/api/purchase-image-review/catalogue'),true);
+ assert.equal(canAccessPurchase(user,'/api/purchase-image-review/items/id/queue','POST'),true);
+ for(const action of ['claim','publish','complete']){
+  assert.equal(canAccessPurchase(user,'/api/purchase-image-review/items/id/'+action,'POST'),false,action);
+ }
+});

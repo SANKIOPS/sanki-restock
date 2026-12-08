@@ -42,7 +42,7 @@ const PRASHANT_USER = 'prashant';
 const PRASHANT_PAGES = [
   '/daily-sop.html',
   '/inventory.html', '/inventory-care.html',
-  '/procurement.html', '/fresh-procurement.html', '/size-tracker.html',
+  '/procurement.html', '/purchase-image-review.html', '/fresh-procurement.html', '/size-tracker.html',
   '/pnl.html', '/compact-reports.html', '/rentals.html', '/expenses.html', '/salary.html', '/incentives.html',
   '/model-calendar.html', '/content-production.html'
 ];

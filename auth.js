@@ -159,6 +159,7 @@ function apiAllowedForUser(user, p, method='GET') {
     return rolesOf(user).includes('owner') || hasUserPermission(user, 'metaAds');
   }
   if (isPrashant(user)) {
+    if(p==='/api/purchase-image-review'||p.startsWith('/api/purchase-image-review/'))return imageReviewAccess.canAccessPurchase(user,p,method);
     if((p==='/api/content-production'||p.startsWith('/api/content-production/'))&&rolesOf(user).some(r=>['owner','content_team'].includes(r)))return true;
     if(p==='/api/content-production'||p.startsWith('/api/content-production/'))return method==='GET'&&['/api/content-production','/api/content-production/revision','/api/content-production/catalogue','/api/content-production/delete-requests'].includes(p)||method==='POST'&&/^\/api\/content-production\/delete-requests\/[^/]+\/decision$/.test(p);
     const allowed = [

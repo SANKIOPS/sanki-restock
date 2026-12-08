@@ -2,9 +2,17 @@
 const test=require('node:test'),assert=require('node:assert/strict'),express=require('express'),fs=require('fs'),os=require('os'),path=require('path');
 const {apiAllowedForUser}=require('../auth');const {ROLES,userCanAccessPath,landingForUser}=require('../modules/auth-users');const {visibleFor}=require('../modules/module-registry');const {createImageReviewRouter}=require('../modules/image-review');
 const reviewer={username:'review-test',roles:['image_reviewer'],role:'image_reviewer'};
+const prashant={username:'prashant',roles:['claimant'],role:'claimant'};
 test('Image Reviewer is assignable and sees only the review page',()=>{
  assert.ok(ROLES.some(r=>r.id==='image_reviewer'&&!r.assignmentHidden));assert.equal(landingForUser(reviewer),'/image-review.html');assert.deepEqual(visibleFor(reviewer).map(m=>m.key),['image-review']);
  assert.equal(userCanAccessPath(reviewer,'/image-review.html'),true);for(const p of ['/admin-users.html','/dashboard.html','/manage.html','/expenses.html','/inventory.html','/catalogue-images.html'])assert.equal(userCanAccessPath(reviewer,p),false,p);
+});
+test('Prashant can open purchase image review without gaining the website image-review role',()=>{
+ assert.equal(userCanAccessPath(prashant,'/purchase-image-review.html'),true);
+ assert.equal(userCanAccessPath(prashant,'/image-review.html'),false);
+ assert.equal(apiAllowedForUser(prashant,'/api/purchase-image-review/catalogue','GET'),true);
+ assert.equal(apiAllowedForUser(prashant,'/api/purchase-image-review/items/id/queue','POST'),true);
+ assert.equal(apiAllowedForUser(prashant,'/api/purchase-image-review/items/id/publish','POST'),false);
 });
 test('review role can submit work but cannot generate-return, approve, publish, export or access other APIs',()=>{
  for(const [method,p] of [['GET','/api/image-review/catalogue'],['GET','/api/image-review/items/abc'],['GET','/api/image-review/files/photo.png'],['POST','/api/image-review/items/abc/queue'],['POST','/api/image-review/items/abc/photos'],['POST','/api/image-review/items/abc/revise'],['PATCH','/api/image-review/items/abc']])assert.equal(apiAllowedForUser(reviewer,p,method),true,p);
