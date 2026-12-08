@@ -194,7 +194,7 @@ test('8181 same-day statement parts use exact unfinished continuity while the ea
       openingBalance: 781.61, closingBalance: 541.01, totalDebits: 240.60, totalCredits: 0,
       validated: true } };
   const later = { ...draft('BRD-1796727636657-334eab', nature, account, '2026-12-07', '2026-12-08'),
-    createdAt: '2026-12-08T07:53:18.912Z', transactions: [
+    createdAt: '2026-12-08T07:53:18.912Z', queuedAfterApprovalDraftIds: [earlier.id], transactions: [
       { date: '2026-12-07', description: 'Second statement part payment', reference: '634147807012',
         debit: 179, credit: 0, balance: 362.01 },
       { date: '2026-12-08', description: 'Latest period receipt', reference: '634258803817',
@@ -202,7 +202,14 @@ test('8181 same-day statement parts use exact unfinished continuity while the ea
     ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-07', to: '2026-12-08',
       openingBalance: 541.01, closingBalance: 541.01, totalDebits: 179, totalCredits: 179,
       validated: true } };
-  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [],
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [
+      { id: 'ADJ-8181-FIRST-PART', nature, account, date: '2026-12-07', amount: -240.60,
+        bankReference: '634143225123', note: 'First statement part payment' },
+      { id: 'ADJ-8181-SECOND-PART', nature, account, date: '2026-12-07', amount: -179,
+        bankReference: '634147807012', note: 'Second statement part payment' },
+      { id: 'ADJ-8181-LATEST-RECEIPT', nature, account, date: '2026-12-08', amount: 179,
+        bankReference: '634258803817', note: 'Latest period receipt' }
+    ],
     reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {},
     loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [], bankDateOverrides: {},
     bankReconciliationLinks: {}, bankStatements: { [account]: finalizedBook('2026-11-30', 781.61, { deferred: true }) },
@@ -219,6 +226,8 @@ test('8181 same-day statement parts use exact unfinished continuity while the ea
   assert.equal(laterResponse.body.draft.currentOpening, 541.01);
   assert.equal(laterResponse.body.draft.openingContinuityGap, null,
     'the same-day cutoff is already represented by the protected physical closing');
+  assert.equal(laterResponse.body.draft.postedPeriodNet, 0,
+    'the protected first-part ₹240.60 movement is already included in the ₹541.01 opening');
   assert.equal(laterResponse.body.draft.balanceDifference, 0);
   assert.equal(laterResponse.body.draft.sameDayStatementContinuation, true);
   assert.equal(laterResponse.body.draft.reconciliationConflicts.some(item => /deferred or unreconciled/.test(item.message)), false);

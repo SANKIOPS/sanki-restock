@@ -6600,7 +6600,13 @@ function draftReconciliationBase(s,draft,options={}){
   openingContinuity.carryForwardMovements.forEach(movement=>{movement.bankEvidencePending=![movement.id].concat(movement.sourceIds||[]).some(id=>allFinalizedCoverage.has(id));});
   const currentOpening=openingContinuity.currentOpening,openingResolutionStale=!!draft.openingResolution&&(draft.openingResolution.previousAmount==null||Math.abs(num(draft.openingResolution.previousAmount)-currentOpening)>.005);
   if(openingResolutionStale)reconciliationConflicts.push({type:'stale_opening_resolution',bankRowIds:[],message:'The calculated opening changed after the opening decision was saved. Review the opening/carry-forward again; no balancing adjustment has been posted.'});
-  const proposedOpening=draft.openingResolution&&!openingResolutionStale?num(draft.openingResolution.amount):currentOpening,movements=roundMoney(app.reduce((n,x)=>n+num(x.credit)-num(x.debit),0));
+  // A same-day continuation starts from the preceding unfinished statement's
+  // physical closing. Ledger movements claimed by that protected first part
+  // are already inside the opening and must not be counted again in the later
+  // part's posted-period net. Other periods keep their existing calculation.
+  const periodApp=openingAnchor.sameDayStatementContinuation?app.filter(movement=>
+    ![movement.id].concat(movement.sourceIds||[]).some(id=>foreignClaims.has(id))):app;
+  const proposedOpening=draft.openingResolution&&!openingResolutionStale?num(draft.openingResolution.amount):currentOpening,movements=roundMoney(periodApp.reduce((n,x)=>n+num(x.credit)-num(x.debit),0));
   const periodExcludedBankNet=roundMoney(rows.filter(x=>x.bank&&x.resolution&&x.resolution.action==='exclude').reduce((n,x)=>n+num(x.bank.credit)-num(x.bank.debit),0)),excludedBankNet=companyAdjusted?cumulativeCompanyExcludedBankNet(s,draft):periodExcludedBankNet;
   const pendingPostings=rows.filter(x=>x.bank).map(row=>({rowId:row.id,action:row.resolution&&row.resolution.action||'automatic_bank_charge',amount:pendingReconciliationAmount({row,postedMovements:postedForRow(row),companyAdjusted})})).filter(x=>Math.abs(x.amount)>.005),staged=roundMoney(pendingPostings.reduce((n,x)=>n+x.amount,0));
   const ledgerClosing=roundMoney(proposedOpening+movements+staged),actualBankClosing=num(statement.closingBalance),bankClosing=roundMoney(actualBankClosing-(companyAdjusted?excludedBankNet:0)),balanceDifference=roundMoney(bankClosing-ledgerClosing),balanceResolved=Math.abs(balanceDifference)<.01;
