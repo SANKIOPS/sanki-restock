@@ -184,18 +184,28 @@ test('3448 uses the exact preceding unfinished bank close instead of carrying it
   assert.deepEqual(after.bankReconciliationApprovals[approval.id], before.bankReconciliationApprovals[approval.id]);
 });
 
-test('8181 later periods use continuous unfinished statement evidence while the earliest historical conflict remains visible', async () => {
+test('8181 same-day statement parts use exact unfinished continuity while the earliest historical conflict remains visible', async () => {
   const nature = 'SANKI', account = 'IndusInd Bank 8181';
-  const earlier = { ...draft('BRD-8181-DEC-1-2', nature, account, '2026-12-01', '2026-12-02'),
-    summary: { from: '2026-12-01', to: '2026-12-02', openingBalance: 116.75,
-      closingBalance: 593.5, totalDebits: 0, totalCredits: 476.75, validated: true } };
-  const later = { ...draft('BRD-8181-DEC-3', nature, account, '2026-12-03', '2026-12-03'),
-    summary: { from: '2026-12-03', to: '2026-12-03', openingBalance: 593.5,
-      closingBalance: 593.5, totalDebits: 0, totalCredits: 0, validated: true } };
+  const earlier = { ...draft('BRD-1796640126008-b08464', nature, account, '2026-12-07', '2026-12-07'),
+    createdAt: '2026-12-07T12:00:00.000Z', transactions: [
+      { date: '2026-12-07', description: 'First statement part payment', reference: '634143225123',
+        debit: 240.60, credit: 0, balance: 541.01 }
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-07', to: '2026-12-07',
+      openingBalance: 781.61, closingBalance: 541.01, totalDebits: 240.60, totalCredits: 0,
+      validated: true } };
+  const later = { ...draft('BRD-1796727636657-334eab', nature, account, '2026-12-07', '2026-12-08'),
+    createdAt: '2026-12-08T07:53:18.912Z', transactions: [
+      { date: '2026-12-07', description: 'Second statement part payment', reference: '634147807012',
+        debit: 179, credit: 0, balance: 362.01 },
+      { date: '2026-12-08', description: 'Latest period receipt', reference: '634258803817',
+        debit: 0, credit: 179, balance: 541.01 }
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-07', to: '2026-12-08',
+      openingBalance: 541.01, closingBalance: 541.01, totalDebits: 179, totalCredits: 179,
+      validated: true } };
   const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [],
     reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {},
     loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [], bankDateOverrides: {},
-    bankReconciliationLinks: {}, bankStatements: { [account]: finalizedBook('2026-11-30', 116.75, { deferred: true }) },
+    bankReconciliationLinks: {}, bankStatements: { [account]: finalizedBook('2026-11-30', 781.61, { deferred: true }) },
     bankReconciliationDrafts: { [earlier.id]: earlier, [later.id]: later }, bankReconciliationApprovals: {},
     openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
     physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0 });
@@ -205,8 +215,12 @@ test('8181 later periods use continuous unfinished statement evidence while the 
   });
   assert.equal(laterResponse.status, 200, JSON.stringify(laterResponse.body));
   assert.equal(laterResponse.body.draft.openingAnchorSource, 'unfinished_statement');
-  assert.equal(laterResponse.body.draft.currentOpening, 593.5);
-  assert.equal(laterResponse.body.draft.openingContinuityGap, 0);
+  assert.equal(laterResponse.body.draft.openingAnchorRecordId, earlier.id);
+  assert.equal(laterResponse.body.draft.currentOpening, 541.01);
+  assert.equal(laterResponse.body.draft.openingContinuityGap, null,
+    'the same-day cutoff is already represented by the protected physical closing');
+  assert.equal(laterResponse.body.draft.balanceDifference, 0);
+  assert.equal(laterResponse.body.draft.sameDayStatementContinuation, true);
   assert.equal(laterResponse.body.draft.reconciliationConflicts.some(item => /deferred or unreconciled/.test(item.message)), false);
 
   const earlierResponse = await invoke('GET', '/api/expenses/bank-statements', {
@@ -216,6 +230,60 @@ test('8181 later periods use continuous unfinished statement evidence while the 
   assert.equal(earlierResponse.body.draft.openingAnchorSource, 'unavailable');
   assert.equal(earlierResponse.body.draft.reconciliationConflicts.some(item => /deferred or unreconciled/.test(item.message)), true,
     'the oldest unresolved historical anchor is preserved and must still be fixed there');
+});
+
+test('7883 later period carries the exact 30 November bank close including the pending Namita debit', async () => {
+  const nature = 'SAMAST', account = 'IndusInd Bank 7883';
+  const namita = { ...draft('BRD-1796030834732-1283c7', nature, account, '2026-11-28', '2026-11-29'),
+    createdAt: '2026-11-30T09:27:14.732Z', transactions: [
+      { date: '2026-11-29', description: 'UPI/320226248146/DR /NAMI/HDFC/1988@ok hdfcbank',
+        reference: '320226248146', debit: 10000, credit: 0, balance: 16051.45 }
+    ], resolutions: { 'bank-0': { action: 'create_internal_transfer', postingNature: 'PERSONAL',
+      otherNature: 'PERSONAL', otherAccount: 'Namita 5464', principalAmount: 10000,
+      reason: 'For Household Expenses' } },
+    summary: { format: 'IndusInd Privilege savings PDF', from: '2026-11-28', to: '2026-11-29',
+      openingBalance: 26051.45, closingBalance: 16051.45, totalDebits: 10000, totalCredits: 0,
+      validated: true } };
+  const cutoff = { ...draft('BRD-1796134881578-153ddb', nature, account, '2026-11-30', '2026-11-30'),
+    createdAt: '2026-12-01T14:34:41.584Z', transactions: [
+      { date: '2026-11-30', description: 'Chopra paints', reference: '619202370383',
+        debit: 210, credit: 0, balance: 15841.45 },
+      { date: '2026-11-30', description: 'Porter', reference: '619203033119',
+        debit: 165, credit: 0, balance: 15676.45 }
+    ], summary: { format: 'IndusInd Privilege savings PDF', from: '2026-11-30', to: '2026-11-30',
+      openingBalance: 16051.45, closingBalance: 15676.45, totalDebits: 375, totalCredits: 0,
+      validated: true } };
+  const current = { ...draft('BRD-1796716398912-3de3a2', nature, account, '2026-12-02', '2026-12-07'),
+    createdAt: '2026-12-08T07:53:18.912Z', transactions: [
+      { date: '2026-12-07', description: 'Household transfer to Arshpreet', reference: '7883-CURRENT-4930',
+        debit: 4930, credit: 0, balance: 10746.45 }
+    ], resolutions: { 'bank-0': { action: 'create_internal_transfer', postingNature: 'PERSONAL',
+      otherNature: 'PERSONAL', otherAccount: 'Arshpreet 1234', principalAmount: 4930,
+      reason: 'Verified household transfer' } },
+    summary: { format: 'IndusInd Privilege savings PDF', from: '2026-12-02', to: '2026-12-07',
+      openingBalance: 15676.45, closingBalance: 10746.45, totalDebits: 4930, totalCredits: 0,
+      validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [],
+    reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {},
+    loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [], bankDateOverrides: {},
+    bankReconciliationLinks: {}, bankStatements: {}, bankReconciliationDrafts: {
+      [namita.id]: namita, [cutoff.id]: cutoff, [current.id]: current
+    }, bankReconciliationApprovals: {}, openingBalances: {}, openingBalancesByNature: { [nature]: {} },
+    physicalBankOpeningBalances: { [account]: 26051.45 }, auditLog: [], auditSeq: 0 });
+  write(state);
+  const response = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: current.id }, user: reviewer
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const view = response.body.draft;
+  assert.equal(view.openingAnchorSource, 'unfinished_statement');
+  assert.equal(view.openingAnchorRecordId, cutoff.id);
+  assert.equal(view.currentOpening, 15676.45);
+  assert.equal(view.ledgerClosing, 10746.45);
+  assert.equal(view.bankClosing, 10746.45);
+  assert.equal(view.balanceDifference, 0);
+  assert.deepEqual(view.statementGapBeforeOpening, { after: '2026-11-30', before: '2026-12-02' });
+  assert.equal(view.reconciliationConflicts.some(item => /opening anchor|historical balance/i.test(item.message)), false);
 });
 
 test('0992 does not invent a remaining entry when an earlier preview differs but the selected period independently balances', async () => {

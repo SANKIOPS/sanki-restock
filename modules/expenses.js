@@ -6594,6 +6594,8 @@ function draftReconciliationBase(s,draft,options={}){
   openingContinuity.openingAnchorRecordId=openingAnchor.anchorRecordId;
   openingContinuity.historicalLedgerGapIsolated=openingAnchor.historicalLedgerGapIsolated===true;
   openingContinuity.provisionalStatementAnchor=openingAnchor.provisionalStatementAnchor===true;
+  openingContinuity.sameDayStatementContinuation=openingAnchor.sameDayStatementContinuation===true;
+  if(openingAnchor.statementGapBeforeOpening)openingContinuity.statementGapBeforeOpening={...openingAnchor.statementGapBeforeOpening};
   const allFinalizedCoverage=finalizedMovementCoverageIds(s,book);
   openingContinuity.carryForwardMovements.forEach(movement=>{movement.bankEvidencePending=![movement.id].concat(movement.sourceIds||[]).some(id=>allFinalizedCoverage.has(id));});
   const currentOpening=openingContinuity.currentOpening,openingResolutionStale=!!draft.openingResolution&&(draft.openingResolution.previousAmount==null||Math.abs(num(draft.openingResolution.previousAmount)-currentOpening)>.005);

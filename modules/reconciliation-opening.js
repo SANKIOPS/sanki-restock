@@ -301,20 +301,60 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
   const currentOpening = finite(current.openingBalance);
   if (current.validated !== true || !currentFrom || currentOpening == null) return unavailable;
 
+  // These parsers prove every imported row against the statement's running
+  // balance and derive (or verify) the physical opening.  That lets an exact
+  // close -> opening equality prove balance continuity even when the bank
+  // prints two statement parts on the same day, or when a no-movement calendar
+  // day sits between two uploaded periods.  It does NOT mark the absent dates
+  // or either draft finalized; it only prevents an older ledger anchor from
+  // replacing the physical opening printed/proved by the later statement.
+  const runningBalanceFormats = new Set([
+    'IndusInd mobile PDF',
+    'IndusInd Privilege savings PDF',
+    'IndusInd INDIE business PDF',
+  ]);
+  const hasRunningBalanceProof = summary => summary && summary.validated === true
+    && runningBalanceFormats.has(String(summary.format || ''));
+  const rowFingerprint = row => {
+    if (!row || typeof row !== 'object') return '';
+    const reference = String(row.bankReference || row.reference || '').replace(/\s+/g, '').toLowerCase();
+    const date = calendarDate(row.date);
+    if (!date || !reference) return '';
+    return [date, reference, cents(row.debit), cents(row.credit), cents(row.balance)].join('|');
+  };
+  const sameDayContinuationProven = draft => {
+    const priorCreated = Date.parse(String(draft.createdAt || ''));
+    const currentCreated = Date.parse(String(currentDraft.createdAt || ''));
+    if (!Number.isFinite(priorCreated) || !Number.isFinite(currentCreated) || priorCreated >= currentCreated) return false;
+    const priorRows = (draft.transactions || []).map(rowFingerprint).filter(Boolean);
+    const currentRows = (currentDraft.transactions || []).map(rowFingerprint).filter(Boolean);
+    if (!priorRows.length || !currentRows.length) return false;
+    const priorIds = new Set(priorRows);
+    return currentRows.every(id => !priorIds.has(id));
+  };
+
   const earlier = (drafts || []).filter(draft => draft && draft !== currentDraft
     && String(draft.id || '') !== String(currentDraft.id || '')).flatMap(draft => {
     const summary = draft.summary || {}, from = calendarDate(summary.from), to = calendarDate(summary.to);
-    return from && to && from <= to && to < currentFrom ? [{ draft, summary, from, to }] : [];
+    const chronological = to < currentFrom || to === currentFrom
+      && hasRunningBalanceProof(summary) && hasRunningBalanceProof(current)
+      && sameDayContinuationProven(draft);
+    return from && to && from <= to && chronological ? [{ draft, summary, from, to }] : [];
   });
   if (!earlier.length) return unavailable;
   const cutoffDate = earlier.map(item => item.to).sort().at(-1);
   const nextDate = new Date(Date.parse(cutoffDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
-  // A gap needs its own statement or finalized-ledger bridge; an unfinished
-  // closing cannot prove what happened during dates absent from both periods.
-  if (nextDate !== currentFrom) return unavailable;
+  const sameDay = cutoffDate === currentFrom;
+  const hasDateGap = !sameDay && nextDate !== currentFrom;
+  // Generic/imported balances still require consecutive periods.  A strict
+  // running-balance parser may bridge a calendar gap only by exact physical
+  // closing/opening equality below. The gap itself remains unreconciled and is
+  // reported as provisional metadata; no transaction coverage is invented.
+  if (hasDateGap && !hasRunningBalanceProof(current)) return unavailable;
 
   const atCutoff = earlier.filter(item => item.to === cutoffDate);
-  if (atCutoff.some(item => item.summary.validated !== true || finite(item.summary.closingBalance) == null)) {
+  if (atCutoff.some(item => item.summary.validated !== true || finite(item.summary.closingBalance) == null
+      || (sameDay || hasDateGap) && !hasRunningBalanceProof(item.summary))) {
     return unavailable;
   }
   const closings = atCutoff.map(item => finite(item.summary.closingBalance));
@@ -327,7 +367,9 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
   }
   const selected = atCutoff.slice().sort((a, b) => String(a.draft.id || '').localeCompare(String(b.draft.id || '')))[0];
   return { cutoffDate, previousClosing, anchorSource: 'unfinished_statement',
-    anchorRecordId: String(selected && selected.draft.id || ''), provisionalStatementAnchor: true };
+    anchorRecordId: String(selected && selected.draft.id || ''), provisionalStatementAnchor: true,
+    ...(sameDay ? { sameDayStatementContinuation: true } : {}),
+    ...(hasDateGap ? { statementGapBeforeOpening: { after: cutoffDate, before: currentFrom } } : {}) };
 }
 
 /**
