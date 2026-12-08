@@ -11,7 +11,7 @@ process.env.DATA_PATH = path.join(tempDir, 'data.json');
 const expenseFile = path.join(tempDir, 'expenses.json');
 fs.writeFileSync(expenseFile, '{}');
 const { router, createBankReconciliationDraft, restoreCombinedPendingReconciliationPeriods,
-  trimCumulativeDraftAfterPendingApproval } = require('../modules/expenses');
+  trimCumulativeDraftAfterPendingApproval, applyIndus7883Nov29NamitaTransferReconciliationRepair } = require('../modules/expenses');
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const read = () => JSON.parse(fs.readFileSync(expenseFile, 'utf8'));
@@ -347,6 +347,32 @@ test('a legacy 7883 combined record is restored from its immutable approval cuto
   assert.deepEqual(state.bankReconciliationDrafts[continuationId].summary, { from: '2098-11-30', to: '2098-11-30', openingBalance: 16051.45, closingBalance: 15676.45, totalDebits: 375, totalCredits: 0, validated: true });
   assert.equal(state.bankReconciliationApprovals.APPROVAL.status, 'pending');
   assert.equal(restoreCombinedPendingReconciliationPeriods(state, 'system').length, 0, 'the approval-boundary repair is idempotent');
+});
+
+test('the 29 November 7883 Namita debit links the existing transfer once without changing bank evidence', async () => {
+  const nature='SAMAST',account='IndusInd Bank 7883',draftId='BRD-7883-NAMITA-20261129',transferId='TR-NAMITA-10000';
+  const bank={date:'2026-11-29',description:'UPI/DR/NAMITA/HDFC/1988',reference:'632012345678',debit:10000,credit:0,balance:16051.45};
+  const current={...draft(draftId,nature,account,'2026-11-28','2026-11-29'),transactions:[bank],resolutions:{'bank-0':{action:'create_internal_transfer',reason:'Namita household funds',otherNature:'PERSONAL',otherAccount:'Namita 5464',classification:'owner_withdrawal',postingNature:'PERSONAL',by:reviewer.username,at:'2026-11-29T10:00:00.000Z'}},transactionOwnership:{'bank-0':{nature:'PERSONAL',reason:'Household transfer',by:reviewer.username,at:'2026-11-29T10:00:00.000Z',source:'manual'}},summary:{from:'2026-11-28',to:'2026-11-29',openingBalance:26051.45,closingBalance:16051.45,totalDebits:10000,totalCredits:0,validated:true}};
+  const transfer={id:transferId,nature:'PERSONAL',fromNature:'PERSONAL',toNature:'PERSONAL',classification:'internal_transfer',fromAccount:account,toAccount:'Namita 5464',amount:10000,date:'2026-11-29',proof:'proof.jpg',note:'Namita household transfer',createdBy:'owner-user',createdAt:'2026-11-29T09:00:00.000Z'};
+  const state=Object.assign(clone(baseline),{expenses:{},receipts:[],transfers:[transfer],adjustments:[],reconciliationExpenses:[],bankTruthMovements:[],vendorAdvances:[],vendorOpeningPayables:[],receivables:{},loanRepayments:[],salesRefunds:[],paytmSettlements:[],paytmPayoutPostings:[],bankStatements:{},bankDateOverrides:{},bankReconciliationLinks:{},bankReconciliationApprovals:{},bankReconciliationDrafts:{[draftId]:current},openingBalances:{},openingBalancesByNature:{SAMAST:{[account]:26051.45},PERSONAL:{}},physicalBankOpeningBalances:{[account]:26051.45},oneTimeMigrations:{},auditLog:[],auditSeq:0});
+  const originalTransfer=clone(transfer),originalBank=clone(bank);
+  assert.equal(applyIndus7883Nov29NamitaTransferReconciliationRepair(state),true);
+  assert.equal(state.transfers.length,1);
+  assert.deepEqual(Object.fromEntries(['id','fromAccount','toAccount','amount','date','proof'].map(key=>[key,state.transfers[0][key]])),Object.fromEntries(['id','fromAccount','toAccount','amount','date','proof'].map(key=>[key,originalTransfer[key]])));
+  assert.deepEqual(state.bankReconciliationDrafts[draftId].transactions[0],originalBank);
+  assert.equal(state.bankReconciliationDrafts[draftId].resolutions['bank-0'].action,'link_existing');
+  assert.equal(state.bankReconciliationDrafts[draftId].resolutions['bank-0'].appId,transferId);
+  assert.equal(state.transfers[0].bankReconciliationEvidence.draftId,draftId);
+  assert.equal(state.transfers[0].bankReconciliationEvidence.rowId,'bank-0');
+  assert.equal(applyIndus7883Nov29NamitaTransferReconciliationRepair(state),false,'the repair is idempotent');
+  write(state);
+  const view=await invoke('GET','/api/expenses/bank-statements',{query:{nature,account,draftId},user:owner});
+  assert.equal(view.status,200,JSON.stringify(view.body));
+  assert.equal(view.body.draft.ledgerClosing,16051.45);
+  assert.equal(view.body.draft.bankClosing,16051.45);
+  assert.equal(view.body.draft.balanceDifference,0);
+  assert.equal(view.body.draft.pendingPostingNet,0);
+  assert.equal(view.body.draft.unresolved,0);
 });
 
 test('a cumulative 0992 statement verifies the repeated history and keeps only the uncovered next-day rows', async () => {

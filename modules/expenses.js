@@ -6828,6 +6828,42 @@ function applyIndus8181Sep18DebitDateCorrection(s){
   const account='IndusInd Bank 8181',candidates=appBankMovements(s,account,'SANKI').filter(x=>String(x.date||'')==='2026-09-17'&&Math.abs(num(x.debit)-1350)<.01&&!num(x.credit));if(candidates.length!==1)return false;
   const movement=candidates[0],originalDate=String(movement.originalDate||movement.date||''),bankDate='2026-09-18',now=new Date().toISOString(),bankReferences=['626123634541','626123631757','626123629134'];s.bankDateOverrides=s.bankDateOverrides||{};s.bankDateOverrides[movement.id]={bankDate,originalDate,bankReferences,remark:'Owner confirmed this ₹1,350 ledger outflow is the three linked IndusInd bank debits dated 18 September 2026',by:'gaganlambasanki',at:now};s.oneTimeMigrations[key]={appliedAt:now,movementId:movement.id,originalDate,bankDate,amount:1350};audit(s,null,'BANK_DATE_OVERRIDE_CORRECTED',movement.kind||'ledger_entry',movement.id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SANKI',account,before:{date:originalDate},after:{date:bankDate},note:s.bankDateOverrides[movement.id].remark});return true;
 }
+function applyIndus7883Nov29NamitaTransferReconciliationRepair(s){
+  const key='owner-link-indus-7883-namita-10000-2026-11-29-v1',account='IndusInd Bank 7883',date='2026-11-29',amount=10000;
+  s.oneTimeMigrations=s.oneTimeMigrations||{};if(s.oneTimeMigrations[key])return false;
+  const transfers=(s.transfers||[]).filter(transfer=>!transfer.accountingExcluded&&canonicalAccountName(transfer.fromAccount)===account&&['Namita 5464','Namita Cash'].includes(canonicalAccountName(transfer.toAccount))&&String(transfer.date||'').slice(0,10)===date&&Math.abs(num(transfer.amount)-amount)<.01);
+  if(transfers.length!==1)return false;
+  const transfer=transfers[0],matches=[];
+  Object.values(s.bankReconciliationDrafts||{}).filter(draft=>!draft.originalStatementPeriod&&canonicalAccountName(draft.account)===account).forEach(draft=>(draft.transactions||[]).forEach((bank,index)=>{
+    const text=String((bank&&bank.description||'')+' '+(bank&&bank.reference||''));
+    if(String(bank&&bank.date||'')===date&&Math.abs(num(bank&&bank.debit)-amount)<.01&&!num(bank&&bank.credit)&&/\bnami(?:ta)?\b/i.test(text))matches.push({draft,bank,rowId:'bank-'+index});
+  }));
+  if(matches.length!==1)return false;
+  const {draft,bank,rowId}=matches[0],resolution=draft.resolutions&&draft.resolutions[rowId];
+  if(!resolution||!['create_internal_transfer','create_transfer','link_existing'].includes(resolution.action))return false;
+  if(resolution.action==='link_existing'&&resolution.appId!==transfer.id)return false;
+  if(resolution.action==='create_transfer'&&resolution.appId&&resolution.appId!==transfer.id&&resolution.transferId!==transfer.id)return false;
+  const otherClaims=[];
+  Object.values(s.bankReconciliationDrafts||{}).forEach(other=>Object.entries(other.resolutions||{}).forEach(([otherRowId,otherResolution])=>{
+    if(other===draft&&otherRowId===rowId)return;
+    if(resolutionLinkedAppIds(otherResolution).includes(transfer.id))otherClaims.push({draftId:other.id,rowId:otherRowId});
+  }));
+  if(otherClaims.length)return false;
+  const evidence=transfer.bankReconciliationEvidence||{},originDraft=String(transfer.reconciliationDraft||evidence.draftId||''),originRow=String(transfer.bankRowId||evidence.rowId||''),storedReference=reconciliationReference(transfer.bankReference||evidence.reference),bankReference=reconciliationReference(bank.reference);
+  if(originDraft&&originDraft!==String(draft.id)||originRow&&originRow!==rowId||storedReference&&bankReference&&storedReference!==bankReference)return false;
+  const postingNature=normalizedNature(transfer.fromNature||transfer.nature),ownership=draft.transactionOwnership&&draft.transactionOwnership[rowId];
+  if(ownership&&reconciliationOwnershipNature(ownership.nature)&&reconciliationOwnershipNature(ownership.nature)!==postingNature)return false;
+  const now=new Date().toISOString(),before=JSON.parse(JSON.stringify(resolution)),reason='Owner confirmed the 29 November 2026 ₹10,000 IndusInd 7883 debit is the already-recorded transfer to Namita; link it once and do not create another transfer.';
+  draft.resolutions=draft.resolutions||{};draft.resolutions[rowId]={action:'link_existing',appId:transfer.id,postingNature,reason,remark:reason,by:'gaganlambasanki',at:now};
+  draft.transactionOwnership=draft.transactionOwnership||{};
+  if(!ownership)draft.transactionOwnership[rowId]={nature:postingNature,reason,by:'gaganlambasanki',at:now,source:'owner_confirmed_repair'};
+  transfer.bankReconciliationEvidence={...evidence,draftId:draft.id,rowId,reference:String(bank.reference||evidence.reference||''),description:String(bank.description||evidence.description||''),date,amount,source:'owner_confirmed_repair'};
+  if(!String(transfer.bankReference||'').trim()&&String(bank.reference||'').trim())transfer.bankReference=String(bank.reference).trim();
+  draft.decisionAudit=Array.isArray(draft.decisionAudit)?draft.decisionAudit:[];draft.decisionAudit.push({action:'link_existing_namita_transfer_repair',rowId,before,after:JSON.parse(JSON.stringify(draft.resolutions[rowId])),transferId:transfer.id,reason,by:'gaganlambasanki',at:now});
+  s.oneTimeMigrations[key]={appliedAt:now,result:before.action==='link_existing'?'already_linked':'linked_existing',draftId:draft.id,rowId,transferId:transfer.id,account,date,amount,preservedTransfer:true,preservedStatement:true};
+  audit(s,null,'BANK_RECONCILIATION_DUPLICATE_TRANSFER_LINK_REPAIRED','transfer',transfer.id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:postingNature,account,draftId:draft.id,bankRowId:rowId,before:{resolution:before},after:{resolution:draft.resolutions[rowId],bankReconciliationEvidence:transfer.bankReconciliationEvidence},note:reason});
+  return true;
+}
 function reconciliationDraftHasReviewState(s,draft){
   if(!draft)return false;const id=String(draft.id||'');
   if(Object.keys(draft.resolutions||{}).length||Object.keys(draft.matchingExclusions||{}).length||Object.keys(draft.transactionOwnership||{}).length||Object.keys(draft.entityAssignments||{}).length||Array.isArray(draft.decisionAudit)&&draft.decisionAudit.length||draft.openingResolution||draft.reconstructedFromFinalized||String(draft.periodRemark||'').trim())return true;
@@ -8974,7 +9010,7 @@ function summaryForPL(from, to) {
 // Run idempotent store repairs/corrections when the service starts, rather
 // than waiting for the first user to open an Expenses screen.
 {
-const startupExpenseFileExists=fs.existsSync(EXP_PATH),startupExpenseStore=loadStore(),startupDraftAccounts=new Set(Object.values(startupExpenseStore.bankReconciliationDrafts||{}).map(x=>normalizedNature(x.nature)+'|'+x.account));let startupReconciliationRepaired=startupExpenseFileExists&&applyHistoricalPaytmSettlementSummary(startupExpenseStore);if(applyIndus8181TransferDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep15DebitDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep15OmDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep16DebitDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep16SanviDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep16PersonalExpenseCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep18DebitDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(restoreCombinedPendingReconciliationPeriods(startupExpenseStore,'system').length)startupReconciliationRepaired=true;startupDraftAccounts.forEach(key=>{const separator=key.indexOf('|'),nature=key.slice(0,separator),account=key.slice(separator+1),drafts=Object.values(startupExpenseStore.bankReconciliationDrafts||{}).filter(x=>normalizedNature(x.nature)===nature&&x.account===account);if(drafts.some(draft=>draft.originalStatementPeriod))return;drafts.filter(draft=>!reconciliationDraftHasReviewState(startupExpenseStore,draft)).forEach(draft=>{if(extendPendingDraftThroughFinalizedCoverage(startupExpenseStore,draft))startupReconciliationRepaired=true;});});if(startupReconciliationRepaired)saveStore(startupExpenseStore);
+const startupExpenseFileExists=fs.existsSync(EXP_PATH),startupExpenseStore=loadStore(),startupDraftAccounts=new Set(Object.values(startupExpenseStore.bankReconciliationDrafts||{}).map(x=>normalizedNature(x.nature)+'|'+x.account));let startupReconciliationRepaired=startupExpenseFileExists&&applyHistoricalPaytmSettlementSummary(startupExpenseStore);if(applyIndus8181TransferDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep15DebitDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep15OmDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep16DebitDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep16SanviDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep16PersonalExpenseCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(applyIndus8181Sep18DebitDateCorrection(startupExpenseStore))startupReconciliationRepaired=true;if(restoreCombinedPendingReconciliationPeriods(startupExpenseStore,'system').length)startupReconciliationRepaired=true;if(applyIndus7883Nov29NamitaTransferReconciliationRepair(startupExpenseStore))startupReconciliationRepaired=true;startupDraftAccounts.forEach(key=>{const separator=key.indexOf('|'),nature=key.slice(0,separator),account=key.slice(separator+1),drafts=Object.values(startupExpenseStore.bankReconciliationDrafts||{}).filter(x=>normalizedNature(x.nature)===nature&&x.account===account);if(drafts.some(draft=>draft.originalStatementPeriod))return;drafts.filter(draft=>!reconciliationDraftHasReviewState(startupExpenseStore,draft)).forEach(draft=>{if(extendPendingDraftThroughFinalizedCoverage(startupExpenseStore,draft))startupReconciliationRepaired=true;});});if(startupReconciliationRepaired)saveStore(startupExpenseStore);
 if(startupExpenseFileExists&&applyCashCounterMissingEntries(startupExpenseStore))saveStore(startupExpenseStore);
 if(startupExpenseFileExists&&applyAxis3448PaytmBankTruthSettlements(startupExpenseStore))saveStore(startupExpenseStore);
 if(Object.values(startupExpenseStore.bankReconciliationDrafts||{}).reduce((count,draft)=>count+(draft.originalStatementPeriod?0:applyReviewedBankDates(startupExpenseStore,draft)),0)>0)saveStore(startupExpenseStore);
@@ -9183,6 +9219,7 @@ module.exports.applyIndus8181Sep16DebitDateCorrection = applyIndus8181Sep16Debit
 module.exports.applyIndus8181Sep16SanviDateCorrection = applyIndus8181Sep16SanviDateCorrection;
 module.exports.applyIndus8181Sep16PersonalExpenseCorrection = applyIndus8181Sep16PersonalExpenseCorrection;
 module.exports.applyIndus8181Sep18DebitDateCorrection = applyIndus8181Sep18DebitDateCorrection;
+module.exports.applyIndus7883Nov29NamitaTransferReconciliationRepair = applyIndus7883Nov29NamitaTransferReconciliationRepair;
 module.exports.applyReviewedBankDates = applyReviewedBankDates;
 module.exports.selectIndusIndMobileCandidates = selectIndusIndMobileCandidates;
 module.exports.bankReversalPairCandidates = bankReversalPairCandidates;
