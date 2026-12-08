@@ -7005,10 +7005,23 @@ function bankStatementRevisionEvidence(pendingRows,uploadedRows,cutoff,protected
   const rowSummary=row=>({date:String(row&&row.date||''),reference:String(row&&row.reference||''),description:String(row&&row.description||'').replace(/\s+/g,' ').trim().slice(0,180),debit:roundMoney(num(row&&row.debit)),credit:roundMoney(num(row&&row.credit)),balance:row&&row.balance!=null&&Number.isFinite(Number(row.balance))?roundMoney(num(row.balance)):null});
   return{cutoff,matched:matchedLatest.size,priorRows:prior.length,latestRows:latest.length,removedCount:removed.length,addedCount:added.length,priorOpening,latestOpening,openingChange,transactionChange,priorClosing,latestClosing,closingChange,explained,removed:removed.slice(0,25).map(rowSummary),added:added.slice(0,25).map(rowSummary),truncated:removed.length>25||added.length>25};
 }
+function cumulativeStatementRowsInLedgerOrder(draft,sourceSummary){
+  const rows=(draft&&draft.transactions||[]).map((row,index)=>({row,index})),format=String(sourceSummary&&sourceSummary.format||'');
+  // Both strict IndusInd PDF parsers validate and return the printed table in
+  // newest-first order. Reconciliation calculations need the opposite order.
+  // Sorting only by date is unsafe because several bank movements on the same
+  // day have no printed time; it preserves their newest-first source indexes
+  // and breaks an otherwise verified running-balance chain. The format marker
+  // is emitted only after the parser has proved every balance, so reverse the
+  // complete source sequence once instead of guessing from descriptions or
+  // amounts. Other formats retain their existing deterministic ordering.
+  if(sourceSummary&&sourceSummary.validated===true&&/^IndusInd (?:mobile|Privilege savings) PDF$/i.test(format))return rows.reverse();
+  return rows.sort((a,b)=>String(a.row&&a.row.date||'').localeCompare(String(b.row&&b.row.date||''))||String(a.row&&a.row.timestamp||'').localeCompare(String(b.row&&b.row.timestamp||''))||a.index-b.index);
+}
 function trimCumulativeDraftAfterPendingApproval(draft,pendingDrafts){
   const sourceSummary=Object.assign({},draft&&draft.summary||{}),sourceFrom=String(sourceSummary.from||''),sourceTo=String(sourceSummary.to||''),cutoff=pendingDrafts.map(item=>String(item.summary&&item.summary.to||'')).sort().at(-1)||'';
   if(!draft||!cutoff||!sourceTo||sourceTo<=cutoff)return{success:false,error:'This upload does not contain a later uncovered statement period.'};
-  const ordered=(draft.transactions||[]).map((row,index)=>({row,index})).sort((a,b)=>String(a.row&&a.row.date||'').localeCompare(String(b.row&&b.row.date||''))||String(a.row&&a.row.timestamp||'').localeCompare(String(b.row&&b.row.timestamp||''))||a.index-b.index),covered=ordered.filter(item=>String(item.row&&item.row.date||'')<=cutoff).map(item=>item.row),tail=ordered.filter(item=>String(item.row&&item.row.date||'')>cutoff).map(item=>item.row),pendingCovered=pendingDrafts.flatMap(item=>(item.transactions||[]).filter(row=>(!sourceFrom||String(row&&row.date||'')>=sourceFrom)&&String(row&&row.date||'')<=cutoff));
+  const ordered=cumulativeStatementRowsInLedgerOrder(draft,sourceSummary),covered=ordered.filter(item=>String(item.row&&item.row.date||'')<=cutoff).map(item=>item.row),tail=ordered.filter(item=>String(item.row&&item.row.date||'')>cutoff).map(item=>item.row),pendingCovered=pendingDrafts.flatMap(item=>(item.transactions||[]).filter(row=>(!sourceFrom||String(row&&row.date||'')>=sourceFrom)&&String(row&&row.date||'')<=cutoff));
   if(!tail.length)return{success:false,error:'This upload does not contain any bank transaction after '+cutoff+'.'};
   const tailOpening=roundMoney(num(tail[0].balance)+num(tail[0].debit)-num(tail[0].credit)),protectedClosings=Array.from(new Set(pendingDrafts.filter(item=>String(item.summary&&item.summary.to||'')===cutoff&&item.summary&&item.summary.validated===true&&item.summary.closingBalance!=null&&item.summary.closingBalance!==''&&Number.isFinite(Number(item.summary.closingBalance))).map(item=>roundMoney(num(item.summary.closingBalance))))),protectedClosing=protectedClosings.length===1?protectedClosings[0]:null,coveredLast=covered.at(-1),coveredClosing=coveredLast&&coveredLast.balance!=null&&coveredLast.balance!==''&&Number.isFinite(Number(coveredLast.balance))?roundMoney(num(coveredLast.balance)):null;
   let retained=tail,opening=tailOpening,repeatedMatchBasis=repeatedBankRowMatchBasis(pendingCovered,covered),cutoffConflict=null,lateCutoffRows=[],cutoffBoundaryNormalization=null;
