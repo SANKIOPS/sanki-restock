@@ -6559,7 +6559,7 @@ function draftReconciliationBase(s,draft,options={}){
   // wholly inside that finalized overlap must not become an invisible new
   // blocker. Keep every conflict that contains even one unfinished bank row.
   const reversalPairs=bankReversalPairCandidates(bank),reconciliationConflicts=reconciliationDecisionConflicts(draft,allApp).filter(conflict=>!reconciliationConflictIsFinalizedOverlap(conflict,priorByBankIndex)),otherClaims=otherDraftClaimedAppIds(s,draft,allApp);
-  if(draft.pendingCutoffConflict)reconciliationConflicts.push({type:'pending_cutoff_balance_conflict',bankRowIds:[],message:'The previous reconciliation closes at '+roundMoney(num(draft.pendingCutoffConflict.waitingClosing)).toFixed(2)+', but this bank statement starts at '+roundMoney(num(draft.pendingCutoffConflict.newPeriodOpening)).toFixed(2)+'. Difference: '+roundMoney(num(draft.pendingCutoffConflict.difference)).toFixed(2)+'. Review may continue, but final posting is blocked until the cutoff balance is resolved.'});
+  if(draft.pendingCutoffConflict){const conflict=draft.pendingCutoffConflict,waiting=roundMoney(num(conflict.waitingClosing)),uploaded=roundMoney(num(conflict.uploadedCutoffClosing==null?conflict.newPeriodOpening:conflict.uploadedCutoffClosing)),opening=roundMoney(num(conflict.newPeriodOpening)),cutoffDifference=roundMoney(conflict.uploadedCutoffDifference==null?uploaded-waiting:num(conflict.uploadedCutoffDifference)),boundaryDifference=roundMoney(conflict.statementBoundaryDifference==null?opening-uploaded:num(conflict.statementBoundaryDifference)),difference=roundMoney(conflict.difference==null?opening-waiting:num(conflict.difference));reconciliationConflicts.push({type:'pending_cutoff_balance_conflict',bankRowIds:[],message:'The previous reconciliation closes at '+waiting.toFixed(2)+', the uploaded statement closes that cutoff at '+uploaded.toFixed(2)+', and the new period starts at '+opening.toFixed(2)+'. Cutoff revision: '+cutoffDifference.toFixed(2)+'; statement-boundary difference: '+boundaryDifference.toFixed(2)+'; total continuity difference: '+difference.toFixed(2)+'. Review may continue, but final posting is blocked until the bank evidence resolves these balances.'});}
   reconciliationConflicts.push(...gokwikPlan.errors.map(error=>({...error,type:'gokwik_settlement'})));
   reconciliationConflicts.push(...pendingTransferConflicts(s,draft,rows));
   rows.filter(row=>row.bank).forEach(row=>reconciliationConflicts.push(...postedReconciliationConflicts({row,postedMovements:postedForRow(row)})));
@@ -6980,9 +6980,17 @@ function trimCumulativeDraftAfterPendingApproval(draft,pendingDrafts){
     const late=sourceSummary.validated===true&&coveredClosing!=null&&Math.abs(coveredClosing-tailOpening)<=.01?exactLateCutoffBankRows(pendingCovered,covered,cutoff,protectedClosing):null;
     if(late&&Math.abs(late.closing-tailOpening)<=.01){repeatedMatchBasis='late_cutoff_bank_rows';lateCutoffRows=late.rows;cutoffBoundaryNormalization=late.boundaryNormalization||null;retained=lateCutoffRows.concat(tail);opening=protectedClosing;}
     else if(sourceSummary.validated===true&&protectedClosing!=null&&coveredClosing!=null&&Math.abs(protectedClosing-coveredClosing)<=.01&&Math.abs(protectedClosing-tailOpening)<=.01)repeatedMatchBasis='cutoff_closing_continuity';
-    else if(sourceSummary.validated===true&&protectedClosing!=null&&coveredClosing!=null&&Math.abs(coveredClosing-tailOpening)<=.01){
+    else if(sourceSummary.validated===true&&protectedClosing!=null&&coveredClosing!=null){
       repeatedMatchBasis='cutoff_balance_conflict';
-      cutoffConflict={cutoff,waitingClosing:protectedClosing,uploadedCutoffClosing:coveredClosing,newPeriodOpening:tailOpening,difference:roundMoney(coveredClosing-protectedClosing),waitingForDraftIds:pendingDrafts.map(item=>item.id)};
+      // Keep the uncovered period available for review even when the bank has
+      // both revised the protected cutoff and introduced a separate balance
+      // jump between the cutoff's last visible row and the next period's first
+      // row.  Rejecting the upload strands the reconciler on the old period and
+      // makes the valid new transactions impossible to review.  Preserve both
+      // differences explicitly; never manufacture an opening adjustment.
+      cutoffConflict={cutoff,waitingClosing:protectedClosing,uploadedCutoffClosing:coveredClosing,newPeriodOpening:tailOpening,
+        uploadedCutoffDifference:roundMoney(coveredClosing-protectedClosing),statementBoundaryDifference:roundMoney(tailOpening-coveredClosing),
+        difference:roundMoney(tailOpening-protectedClosing),waitingForDraftIds:pendingDrafts.map(item=>item.id)};
     }else return{success:false,error:'This cumulative statement does not join the waiting reconciliation at '+cutoff+'. Waiting closing: '+(protectedClosing==null?'unavailable':protectedClosing.toFixed(2))+'. Uploaded cutoff closing: '+(coveredClosing==null?'unavailable':coveredClosing.toFixed(2))+'. New-period opening: '+(Number.isFinite(tailOpening)?tailOpening.toFixed(2):'unavailable')+'. The earlier preview was not changed.'};
   }
   const first=retained[0],last=retained.at(-1),totalDebits=roundMoney(retained.reduce((sum,row)=>sum+num(row.debit),0)),totalCredits=roundMoney(retained.reduce((sum,row)=>sum+num(row.credit),0)),closing=roundMoney(num(last.balance)),expected=roundMoney(opening+totalCredits-totalDebits);
@@ -9156,6 +9164,7 @@ module.exports.bankFinalizationImportPlan = bankFinalizationImportPlan;
 module.exports.restoreApprovalTrimmedDraft = restoreApprovalTrimmedDraft;
 module.exports.validateApprovalTrimmedDraftExternalRows = validateApprovalTrimmedDraftExternalRows;
 module.exports.createBankReconciliationDraft = createBankReconciliationDraft;
+module.exports.trimCumulativeDraftAfterPendingApproval = trimCumulativeDraftAfterPendingApproval;
 module.exports.appBankMovements = appBankMovements;
 module.exports.statementScreenshotRowIsPlausible = statementScreenshotRowIsPlausible;
 module.exports.indiaDisplayTimestamp = indiaDisplayTimestamp;

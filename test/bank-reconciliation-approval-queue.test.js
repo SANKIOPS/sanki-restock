@@ -10,7 +10,8 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sanki-bank-approval-queue
 process.env.DATA_PATH = path.join(tempDir, 'data.json');
 const expenseFile = path.join(tempDir, 'expenses.json');
 fs.writeFileSync(expenseFile, '{}');
-const { router, createBankReconciliationDraft, restoreCombinedPendingReconciliationPeriods } = require('../modules/expenses');
+const { router, createBankReconciliationDraft, restoreCombinedPendingReconciliationPeriods,
+  trimCumulativeDraftAfterPendingApproval } = require('../modules/expenses');
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const read = () => JSON.parse(fs.readFileSync(expenseFile, 'utf8'));
@@ -124,7 +125,7 @@ test('the ledger screen explains the non-blocking approval queue', () => {
   assert.match(html, /Nothing is discarded or reviewed twice/);
   assert.doesNotMatch(html, /Continuous reconciliation queue/);
   assert.doesNotMatch(html, /separate protected periods/);
-  assert.match(html, /Cutoff balance needs resolution/);
+  assert.match(html, /Continuity balances need evidence/);
   assert.match(html, /No adjustment was created; final posting is blocked/);
 });
 
@@ -502,6 +503,36 @@ test('a revised cutoff balance saves the uncovered period for review without alt
   assert.deepEqual(saved.bankReconciliationDrafts[uploaded.draft.id].transactions.map(row=>row.date), ['2098-12-01']);
   assert.deepEqual(saved.bankReconciliationApprovals.PROTECTED, store.bankReconciliationApprovals.PROTECTED);
   assert.deepEqual(saved.bankStatements, {});
+});
+
+test('8181 keeps the next period reviewable when the bank revises both the cutoff close and next-day opening', () => {
+  const earlier = { ...draft('BRD-8181-DEC-7', 'SANKI', 'IndusInd Bank 8181', '2026-12-07', '2026-12-07'),
+    transactions: [
+      { date: '2026-12-07', description: 'Earlier receipt', reference: '8181-RECEIPT', debit: 0, credit: 1000, balance: 1781.61 },
+      { date: '2026-12-07', description: 'Earlier payment', reference: '8181-PAYMENT', debit: 1240.60, credit: 0, balance: 541.01 }
+    ],
+    summary: { from: '2026-12-07', to: '2026-12-07', openingBalance: 781.61,
+      closingBalance: 541.01, totalDebits: 1240.60, totalCredits: 1000, validated: true } };
+  const before = clone(earlier), uploaded = { ...draft('BRD-8181-DEC-8', 'SANKI', 'IndusInd Bank 8181', '2026-12-07', '2026-12-08'),
+    transactions: [
+      ...clone(earlier.transactions),
+      { date: '2026-12-07', description: 'Late cutoff credit', reference: '8181-LATE-17060', debit: 0, credit: 170.60, balance: 711.61 },
+      { date: '2026-12-08', description: 'New-day receipt', reference: '8181-NEW-1000', debit: 0, credit: 1000, balance: 1751.65 },
+      { date: '2026-12-08', description: 'New-day payment', reference: '8181-NEW-300', debit: 300, credit: 0, balance: 1451.65 }
+    ],
+    summary: { from: '2026-12-07', to: '2026-12-08', openingBalance: 781.61,
+      closingBalance: 1451.65, totalDebits: 1540.60, totalCredits: 2170.60, validated: true } };
+
+  const result = trimCumulativeDraftAfterPendingApproval(uploaded, [earlier]);
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.equal(result.repeatedMatchBasis, 'cutoff_balance_conflict');
+  assert.deepEqual(uploaded.transactions.map(row => row.reference), ['8181-NEW-1000', '8181-NEW-300']);
+  assert.deepEqual(uploaded.summary, { from: '2026-12-08', to: '2026-12-08', openingBalance: 751.65,
+    closingBalance: 1451.65, totalDebits: 300, totalCredits: 1000, validated: true });
+  assert.deepEqual(uploaded.pendingCutoffConflict, { cutoff: '2026-12-07', waitingClosing: 541.01,
+    uploadedCutoffClosing: 711.61, newPeriodOpening: 751.65, uploadedCutoffDifference: 170.60,
+    statementBoundaryDifference: 40.04, difference: 210.64, waitingForDraftIds: [earlier.id] });
+  assert.deepEqual(earlier, before, 'the reviewed 7 December period must remain byte-for-byte unchanged');
 });
 
 test('an exact late bank row at the protected cutoff is carried forward once instead of becoming an opening difference', async () => {
