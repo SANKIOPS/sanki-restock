@@ -7028,11 +7028,27 @@ function cumulativeStatementRowsInLedgerOrder(draft,sourceSummary){
 }
 function trimCumulativeDraftAfterPendingApproval(draft,pendingDrafts){
   const sourceSummary=Object.assign({},draft&&draft.summary||{}),sourceFrom=String(sourceSummary.from||''),sourceTo=String(sourceSummary.to||''),cutoff=pendingDrafts.map(item=>String(item.summary&&item.summary.to||'')).sort().at(-1)||'';
-  if(!draft||!cutoff||!sourceTo||sourceTo<=cutoff)return{success:false,error:'This upload does not contain a later uncovered statement period.'};
+  if(!draft||!cutoff||!sourceTo||sourceTo<cutoff)return{success:false,error:'This upload does not contain a later uncovered statement period.'};
   const ordered=cumulativeStatementRowsInLedgerOrder(draft,sourceSummary),covered=ordered.filter(item=>String(item.row&&item.row.date||'')<=cutoff).map(item=>item.row),tail=ordered.filter(item=>String(item.row&&item.row.date||'')>cutoff).map(item=>item.row),pendingCovered=pendingDrafts.flatMap(item=>(item.transactions||[]).filter(row=>(!sourceFrom||String(row&&row.date||'')>=sourceFrom)&&String(row&&row.date||'')<=cutoff));
-  if(!tail.length)return{success:false,error:'This upload does not contain any bank transaction after '+cutoff+'.'};
-  const tailOpening=roundMoney(num(tail[0].balance)+num(tail[0].debit)-num(tail[0].credit)),protectedClosings=Array.from(new Set(pendingDrafts.filter(item=>String(item.summary&&item.summary.to||'')===cutoff&&item.summary&&item.summary.validated===true&&item.summary.closingBalance!=null&&item.summary.closingBalance!==''&&Number.isFinite(Number(item.summary.closingBalance))).map(item=>roundMoney(num(item.summary.closingBalance))))),protectedClosing=protectedClosings.length===1?protectedClosings[0]:null,coveredLast=covered.at(-1),coveredClosing=coveredLast&&coveredLast.balance!=null&&coveredLast.balance!==''&&Number.isFinite(Number(coveredLast.balance))?roundMoney(num(coveredLast.balance)):null;
-  let retained=tail,opening=tailOpening,repeatedMatchBasis=repeatedBankRowMatchBasis(pendingCovered,covered),cutoffConflict=null,lateCutoffRows=[],cutoffBoundaryNormalization=null;
+  const protectedClosings=Array.from(new Set(pendingDrafts.filter(item=>String(item.summary&&item.summary.to||'')===cutoff&&item.summary&&item.summary.validated===true&&item.summary.closingBalance!=null&&item.summary.closingBalance!==''&&Number.isFinite(Number(item.summary.closingBalance))).map(item=>roundMoney(num(item.summary.closingBalance))))),protectedClosing=protectedClosings.length===1?protectedClosings[0]:null,coveredLast=covered.at(-1),coveredClosing=coveredLast&&coveredLast.balance!=null&&coveredLast.balance!==''&&Number.isFinite(Number(coveredLast.balance))?roundMoney(num(coveredLast.balance)):null;
+  let retained=tail,opening=tail.length?roundMoney(num(tail[0].balance)+num(tail[0].debit)-num(tail[0].credit)):protectedClosing,repeatedMatchBasis=repeatedBankRowMatchBasis(pendingCovered,covered),cutoffConflict=null,lateCutoffRows=[],cutoffBoundaryNormalization=null;
+  if(!tail.length){
+    // IndusInd cumulative statements can gain more transactions later on the
+    // same calendar date. The prior source-to check rejected those files
+    // before comparing a single bank row. Accept only a strict parser-verified
+    // extension whose protected rows match exactly and whose additional rows
+    // follow the saved closing balance in physical running-balance order.
+    // An unchanged re-upload still fails, so no transaction can be counted
+    // twice and no synthetic opening adjustment is ever created.
+    const strictSameDayFormat=sourceSummary.validated===true&&/^IndusInd (?:mobile|Privilege savings) PDF$/i.test(String(sourceSummary.format||'')),sameDay=strictSameDayFormat?exactLateCutoffBankRows(pendingCovered,covered,cutoff,protectedClosing):null;
+    if(!sameDay){
+      if(strictSameDayFormat&&repeatedMatchBasis)return{success:false,error:'This upload does not contain a later uncovered statement period because it contains no additional bank transaction after the saved '+cutoff+' cutoff.'};
+      if(strictSameDayFormat)return{success:false,error:'This upload does not contain a later uncovered statement period, and the cumulative statement could not be combined safely with the existing preview because its saved rows are not an exact running-balance match. Nothing was changed.'};
+      return{success:false,error:'This upload does not contain any bank transaction after '+cutoff+'.'};
+    }
+    repeatedMatchBasis='same_day_cutoff_extension';lateCutoffRows=sameDay.rows;cutoffBoundaryNormalization=sameDay.boundaryNormalization||null;retained=lateCutoffRows;opening=protectedClosing;
+  }
+  const tailOpening=tail.length?roundMoney(num(tail[0].balance)+num(tail[0].debit)-num(tail[0].credit)):opening;
   if(!repeatedMatchBasis){
     const late=sourceSummary.validated===true&&coveredClosing!=null&&Math.abs(coveredClosing-tailOpening)<=.01?exactLateCutoffBankRows(pendingCovered,covered,cutoff,protectedClosing):null;
     if(late&&Math.abs(late.closing-tailOpening)<=.01){repeatedMatchBasis='late_cutoff_bank_rows';lateCutoffRows=late.rows;cutoffBoundaryNormalization=late.boundaryNormalization||null;retained=lateCutoffRows.concat(tail);opening=protectedClosing;}

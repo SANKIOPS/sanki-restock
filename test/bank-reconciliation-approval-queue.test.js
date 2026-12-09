@@ -667,6 +667,49 @@ test('8181 preserves same-day IndusInd running-balance order when a cumulative P
   assert.deepEqual(earlier, before, 'the protected reconciliation must remain byte-for-byte unchanged');
 });
 
+test('8181 accepts exact later transactions on the same cutoff date without reopening protected rows', () => {
+  const earlier = { ...draft('BRD-8181-EARLY-DEC-8', 'SANKI', 'IndusInd Bank 8181', '2026-12-08', '2026-12-08'),
+    // Saved IndusInd source rows remain newest first.
+    transactions: [
+      { date: '2026-12-08', description: 'Earlier payment', reference: '8181-OLD-100', debit: 100, credit: 0, balance: 200 },
+      { date: '2026-12-08', description: 'Earlier receipt', reference: '8181-OLD-200', debit: 0, credit: 200, balance: 300 }
+    ],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08', openingBalance: 100,
+      closingBalance: 200, totalDebits: 100, totalCredits: 200, validated: true } };
+  const before = clone(earlier), uploaded = { ...draft('BRD-8181-LATER-DEC-8', 'SANKI', 'IndusInd Bank 8181', '2026-12-08', '2026-12-08'),
+    // The regenerated cumulative PDF is newest first and adds one genuinely
+    // later movement while keeping every protected row unchanged.
+    transactions: [
+      { date: '2026-12-08', description: 'Later receipt', reference: '8181-LATE-50', debit: 0, credit: 50, balance: 250 },
+      { date: '2026-12-08', description: 'Earlier payment', reference: '8181-OLD-100', debit: 100, credit: 0, balance: 200 },
+      { date: '2026-12-08', description: 'Earlier receipt', reference: '8181-OLD-200', debit: 0, credit: 200, balance: 300 }
+    ],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08', openingBalance: 100,
+      closingBalance: 250, totalDebits: 100, totalCredits: 250, validated: true } };
+
+  const result = trimCumulativeDraftAfterPendingApproval(uploaded, [earlier]);
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.equal(result.repeatedMatchBasis, 'same_day_cutoff_extension');
+  assert.equal(result.verifiedRepeatedRows, 2);
+  assert.equal(result.lateCutoffRows, 1);
+  assert.deepEqual(uploaded.transactions.map(row => row.reference), ['8181-LATE-50']);
+  assert.deepEqual(uploaded.summary, { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08',
+    openingBalance: 200, closingBalance: 250, totalDebits: 0, totalCredits: 50, validated: true });
+  assert.deepEqual(earlier, before, 'the protected 8 December rows must remain byte-for-byte unchanged');
+});
+
+test('8181 rejects an unchanged same-day cumulative re-upload instead of counting rows twice', () => {
+  const earlier = { ...draft('BRD-8181-SAME-DAY-DUPLICATE', 'SANKI', 'IndusInd Bank 8181', '2026-12-08', '2026-12-08'),
+    transactions: [{ date: '2026-12-08', description: 'Existing receipt', reference: '8181-SAME-100', debit: 0, credit: 100, balance: 100 }],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08', openingBalance: 0,
+      closingBalance: 100, totalDebits: 0, totalCredits: 100, validated: true } };
+  const uploaded = clone(earlier);uploaded.id='BRD-8181-SAME-DAY-DUPLICATE-UPLOAD';
+  const result = trimCumulativeDraftAfterPendingApproval(uploaded, [earlier]);
+  assert.equal(result.success, false);
+  assert.match(result.error, /no additional bank transaction/i);
+  assert.deepEqual(uploaded.transactions, earlier.transactions);
+});
+
 test('an exact late bank row at the protected cutoff is carried forward once instead of becoming an opening difference', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = { ...draft('BRD-PERSONAL-LATE-CUTOFF-ROW', nature, account, '2098-08-30', '2098-11-30'),
