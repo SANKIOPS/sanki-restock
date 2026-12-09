@@ -241,6 +241,51 @@ test('8181 same-day statement parts use exact unfinished continuity while the ea
     'the oldest unresolved historical anchor is preserved and must still be fixed there');
 });
 
+test('8181 later same-day-only preview starts from the protected physical close instead of rebuilding ledger history', async () => {
+  const nature = 'SANKI', account = 'IndusInd Bank 8181';
+  const earlier = { ...draft('BRD-8181-DEC-8-EARLY', nature, account, '2026-12-08', '2026-12-08'),
+    createdAt: '2026-12-08T07:00:00.000Z', transactions: [
+      { date: '2026-12-08', description: 'Earlier part receipt', reference: '8181-EARLY-18865',
+        debit: 0, credit: 188.65, balance: 188.65 }
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08',
+      openingBalance: 0, closingBalance: 188.65, totalDebits: 0, totalCredits: 188.65,
+      validated: true } };
+  const later = { ...draft('BRD-8181-DEC-8-LATE', nature, account, '2026-12-08', '2026-12-08'),
+    createdAt: '2026-12-08T18:00:00.000Z', queuedAfterApprovalDraftIds: [earlier.id], transactions: [
+      { date: '2026-12-08', description: 'Later transfers and expenses', reference: '8181-LATE-NET-5309',
+        debit: 6968, credit: 12277, balance: 5497.65 }
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08',
+      openingBalance: 188.65, closingBalance: 5497.65, totalDebits: 6968, totalCredits: 12277,
+      validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [
+      { id: 'ADJ-8181-EARLY-18865', nature, account, date: '2026-12-08', amount: 188.65,
+        bankReference: '8181-EARLY-18865', note: 'Protected earlier same-day receipt' },
+      { id: 'ADJ-8181-LATE-5309', nature, account, date: '2026-12-08', amount: 5309,
+        bankReference: '8181-LATE-NET-5309', note: 'Uncovered later same-day net movement' }
+    ], reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [],
+    receivables: {}, loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [],
+    bankDateOverrides: {}, bankReconciliationLinks: {}, bankStatements: {},
+    bankReconciliationDrafts: { [earlier.id]: earlier, [later.id]: later }, bankReconciliationApprovals: {},
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0 });
+  write(state);
+
+  const response = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: later.id }, user: reviewer
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const view = response.body.draft;
+  assert.equal(view.openingAnchorSource, 'unfinished_statement');
+  assert.equal(view.openingAnchorRecordId, earlier.id);
+  assert.equal(view.sameDayStatementContinuation, true);
+  assert.equal(view.currentOpening, 188.65);
+  assert.equal(view.postedPeriodNet, 5309);
+  assert.equal(view.ledgerClosing, 5497.65);
+  assert.equal(view.bankClosing, 5497.65);
+  assert.equal(view.balanceDifference, 0);
+  assert.equal(view.balanceResolved, true);
+});
+
 test('7883 later period carries the exact 30 November bank close including the pending Namita debit', async () => {
   const nature = 'SAMAST', account = 'IndusInd Bank 7883';
   const namita = { ...draft('BRD-1796030834732-1283c7', nature, account, '2026-11-28', '2026-11-29'),

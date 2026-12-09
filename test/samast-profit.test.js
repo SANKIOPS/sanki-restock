@@ -34,7 +34,7 @@ test('actual GST and income tax payments are separate from profit and rent tax c
  const before=JSON.stringify(src),r=build(src,options).samastProfit;
  assert.equal(r.totals.received,108000);assert.equal(r.totals.baseRent,100000);assert.equal(r.totals.gst,18000);assert.equal(r.totals.tds,10000);
  assert.equal(r.totals.gstPaid,75428);assert.equal(r.totals.incomeTaxPaid,3000);assert.equal(r.totals.expense,2000);assert.equal(r.totals.profit,98000);
- assert.equal(r.totals.gstLiability,0);assert.equal(r.totals.gstCredit,57428);assert.equal(r.totals.gstEvidencePending,75428);assert.equal(r.reconciliation.gst.status,'pending');assert.equal(r.incomeTax.status,'awaiting_rules');
+ assert.equal(r.totals.gstLiability,0);assert.equal(r.totals.gstCredit,39428);assert.equal(r.totals.gstEvidencePending,75428);assert.equal(r.reconciliation.gst.status,'pending');assert.equal(r.incomeTax.status,'awaiting_rules');
  assert.equal(r.entries.filter(e=>e.profitKind==='tax').length,4);assert.equal(JSON.stringify(src),before);
 });
 test('income tax compliance fees remain operating costs, not income tax paid',()=>{
@@ -74,10 +74,26 @@ test('TDS status becomes submitted only from saved tenant-month evidence',()=>{
  const r=build(src,{...options,to:'2026-09-30'}).samastProfit,m=r.months[0],due=r.entries.find(x=>x.profitKind==='rent_due');
  assert.equal(m.tdsExpected,10000);assert.equal(m.tdsVerified,10000);assert.equal(m.tdsPending,0);assert.equal(m.tdsStatus,'Submitted');assert.equal(due.tdsReference,'26AS-REF');
 });
+test('reviewed floor months override automatic proration, stop unleased tax, and feed proof-backed GST and TDS ledgers',()=>{
+ const src=sources(),s=src.expenses;s.rentals.tenancies=[tenant({id:'sheet-second',tenant:'Only Supplements',floor:'2nd Floor',baseRent:81000,netRent:87480,startDate:'2026-09-11'})];
+ s.rentals.leaseMonths=[{id:'LM1',tenancyId:'sheet-second',month:'2026-09',status:'leased',baseRent:81000,reason:'Owner confirmed full month',reference:'REC-00614'},{id:'LM2',tenancyId:'sheet-second',month:'2026-10',status:'unleased',baseRent:0,reason:'Floor was vacant'}];
+ s.receipts=[{id:'REC-00614',nature:'SAMAST',receiptType:'rental_income',tenancyId:'sheet-second',date:'2026-09-12',amount:87480}];
+ s.rentals.taxLedger=[
+  {id:'GST-PAY',tax:'gst',kind:'payment',date:'2026-09-20',month:'2026-09',amount:5000,reference:'CHALLAN-1',reason:'Paid to government',proof:'/api/expenses/photo/gst.jpg'},
+  {id:'GST-AMEND',tax:'gst',kind:'amendment',effect:'decrease',date:'2026-09-21',month:'2026-09',amount:1000,reference:'AMEND-1',reason:'Liability amendment',proof:'/api/expenses/photo/amend.jpg'},
+  {id:'TDS-REC',tax:'tds',kind:'receipt',date:'2026-09-22',month:'2026-09',amount:8100,reference:'26AS-1',reason:'Certificate received',proof:'/api/expenses/photo/tds.jpg'},
+  {id:'TDS-USE',tax:'tds',kind:'utilization',date:'2026-09-23',month:'2026-09',amount:1000,reference:'ITR-1',reason:'TDS utilized',proof:'/api/expenses/photo/use.jpg'}
+ ];
+ const r=build(src,{...options,to:'2026-10-31'}).samastProfit,sep=r.months[0],oct=r.months[1];
+ assert.equal(sep.baseDue,81000);assert.equal(sep.received,87480);assert.equal(sep.baseRent,81000);assert.equal(sep.gstExpected,14580);assert.equal(sep.netIncomeFivePercent,4050);
+ assert.equal(oct.baseDue,0);assert.equal(oct.gstExpected,0);assert.equal(oct.tdsExpected,0);assert.equal(r.floorMonths.find(row=>row.month==='2026-10').status,'unleased');
+ assert.equal(r.totals.gstAccrued,13580);assert.equal(r.totals.gstPaid,5000);assert.equal(r.totals.gstLiability,8580);
+ assert.equal(r.totals.tdsRecorded,8100);assert.equal(r.totals.tdsUtilized,1000);assert.equal(r.totals.tdsAvailable,7100);assert.equal(r.totals.tdsPending,0);
+});
 test('Samast monthly UI follows the simple rent formula and expands floor receipts inline',()=>{
  const js=require('node:fs').readFileSync(require('node:path').join(__dirname,'../public/compact-reports.js'),'utf8');
- assert.match(js,/headers=\['Month','Agreed base rent','GST \(18%\)','TDS \(10%\)','Rent to collect','Actual rent received · base \/ GST \/ TDS','Difference','Expenses','Live Payroll salary','Profit before tax'\]/);
+ assert.match(js,/headers=\['Month','Agreed base rent','GST \(18%\)','TDS \(10%\)','Rent to collect','Actual rent received · base \/ GST \/ TDS','Difference','Expenses','Live Payroll salary','Profit before tax','5% of net income'\]/);
  assert.match(js,/samastMonthBreakdown\(expandedSamastMonth\)/);assert.match(js,/className='rent-receipt-evidence'/);
- assert.match(js,/\['Actual rent received',actualRentCell/);assert.match(js,/\['GST liability'/);assert.match(js,/\['TDS reconciliation'/);assert.match(js,/\['Self-assessed income tax'/);
+ assert.match(js,/\['Actual rent received',actualRentCell/);assert.match(js,/\['GST liability'/);assert.match(js,/\['TDS reconciliation'/);assert.match(js,/\['Self-assessed income tax'/);assert.match(js,/renderSamastFloorMonths\(data\)/);assert.match(js,/renderSamastTaxLedger\('gst',data\)/);
  assert.doesNotMatch(js,/Search profit months/);
 });

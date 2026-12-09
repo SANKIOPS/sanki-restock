@@ -6509,7 +6509,13 @@ function draftReconciliationBase(s,draft,options={}){
     other&&bankStatementBookKey(other.nature,other.account)===bankStatementBookKey(draft.nature,draft.account)
       &&canonicalAccountName(other.account)===canonicalAccountName(draft.account)),draft);
   if(pendingAnchor.anchorSource==='unfinished_statement')openingAnchor=pendingAnchor;
-  const effectiveFrom=openingAnchor.cutoffDate&&(!statement.to||openingAnchor.cutoffDate<statement.to)?openingAnchor.cutoffDate:'',priorLinkedIds=new Set();
+  // A strictly proven same-day continuation is chronological even though its
+  // calendar cutoff equals the later preview's `to` date. Dropping that
+  // anchor here rebuilt the opening from all ledger history while still
+  // adding the uncovered same-day movements below, producing a false balance
+  // difference even when the physical bank and account ledger agreed.
+  const effectiveFrom=openingAnchor.cutoffDate&&(!statement.to||openingAnchor.cutoffDate<statement.to
+    ||openingAnchor.sameDayStatementContinuation===true)?openingAnchor.cutoffDate:'',priorLinkedIds=new Set();
   (book.imports||[]).forEach(record=>[].concat(record.reconciliationRows||[],record.carriedReconciliationRows||[]).forEach(x=>(x.linkedRecordIds||[]).forEach(id=>priorLinkedIds.add(id))));
   // A later statement can reveal a bank row on the already-finalized cutoff
   // date after its ledger entry was recorded. Admit only unused cutoff-day

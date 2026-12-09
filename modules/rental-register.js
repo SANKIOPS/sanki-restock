@@ -68,7 +68,19 @@ function applySourceOverride(s,now){
   }
   s.rentalSourceImport=rentalSource.id;return true;
 }
-function state(s){const r=s.rentals||{tenancies:seeds()};for(const k of ['invoices','deposits','allocations','credits','reminders','activity','tdsEvidence'])if(!Array.isArray(r[k]))r[k]=[];r.revision=r.revision||0;r.automation=r.automation||{};return r;}
+function state(s){const r=s.rentals||{tenancies:seeds()};for(const k of ['invoices','deposits','allocations','credits','reminders','activity','tdsEvidence','leaseMonths','taxLedger'])if(!Array.isArray(r[k]))r[k]=[];r.revision=r.revision||0;r.automation=r.automation||{};return r;}
+const monthlyControlVersion='samast-monthly-floor-tax-ledger-v1';
+function applyMonthlyControlMigration(s,now){
+  if(s.rentalMonthlyControlVersion===monthlyControlVersion)return false;
+  const r=state(s);
+  if(!r.leaseMonths.some(x=>x.tenancyId==='sheet-second'&&x.month==='2026-11'))r.leaseMonths.push({
+    id:'LEASE-MONTH-sheet-second-2026-11',tenancyId:'sheet-second',month:'2026-11',status:'leased',baseRent:81000,
+    reason:'Owner confirmed the full agreed November base rent. The linked bank receipt is ₹87,480; automatic first-month proration is not applicable.',
+    reference:'REC-00614',createdAt:now,createdBy:'owner instruction'
+  });
+  r.activity.push({at:now,by:'owner instruction',action:'monthly_lease_controls',tenancyId:'sheet-second',detail:'Set Only Supplements November 2026 to leased at the full ₹81,000 agreed base rent; added proof-backed GST/TDS ledgers and month-wise lease controls.'});
+  r.revision++;s.rentals=r;s.rentalMonthlyControlVersion=monthlyControlVersion;return true;
+}
 function depositBalance(r,tid){return money(Number((r.tenancies.find(t=>t.id===tid)||{}).securityOpening||0)+sum(active(r.deposits).filter(x=>x.tenancyId===tid))-sum(active(r.allocations).filter(x=>x.tenancyId===tid&&x.kind==='security')));}
 function outstanding(r,i){return i.voidedAt?0:money(i.bankDue-sum(active(r.allocations).filter(x=>x.invoiceId===i.id)));}
 function creditBalance(r,c){return c.reversedAt?0:money(c.amount-sum(active(r.allocations).filter(x=>x.creditId===c.id)));}
@@ -163,7 +175,7 @@ function snapshot(s,today=indiaDate()){
 function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()}){
   const deny=(res,error,status=400)=>res.status(status).json({success:false,error});
   const canManageRentals=req=>isOwner(req)||String(req.user&&req.user.username||'').trim().toLowerCase()==='prashant';
-  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),r=state(s),count=generate(r,today,now);if(imported||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
+  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),migrated=applyMonthlyControlMigration(s,now),r=state(s),count=generate(r,today,now);if(imported||migrated||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
   let timer;
   function start(){if(timer)return;const run=()=>{try{tick();}catch(e){console.error('[rentals] scheduler failed:',e.message);try{const s=loadStore(),r=state(s);r.automation.error='Automatic dues could not be saved. Retry from Rental income.';s.rentals=r;saveStore(s);}catch{}}};run();timer=setInterval(run,15*60*1000);timer.unref();}
   router.get('/api/expenses/rentals',(req,res)=>{if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);res.json(snapshot(loadStore(),indiaDate(clock())));});
@@ -175,12 +187,32 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     let t=r.tenancies.find(x=>x.id===b.tenancyId),openingCorrection=null;
     const amount=money(b.amount),reason=String(b.reason||'').trim(),actor=req.user.username,requireDate=()=>validDate(String(b.date||''))&&b.date<=today,receiptFor=rid=>(s.receipts||[]).find(x=>x.id===rid&&rentalReceipt(r,x)&&x.receiptType!=='rental_security'&&(!x.tenancyId||t&&x.tenancyId===t.id));
     if(b.action==='run'){generate(r,today,now);r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};}
+    else if(b.action==='tax_record'){
+      const tax=String(b.tax||'').toLowerCase(),kind=String(b.kind||'').toLowerCase(),effect=String(b.effect||'increase').toLowerCase(),date=String(b.date||''),month=String(b.month||date.slice(0,7)),reference=String(b.reference||'').trim(),proof=String(b.proof||'').trim();
+      const allowed={gst:['payment','adjustment','amendment','unclear'],tds:['receipt','utilization','adjustment','amendment','unclear']};
+      if(!allowed[tax]?.includes(kind)||!validMonth(month)||!validDate(date)||date>today)return deny(res,'Choose a valid tax ledger, entry type, month and actual date.');
+      if(b.tenancyId&&!t)return deny(res,'Choose a valid related floor or leave the entry as general.');
+      if(!['increase','decrease'].includes(effect))return deny(res,'Choose whether the adjustment increases or decreases the ledger balance.');
+      if(kind==='unclear'?(amount<0||!Number.isFinite(amount)):!positive(amount))return deny(res,'Enter a valid positive amount (zero is allowed only for an unclear evidence note).');
+      if(reason.length<8||!reference)return deny(res,'Add a clear remark and government / certificate / transaction reference.');
+      if(!/^\/api\/expenses\/photo\/[a-zA-Z0-9_.-]+$/.test(proof))return deny(res,'Attach the supporting proof before recording this tax entry.');
+      if(t&&month<(t.trackingFrom||t.startMonth))return deny(res,'The tax entry month is before this tenancy tracking period.');
+      const entry={id:id(tax.toUpperCase()),tax,kind,effect,tenancyId:t?.id||'',month,date,amount,reference,reason,proof,createdAt:now,createdBy:actor};r.taxLedger.push(entry);
+    }
     else if(b.action==='add_tenant'){
       if(!String(b.tenant||'').trim()||!String(b.floor||'').trim()||!String(b.property||'').trim())return deny(res,'Property, unit / floor and tenant name are required.');
       t={id:id('TEN'),tenant:String(b.tenant).trim(),floor:String(b.floor).trim(),property:String(b.property).trim(),baseRent:0,startMonth:today.slice(0,7),dueDay:null,cgst:0,sgst:0,tds:0,endDate:'',history:[]};r.tenancies.push(t);
     }else{
       if(!t)return deny(res,'Choose a tenant / floor.');
-      if(b.action==='tds_month'){
+      if(b.action==='lease_month'){
+        const month=String(b.month||''),status=String(b.status||''),reference=String(b.reference||'').trim(),proof=String(b.proof||'').trim(),configured=termsAt(t,month),base=b.baseRent===''||b.baseRent==null?money(configured.baseRent):money(b.baseRent);
+        if(!validMonth(month)||!['leased','unleased','partial'].includes(status))return deny(res,'Choose the floor month and leased, unleased or partial status.');
+        if(status!=='unleased'&&!positive(base))return deny(res,'Enter the agreed base rent for a leased or partial month.');
+        if(status==='partial'&&!reason)return deny(res,'Explain the agreed partial-month charge.');
+        if(status==='unleased'&&!reason)return deny(res,'Explain why the floor was unleased; GST and TDS will not be created for this month.');
+        const value={status,baseRent:status==='unleased'?0:base,reason,reference,proof,updatedAt:now,updatedBy:actor},saved=r.leaseMonths.find(x=>x.tenancyId===t.id&&x.month===month);
+        if(saved)Object.assign(saved,value);else r.leaseMonths.push({id:id('LEASE-MONTH'),tenancyId:t.id,month,...value,createdAt:now,createdBy:actor});
+      }else if(b.action==='tds_month'){
         const month=String(b.month||''),status=String(b.status||''),reference=String(b.reference||b.reason||'').trim();
         if(!validMonth(month)||!['pending','verified'].includes(status))return deny(res,'Choose the rent month and TDS status.');
         if(status==='verified'&&!reference)return deny(res,'Enter the TDS submission / 26AS reference.');
@@ -266,4 +298,4 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     r.activity.push({at:now,by:actor,action:b.action,tenancyId:t&&t.id,detail:reason||'Updated rental register.'});r.revision++;s.rentals=r;audit(s,req,'RENTAL_'+String(b.action).toUpperCase(),'rental',t?t.id:'register',openingCorrection?{before:openingCorrection.before,after:openingCorrection.after,note:reason,correctionId:openingCorrection.id}:{after:b});saveStore(s);res.json(openingCorrection?{...snapshot(s,today),tenancyId:t.id}:{success:true,tenancyId:t&&t.id,revision:r.revision});
   });return {tick,start};
 }
-module.exports={register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,snapshot,generate,termsAt,indiaDate,applySourceOverride};
+module.exports={register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,snapshot,generate,termsAt,indiaDate,applySourceOverride,applyMonthlyControlMigration};

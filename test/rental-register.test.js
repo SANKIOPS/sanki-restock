@@ -39,6 +39,18 @@ test('monthly TDS submission status is saved separately from rent charges',()=>{
   assert.equal(h.call({action:'tds_month',tenancyId,month:'2026-09',status:'not_applicable'}).status,400);
   assert.equal(h.call({action:'tds_month',tenancyId,month:'2026-13',status:'pending'}).status,400);
 });
+test('month-wise lease status and proof-backed tax ledgers are auditable and do not create duplicate rent charges',()=>{
+ const h=harness(),tenancyId='amty-4';
+ assert.equal(h.call({action:'lease_month',tenancyId,month:'2026-10',status:'unleased',baseRent:0,reason:'Floor was not leased in October'}).status,200);
+ assert.equal(h.call({action:'lease_month',tenancyId,month:'2026-11',status:'partial',baseRent:42000,reason:''}).status,400);
+ assert.equal(h.call({action:'lease_month',tenancyId,month:'2026-11',status:'partial',baseRent:42000,reason:'Agreed partial month charge',reference:'LEASE-11'}).status,200);
+ assert.equal(h.get().invoices.length,0,'lease status controls reporting and must not silently post an invoice');
+ assert.equal(h.call({action:'tax_record',tax:'gst',kind:'payment',month:'2026-10',date:'2026-10-20',amount:5000,reference:'GST-CHALLAN',reason:'GST already paid to government'}).status,400,'proof is mandatory');
+ assert.equal(h.call({action:'tax_record',tax:'gst',kind:'payment',month:'2026-10',date:'2026-10-20',amount:5000,reference:'GST-CHALLAN',reason:'GST already paid to government',proof:'/api/expenses/photo/gst-proof.jpg'}).status,200);
+ assert.equal(h.call({action:'tax_record',tax:'tds',kind:'utilization',effect:'decrease',month:'2026-10',date:'2026-10-21',amount:1000,reference:'ITR-UTIL',reason:'TDS utilized in return',proof:'/api/expenses/photo/tds-proof.jpg'}).status,200);
+ const view=h.get();assert.deepEqual(view.leaseMonths.map(row=>[row.month,row.status,row.baseRent]),[['2026-10','unleased',0],['2026-11','partial',42000]]);
+ assert.deepEqual(view.taxLedger.map(row=>[row.tax,row.kind,row.amount]),[['gst','payment',5000],['tds','utilization',1000]]);
+});
 test('SAMAST tenant-linked rent is available without including unrelated business money or security as rent',()=>{
   const h=harness(),tenancyId='amty-4',otherTenancyId='lujo-2',receipt={id:'SAMAST-RENT',nature:'SAMAST',receiptType:'rental_income',tenancyId,amount:1000,date:'2026-09-01',account:'IndusInd Bank 7883'};
   h.store().receipts.push(receipt,

@@ -153,9 +153,9 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
       for(const month of samastProfit.months.filter(item=>item.unassignedRent>0))warnings.push('Rent '+month.month+': select the tenant for '+money(month.unassignedRent)+' of bank rent receipts before using their base rent, GST, TDS or profit.');
       if(samastProfit.totals.gstLiability>0)warnings.push('GST reconciliation: '+money(samastProfit.totals.gstLiability)+' remains payable until a recorded government payment and supporting document are matched.');
       if(samastProfit.totals.gstEvidencePending>0)warnings.push('GST reconciliation: payment evidence is still pending for '+money(samastProfit.totals.gstEvidencePending)+' of recorded GST government payments.');
-      if(samastProfit.totals.tdsPending>0)warnings.push('TDS reconciliation: '+money(samastProfit.totals.tdsPending)+' remains pending until tenant evidence / 26AS is verified.');
+      if(samastProfit.totals.tdsPending>0)warnings.push('TDS reconciliation: '+money(samastProfit.totals.tdsPending)+' remains pending until a proof-backed tenant receipt / 26AS certificate is recorded.');
       result=samastProfit.totals.profit;resultLabel='Profit before income tax';
-      basis='Rent, GST and TDS come from each floor’s agreed base rent. Actual rent received is only the linked bank amount. Profit before income tax = the base-rent portion earned from received rent − Samast expenses − live attendance-based Payroll salary.';
+      basis='Rent, GST and TDS come from each floor’s reviewed month status and agreed base rent; unleased months create none. Actual rent received is only the linked bank amount. Profit before income tax = the base-rent portion earned from received rent − Samast expenses − live attendance-based Payroll salary.';
     }else{
       result=money(income-expenses);resultLabel='Cash surplus / deficit';
       basis='Recorded income received minus approved paid costs. Transfers, loan principal and refundable security are excluded. This is a cash management view, not earned or tax-adjusted profit.';

@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Reports · SANKI</title>
 <link rel="stylesheet" href="/pnl.css">
-<link rel="stylesheet" href="/compact-reports.css?v=20261126-personal-report-v2">
+<link rel="stylesheet" href="/compact-reports.css?v=20261209-samast-report-v1">
 </head>
 <body>
 <main class="wrap">
@@ -84,6 +84,13 @@
 </p>
 <div id="samastMonths" class="panel scroll">
 </div>
+<h3>Month-wise rented floors</h3>
+<p class="muted section-note">Set each floor as leased, partial or unleased for a month. An unleased floor creates no rent, GST liability or TDS receipt for that month. Security movements remain visible separately.</p>
+<div id="samastFloorMonths" class="panel scroll"></div>
+<h3 id="samastGstHeading">Live GST ledger</h3>
+<div id="samastGstLedger" class="panel"></div>
+<h3 id="samastTdsHeading">Live TDS ledger</h3>
+<div id="samastTdsLedger" class="panel"></div>
 </section>
 <section id="view-personal-spending" role="tabpanel" aria-labelledby="tab-personal-spending" hidden>
 <div class="section-heading"><div><h2>Personal spending &amp; budget</h2><p id="personalBudgetPeriod" class="muted"></p></div></div>
@@ -226,7 +233,7 @@
 </script>
 <script src="/report-expense-groups.js?v=20261118-expense-groups-v1">
 </script>
-<script src="/compact-reports.js?v=20261126-personal-report-v3">
+<script src="/compact-reports.js?v=20261209-samast-report-v1">
 </script>
 <script src="/sidebar.js">
 </script>
