@@ -66,7 +66,7 @@ test('editing a partly used advance prefills only its unused remainder and does 
  assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:108000}]}).status,200);assert.equal(h.get().rentals.allocations.filter(a=>!a.reversedAt).length,1);assert.ok(h.get().rentals.credits[0].reversedAt);
 });
 test('a floor can be added for an earlier selected month with rent pending and no invented income',()=>{
- const h=harness();assert.equal(h.call({action:'add_tenant',revision:0,property:'Building',floor:'Third',tenant:'Pending agreement',baseRent:'',startMonth:'2026-08'}).status,200);const t=h.get().rentals.tenancies.at(-1);assert.equal(t.startMonth,'2026-08');assert.equal(t.baseRent,0);assert.equal(h.get().receipts.length,1);
+ const h=harness();assert.equal(h.call({action:'add_tenant',revision:0,property:'Building',floor:'Third',tenant:'Pending agreement',baseRent:'',startMonth:'2026-08'}).status,200);const t=h.get().rentals.tenancies.at(-1);assert.equal(t.startMonth,'2026-08');assert.equal(t.baseRent,0);assert.equal(t.cgst+t.sgst,18);assert.equal(t.tds,10);assert.equal(h.get().receipts.length,1);const before=structuredClone(h.get());assert.equal(h.call({action:'add_tenant',revision:1,property:'Building',floor:'Third',tenant:'Pending agreement',baseRent:'',startMonth:'2026-08'}).status,409);assert.deepEqual(h.get(),before);
 });
 test('August before tracking does not invent rental dues; reviewed historic terms allow receipt allocation',()=>{
  const h=harness(),s=h.get();s.rentals.tenancies[0].startDate='2026-01-01';s.receipts[0].date='2026-08-25';s.receipts[0].amount=108000;

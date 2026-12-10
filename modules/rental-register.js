@@ -242,7 +242,8 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
       if(!String(b.tenant||'').trim()||!String(b.floor||'').trim()||!String(b.property||'').trim())return deny(res,'Property, unit / floor and tenant name are required.');
       const configured=b.baseRent!==undefined&&b.baseRent!==null&&b.baseRent!=='',startMonth=String(b.startMonth||today.slice(0,7)),base=configured?money(b.baseRent):0;
       if(!validMonth(startMonth)||(configured&&!positive(base)))return deny(res,'Enter the agreed base rent and valid lease start month.');
-      t={id:id('TEN'),tenant:String(b.tenant).trim(),floor:String(b.floor).trim(),property:String(b.property).trim(),baseRent:base,startMonth,trackingFrom:startMonth,dueDay:null,cgst:configured?9:0,sgst:configured?9:0,tds:configured?10:0,endDate:'',history:[]};r.tenancies.push(t);
+      if(r.tenancies.some(x=>x.property===String(b.property).trim()&&x.floor===String(b.floor).trim()&&x.tenant===String(b.tenant).trim()&&x.startMonth===startMonth))return deny(res,'This floor and tenant already exist for that start month. Edit their existing terms instead.',409);
+      t={id:id('TEN'),tenant:String(b.tenant).trim(),floor:String(b.floor).trim(),property:String(b.property).trim(),baseRent:base,startMonth,trackingFrom:startMonth,dueDay:null,cgst:9,sgst:9,tds:10,endDate:'',history:[]};r.tenancies.push(t);
     }else{
       if(!t)return deny(res,'Choose a tenant / floor.');
       if(b.action==='lease_month'){
