@@ -12,9 +12,13 @@ function portions(store,receipt,asOf='9999-12-31'){
  const rows=[...allocations,...creditSettlements].map(a=>({...a,kind:'rent',month:list(r.invoices).find(i=>i.id===a.invoiceId)?.month||'',amount:Number(a.amount)}));
  return {explicit:!!(rows.length||deposits.length||credits.length),rows,used:money([...allocations,...deposits,...credits].reduce((n,a)=>n+Number(a.amount),0)),security:money(deposits.reduce((n,a)=>n+Number(a.amount),0)),advance:money(credits.reduce((n,a)=>n+Number(a.amount),0)-creditSettlements.reduce((n,a)=>n+Number(a.amount),0))};
 }
-function catalog(store){return list(store.receipts).filter(r=>eligible(store,r)).map(r=>{const p=portions(store,r);return {id:r.id,date:r.date,amount:r.amount,account:r.account||'',payer:r.payer||r.source||'',description:r.particulars||'',tenancyId:r.tenancyId||'',rent:p.rows.reduce((n,a)=>n+a.amount,0),security:p.security,advance:p.advance,unassigned:money(r.amount-p.used),assignments:p.rows.map(a=>({month:a.month,tenancyId:a.tenancyId,amount:a.amount})),hasAssignments:p.explicit};});}
+function catalog(store){return list(store.receipts).filter(r=>eligible(store,r)).map(r=>{const p=portions(store,r);return {id:r.id,date:r.date,amount:r.amount,account:r.account||'',payer:r.payer||r.source||'',description:r.particulars||'',tenancyId:r.tenancyId||'',rent:p.rows.reduce((n,a)=>n+a.amount,0),security:p.security,advance:p.advance,unassigned:money(r.amount-p.used),assignments:p.rows.map(a=>({month:a.month,tenancyId:a.tenancyId,amount:a.amount})),hasAssignments:p.explicit,canAssign:!p.rows.length&&!p.security};});}
 function rentPortions(store,receipt,asOf){
  const p=portions(store,receipt,asOf);
+ // Older bank workflows reserved rent as tenant credit before its month was chosen.
+ // Preserve their existing receipt-basis figures until the Owner assigns a month.
+ const legacyCredits=list(store.rentals?.credits).filter(c=>active(c)&&c.receiptId===receipt.id);
+ if(!p.rows.length&&!p.security&&legacyCredits.length&&legacyCredits.every(c=>c.source!=='samast_receipt_management'))return receipt.receiptType==='rental_income'?[receipt]:[];
  if(!p.explicit)return receipt.receiptType==='rental_income'?[receipt]:[];
  const result=p.rows.map((a,i)=>({...receipt,id:receipt.id+'/RENT/'+i,sourceReceiptId:receipt.id,tenancyId:a.tenancyId,rentMonth:a.month,amount:a.amount}));
  const remainder=money(receipt.amount-p.used);

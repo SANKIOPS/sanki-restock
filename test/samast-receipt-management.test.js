@@ -32,6 +32,12 @@ test('manual leased floor records agreed terms without creating bank income or p
  const h=harness(),before=structuredClone(h.get().receipts);assert.equal(h.call({action:'add_tenant',revision:0,property:'Building',floor:'Second',tenant:'New tenant',baseRent:50000,startMonth:'2026-08'}).status,200);
  const t=h.get().rentals.tenancies.at(-1);assert.equal(t.trackingFrom,'2026-08');assert.equal(t.baseRent,50000);assert.equal(t.cgst+t.sgst,18);assert.equal(t.tds,10);assert.deepEqual(h.get().receipts,before);assert.equal(h.get().rentals.invoices.length,0);
 });
+test('legacy unused tenant credit can be assigned to rent while retaining its original bank receipt',()=>{
+ const h=harness(),s=h.get();s.receipts[0].amount=108000;s.receipts[0].tenancyId='T';s.rentals.credits.push({id:'OLD-CREDIT',receiptId:'R',tenancyId:'T',date:'2026-10-05',amount:108000});
+ const original=structuredClone(s.receipts),before=build(s,{from:'2026-09-01',to:'2026-10-31',receipts:s.receipts,costs:[]});assert.equal(before.months[1].baseRent,100000,'legacy reservation does not silently erase received rent');
+ assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:108000}]}).status,200);
+ assert.ok(h.get().rentals.credits[0].reversedAt);assert.deepEqual(h.get().receipts,original);const after=build(h.get(),{from:'2026-09-01',to:'2026-10-31',receipts:original,costs:[]});assert.equal(after.months[0].rentDifference,0);assert.equal(after.months[1].baseRent,100000);
+});
 test('security used for a rent month clears its due but adds no cash or profit',()=>{
  const h=harness();h.call(structuredClone(request));const s=h.get(),i=s.rentals.invoices[0];s.rentals.allocations[0].reversedAt='2026-10-06';s.rentals.allocations.push({id:'SEC-APPLY',tenancyId:'T',invoiceId:i.id,kind:'security',date:'2026-10-06',amount:50000});
  const r=build(s,{from:'2026-09-01',to:'2026-09-30',receipts:[],costs:[]});assert.equal(r.months[0].received,0);assert.equal(r.months[0].rentDifference,108000);
