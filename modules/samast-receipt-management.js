@@ -1,0 +1,24 @@
+'use strict';
+const list=v=>Array.isArray(v)?v:Object.values(v||{});
+const money=n=>Math.round(Number(n)*100)/100;
+const active=r=>r&&!r.accountingExcluded&&!r.deletedAt&&!r.voided&&!r.voidedAt&&!r.balanceSheetOnly&&!r.reversedAt&&r.active!==false&&!['rejected','cancelled','canceled','void','voided','deleted','reversed'].includes(r.status);
+function eligible(store,r){
+ const draft=r?.bankReconciliationDraft||r?.reconciliationDraft||r?.bankReconciliationEvidence?.draftId;
+ return active(r)&&!r.historicalOpening&&!r.provisional&&(!draft||!store.bankReconciliationDrafts?.[draft])&&['rental_income','rental_security'].includes(r.receiptType)&&['SAMAST','PERSONAL'].includes(r.reportingNature||r.nature);
+}
+function portions(store,receipt,asOf='9999-12-31'){
+ const r=store.rentals||{},allocations=list(r.allocations).filter(a=>active(a)&&a.date<=asOf&&a.kind==='receipt'&&a.receiptId===receipt.id),deposits=list(r.deposits).filter(a=>active(a)&&a.date<=asOf&&a.receiptId===receipt.id),credits=list(r.credits).filter(a=>active(a)&&a.date<=asOf&&a.receiptId===receipt.id);
+ const creditSettlements=list(r.allocations).filter(a=>active(a)&&a.date<=asOf&&a.kind==='credit'&&credits.some(c=>c.id===a.creditId));
+ const rows=[...allocations,...creditSettlements].map(a=>({...a,kind:'rent',month:list(r.invoices).find(i=>i.id===a.invoiceId)?.month||'',amount:Number(a.amount)}));
+ return {explicit:!!(rows.length||deposits.length||credits.length),rows,used:money([...allocations,...deposits,...credits].reduce((n,a)=>n+Number(a.amount),0)),security:money(deposits.reduce((n,a)=>n+Number(a.amount),0)),advance:money(credits.reduce((n,a)=>n+Number(a.amount),0)-creditSettlements.reduce((n,a)=>n+Number(a.amount),0))};
+}
+function catalog(store){return list(store.receipts).filter(r=>eligible(store,r)).map(r=>{const p=portions(store,r);return {id:r.id,date:r.date,amount:r.amount,account:r.account||'',payer:r.payer||r.source||'',description:r.particulars||'',tenancyId:r.tenancyId||'',rent:p.rows.reduce((n,a)=>n+a.amount,0),security:p.security,advance:p.advance,unassigned:money(r.amount-p.used),assignments:p.rows.map(a=>({month:a.month,tenancyId:a.tenancyId,amount:a.amount})),hasAssignments:p.explicit};});}
+function rentPortions(store,receipt,asOf){
+ const p=portions(store,receipt,asOf);
+ if(!p.explicit)return receipt.receiptType==='rental_income'?[receipt]:[];
+ const result=p.rows.map((a,i)=>({...receipt,id:receipt.id+'/RENT/'+i,sourceReceiptId:receipt.id,tenancyId:a.tenancyId,rentMonth:a.month,amount:a.amount}));
+ const remainder=money(receipt.amount-p.used);
+ if(remainder>0)result.push({...receipt,id:receipt.id+'/UNASSIGNED',sourceReceiptId:receipt.id,tenancyId:'',amount:remainder});
+ return result;
+}
+module.exports={eligible,catalog,portions,rentPortions};

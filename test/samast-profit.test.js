@@ -66,7 +66,7 @@ test('tenant setup automatically supplies desired rent and prorates the first ac
 test('an unassigned bank rent receipt remains visible without inventing its tax split or profit',()=>{
  const src=sources();src.expenses.receipts=[{id:'UNASSIGNED',nature:'SAMAST',receiptType:'rental_income',date:'2026-09-07',amount:108000}];
  const r=build(src,{...options,to:'2026-09-30'}).samastProfit,m=r.months[0];
- assert.equal(m.desiredNet,108000);assert.equal(m.received,108000);assert.equal(m.rentDifference,0);assert.equal(m.unassignedRent,108000);
+ assert.equal(m.desiredNet,108000);assert.equal(m.received,108000);assert.equal(m.rentDifference,108000);assert.equal(m.unassignedRent,108000);
  assert.equal(m.baseRent,null);assert.equal(m.gst,null);assert.equal(m.tds,null);assert.equal(m.profit,null);assert.equal(m.taxSplitComplete,false);
 });
 test('TDS status becomes submitted only from saved tenant-month evidence',()=>{

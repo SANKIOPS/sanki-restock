@@ -180,6 +180,10 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
   function start(){if(timer)return;const run=()=>{try{tick();}catch(e){console.error('[rentals] scheduler failed:',e.message);try{const s=loadStore(),r=state(s);r.automation.error='Automatic dues could not be saved. Retry from Rental income.';s.rentals=r;saveStore(s);}catch{}}};run();timer=setInterval(run,15*60*1000);timer.unref();}
   router.get('/api/expenses/rentals',(req,res)=>{if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);res.json(snapshot(loadStore(),indiaDate(clock())));});
   router.get('/api/expenses/rentals/summary',(req,res)=>{if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);const d=snapshot(loadStore(),indiaDate(clock()));res.json({success:true,today:d.today,summary:d.summary,followupCount:d.followups.length,alertCount:d.alerts.length,error:d.automation.error||d.integrity[0]||null});});
+  router.get('/api/expenses/rentals/receipt-management',(req,res)=>{
+    if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);
+    const s=loadStore(),r=state(s);res.json({success:true,revision:r.revision,tenancies:r.tenancies,receipts:require('./samast-receipt-management').catalog(s),gstPayments:require('./samast-gst-payments').sources(s,indiaDate(clock()))});
+  });
   router.post('/api/expenses/rentals',(req,res)=>{
     if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);
     const s=loadStore(),r=state(s),b=req.body||{},now=clock().toISOString(),today=indiaDate(clock());
@@ -187,6 +191,33 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     let t=r.tenancies.find(x=>x.id===b.tenancyId),openingCorrection=null;
     const amount=money(b.amount),reason=String(b.reason||'').trim(),actor=req.user.username,requireDate=()=>validDate(String(b.date||''))&&b.date<=today,receiptFor=rid=>(s.receipts||[]).find(x=>x.id===rid&&rentalReceipt(r,x)&&x.receiptType!=='rental_security'&&(!x.tenancyId||t&&x.tenancyId===t.id));
     if(b.action==='run'){generate(r,today,now);r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};}
+    else if(b.action==='manage_receipt'){
+      if(!Number.isSafeInteger(b.revision))return deny(res,'Refresh receipts before saving.',409);
+      const manager=require('./samast-receipt-management'),receipt=(s.receipts||[]).find(x=>x.id===b.receiptId&&manager.eligible(s,x)),parts=b.parts;
+      if(!receipt||receipt.date>today||!Array.isArray(parts)||!parts.length||parts.length>60||reason.length<5)return deny(res,'Choose a finalized receipt, portions and a clear remark.');
+      if(manager.portions(s,receipt).explicit||receiptUsage(r,receipt.id)>0)return deny(res,'This receipt already has allocations. Use Rental income → Corrections to reverse them before reallocating; no duplicate link was created.',409);
+      if(parts.some(p=>!['number','string'].includes(typeof p.amount)||!Number.isFinite(Number(p.amount))||Math.abs(Number(p.amount)*100-Math.round(Number(p.amount)*100))>.00001||!positive(money(p.amount))||!['rent','security','advance'].includes(p.kind)||!r.tenancies.some(t=>t.id===p.tenancyId)||(p.kind==='rent'&&!validMonth(p.month))))return deny(res,'Each portion needs a tenant, a positive amount and a rent month where applicable.');
+      if(sum(parts)>money(receipt.amount))return deny(res,'Portions exceed the original bank receipt.');
+      const planned=new Map();
+      for(const p of parts.filter(p=>p.kind==='rent')){
+        const tenant=r.tenancies.find(t=>t.id===p.tenancyId),control=r.leaseMonths.find(c=>!c.voidedAt&&c.tenancyId===tenant.id&&c.month===p.month);
+        if(control?.status==='unleased'||p.month<(tenant.trackingFrom||tenant.startMonth)||(tenant.startDate&&p.month<tenant.startDate.slice(0,7))||(tenant.endDate&&p.month>tenant.endDate.slice(0,7)))return deny(res,'Review the leased floor and tracking dates before assigning this rent month.');
+        let invoice=active(r.invoices).find(i=>i.tenancyId===tenant.id&&i.month===p.month&&!i.opening);
+        if(!invoice){if(manualMonth(tenant,p.month)&&!control)return deny(res,'Set the agreed partial-month rent under rented floors first.');const base=control?control.baseRent:termsAt(tenant,p.month).baseRent;if(!positive(base))return deny(res,'Set agreed rent terms before assigning this receipt.');invoice=makeInvoice(r,tenant,p.month,base,reason,now);}
+        const total=money((planned.get(invoice.id)||0)+Number(p.amount));if(total>outstanding(r,invoice))return deny(res,'Rent portions exceed the remaining rent due. Classify excess as an advance.');planned.set(invoice.id,total);p.invoiceId=invoice.id;
+      }
+      for(const p of parts){const common={id:id(p.kind==='rent'?'RA':p.kind==='security'?'SEC':'CREDIT'),tenancyId:p.tenancyId,receiptId:receipt.id,amount:money(p.amount),date:receipt.date,reason,createdAt:now,createdBy:actor};
+        if(p.kind==='rent')r.allocations.push({...common,kind:'receipt',invoiceId:p.invoiceId});else if(p.kind==='security')r.deposits.push(common);else r.credits.push(common);
+      }
+    }
+    else if(b.action==='tax_payment_month'){
+      if(!Number.isSafeInteger(b.revision))return deny(res,'Refresh before assigning a payment month.',409);
+      const month=String(b.month||''),sourceId=String(b.sourceId||'');
+      const sources=require('./samast-gst-payments').sources(s,today),source=sources.find(x=>x.id===sourceId);
+      if(!source||!validMonth(month)||reason.length<5)return deny(res,'Choose an existing GST payment, tax month and remark.');
+      r.gstPaymentMonths=r.gstPaymentMonths||[];const saved=r.gstPaymentMonths.find(x=>x.sourceId===sourceId),value={sourceId,month,reason,updatedAt:now,updatedBy:actor};
+      if(saved){r.activity.push({at:now,by:actor,action:'gst_month_previous',detail:JSON.stringify(saved)});Object.assign(saved,value);}else r.gstPaymentMonths.push(value);
+    }
     else if(b.action==='tax_record'){
       const tax=String(b.tax||'').toLowerCase(),kind=String(b.kind||'').toLowerCase(),effect=String(b.effect||'increase').toLowerCase(),date=String(b.date||''),month=String(b.month||date.slice(0,7)),reference=String(b.reference||'').trim(),proof=String(b.proof||'').trim();
       const allowed={gst:['payment','adjustment','amendment','unclear'],tds:['receipt','utilization','adjustment','amendment','unclear']};
@@ -201,7 +232,9 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     }
     else if(b.action==='add_tenant'){
       if(!String(b.tenant||'').trim()||!String(b.floor||'').trim()||!String(b.property||'').trim())return deny(res,'Property, unit / floor and tenant name are required.');
-      t={id:id('TEN'),tenant:String(b.tenant).trim(),floor:String(b.floor).trim(),property:String(b.property).trim(),baseRent:0,startMonth:today.slice(0,7),dueDay:null,cgst:0,sgst:0,tds:0,endDate:'',history:[]};r.tenancies.push(t);
+      const configured=b.baseRent!==undefined,startMonth=String(b.startMonth||today.slice(0,7)),base=configured?money(b.baseRent):0;
+      if(!validMonth(startMonth)||(configured&&!positive(base)))return deny(res,'Enter the agreed base rent and valid lease start month.');
+      t={id:id('TEN'),tenant:String(b.tenant).trim(),floor:String(b.floor).trim(),property:String(b.property).trim(),baseRent:base,startMonth,trackingFrom:startMonth,dueDay:null,cgst:configured?9:0,sgst:configured?9:0,tds:configured?10:0,endDate:'',history:[]};r.tenancies.push(t);
     }else{
       if(!t)return deny(res,'Choose a tenant / floor.');
       if(b.action==='lease_month'){

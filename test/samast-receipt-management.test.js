@@ -1,0 +1,39 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {register}=require('../modules/rental-register'),{build}=require('../modules/samast-profit');
+function harness(){let store={expenses:{G:{id:'G',nature:'SAMAST',status:'paid',ledger:'GST payment',amount:18000,date:'2026-10-05',payments:[{id:'P',amount:18000,date:'2026-10-05',account:'Bank'}]}},receipts:[{id:'R',nature:'SAMAST',receiptType:'rental_income',date:'2026-10-05',amount:158000,account:'Bank'}],rentals:{revision:0,tenancies:[{id:'T',tenant:'Tenant',floor:'First',baseRent:100000,cgst:9,sgst:9,tds:10,startMonth:'2026-09',trackingFrom:'2026-09'}],invoices:[],allocations:[],deposits:[],credits:[]},bankReconciliations:[{id:'BANK',balance:1000}]},post;
+ register({get(){},post(p,f){post=f;}},{loadStore:()=>structuredClone(store),saveStore:s=>store=s,isOwner:req=>req.user.role==='owner',audit(){},clock:()=>new Date('2026-12-10T00:00:00Z')});
+ return {get:()=>store,call(body,role='owner'){let status=200,result;post({body,user:{username:'Owner',role}},{status(n){status=n;return this;},json(v){result=v;}});return{status,result};}};
+}
+const request={action:'manage_receipt',receiptId:'R',revision:0,reason:'September rent and deposit',parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:108000},{kind:'security',tenancyId:'T',amount:50000}]};
+test('combined rent/security links existing cash once, settles September and earns cash profit in October',()=>{
+ const h=harness(),before=structuredClone(h.get());assert.equal(h.call(structuredClone(request)).status,200);
+ const s=h.get();assert.deepEqual(s.receipts,before.receipts);assert.deepEqual(s.expenses,before.expenses);assert.deepEqual(s.bankReconciliations,before.bankReconciliations);
+ const r=build(s,{from:'2026-09-01',to:'2026-10-31',receipts:s.receipts,costs:[]});assert.equal(r.months[0].rentDifference,0);assert.equal(r.months[0].received,0);assert.equal(r.months[1].received,108000);assert.equal(r.months[1].baseRent,100000);assert.equal(r.months[1].profit,100000);assert.equal(s.rentals.deposits[0].amount,50000);
+ assert.equal(h.call({...structuredClone(request),revision:1}).status,409);assert.equal(s.rentals.allocations.length,1);
+});
+test('over-allocation, stale writes, invalid months and non-owner writes leave records unchanged',()=>{
+ for(const update of [{parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:200000}]},{revision:3},{parts:[{kind:'rent',tenancyId:'T',month:'wrong',amount:1}]}]){const h=harness(),before=structuredClone(h.get());assert.ok(h.call({...structuredClone(request),...update}).status>=400);assert.deepEqual(h.get(),before);}
+ const h=harness();assert.equal(h.call(request,'staff').status,403);
+});
+test('partial receipts for an older month settle it across reports without duplicating profit or bank amounts',()=>{
+ const h=harness();h.get().receipts[0].amount=54000;assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:54000}]}).status,200);
+ h.get().receipts.push({id:'R2',nature:'SAMAST',receiptType:'rental_income',amount:54000,date:'2026-11-05'});
+ assert.equal(h.call({...structuredClone(request),revision:1,receiptId:'R2',parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:54000}]}).status,200);
+ const s=h.get(),r=build(s,{from:'2026-09-01',to:'2026-11-30',receipts:s.receipts,costs:[]});assert.equal(r.months[0].rentDifference,0);assert.equal(r.totals.received,108000);assert.equal(r.totals.baseRent,100000);
+});
+test('GST payment month changes liability application without changing actual payment date or amount',()=>{
+ const h=harness(),before=structuredClone(h.get().expenses);const payments=require('../modules/samast-gst-payments').sources(h.get(),'2026-12-10');assert.equal(payments.length,1);
+ assert.equal(h.call({action:'tax_payment_month',revision:0,sourceId:payments[0].id,month:'2026-09',reason:'September GST challan'}).status,200);
+ const r=build(h.get(),{from:'2026-09-01',to:'2026-10-31',receipts:[],costs:[{id:payments[0].id,date:'2026-10-05',category:'GST payment',expenses:18000}]});assert.equal(r.months[0].gstApplied,18000);assert.equal(r.months[0].gstLiability,0);assert.equal(r.months[1].gstPaid,18000);assert.equal(r.months[1].gstApplied,0);assert.deepEqual(h.get().expenses,before);
+ assert.equal(h.call({action:'tax_payment_month',revision:1,sourceId:'fake',month:'2026-09',reason:'Not a payment'}).status,400);
+});
+test('manual leased floor records agreed terms without creating bank income or payments',()=>{
+ const h=harness(),before=structuredClone(h.get().receipts);assert.equal(h.call({action:'add_tenant',revision:0,property:'Building',floor:'Second',tenant:'New tenant',baseRent:50000,startMonth:'2026-08'}).status,200);
+ const t=h.get().rentals.tenancies.at(-1);assert.equal(t.trackingFrom,'2026-08');assert.equal(t.baseRent,50000);assert.equal(t.cgst+t.sgst,18);assert.equal(t.tds,10);assert.deepEqual(h.get().receipts,before);assert.equal(h.get().rentals.invoices.length,0);
+});
+test('security used for a rent month clears its due but adds no cash or profit',()=>{
+ const h=harness();h.call(structuredClone(request));const s=h.get(),i=s.rentals.invoices[0];s.rentals.allocations[0].reversedAt='2026-10-06';s.rentals.allocations.push({id:'SEC-APPLY',tenancyId:'T',invoiceId:i.id,kind:'security',date:'2026-10-06',amount:50000});
+ const r=build(s,{from:'2026-09-01',to:'2026-09-30',receipts:[],costs:[]});assert.equal(r.months[0].received,0);assert.equal(r.months[0].rentDifference,108000);
+ const later=build(s,{from:'2026-09-01',to:'2026-10-31',receipts:s.receipts,costs:[]});assert.equal(later.months[0].rentDifference,58000);
+});
