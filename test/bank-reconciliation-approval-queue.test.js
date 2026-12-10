@@ -755,6 +755,48 @@ test('8181 rejects an unchanged same-day cumulative re-upload instead of countin
   assert.deepEqual(uploaded.transactions, earlier.transactions);
 });
 
+test('8181 records a statement period through the next no-movement day without reopening protected rows', () => {
+  const earlier = { ...draft('BRD-8181-THROUGH-DEC-9', 'SANKI', 'IndusInd Bank 8181', '2026-12-09', '2026-12-09'),
+    transactions: [{ date: '2026-12-09', description: 'Protected receipt', reference: '8181-DEC9-38', debit: 0, credit: 38, balance: 5254.65 }],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09', openingBalance: 5216.65,
+      closingBalance: 5254.65, totalDebits: 0, totalCredits: 38, validated: true } };
+  const before = clone(earlier), uploaded = { ...draft('BRD-8181-THROUGH-DEC-10', 'SANKI', 'IndusInd Bank 8181', '2026-12-01', '2026-12-10'),
+    transactions: clone(earlier.transactions), summary: { format: 'IndusInd mobile PDF', from: '2026-12-01', to: '2026-12-10',
+      openingBalance: 5216.65, closingBalance: 5254.65, totalDebits: 0, totalCredits: 38, validated: true } };
+
+  const result = trimCumulativeDraftAfterPendingApproval(uploaded, [earlier]);
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.equal(result.repeatedMatchBasis, 'zero_activity_coverage');
+  assert.equal(result.zeroActivityCoverage, true);
+  assert.deepEqual(uploaded.transactions, []);
+  assert.deepEqual(uploaded.summary, { format: 'IndusInd mobile PDF', from: '2026-12-10', to: '2026-12-10',
+    openingBalance: 5254.65, closingBalance: 5254.65, totalDebits: 0, totalCredits: 0, validated: true });
+  assert.equal(uploaded.pendingCutoffConflict, undefined);
+  assert.deepEqual(earlier, before, 'the reviewed 9 December period must remain byte-for-byte unchanged');
+});
+
+test('8181 preserves a revised cutoff as an explicit conflict while recording the next no-movement day', () => {
+  const earlier = { ...draft('BRD-8181-DEC9-PROTECTED', 'SANKI', 'IndusInd Bank 8181', '2026-12-09', '2026-12-09'),
+    transactions: [{ date: '2026-12-09', description: 'Protected receipt', reference: '8181-DEC9-38', debit: 0, credit: 38, balance: 5254.65 }],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09', openingBalance: 5216.65,
+      closingBalance: 5254.65, totalDebits: 0, totalCredits: 38, validated: true } };
+  const before = clone(earlier), uploaded = { ...draft('BRD-8181-DEC10-REVISED', 'SANKI', 'IndusInd Bank 8181', '2026-12-01', '2026-12-10'),
+    transactions: [{ date: '2026-12-09', description: 'Revised receipt history', reference: '8181-DEC9-38', debit: 0, credit: 38, balance: 5004.65 }],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-01', to: '2026-12-10', openingBalance: 4966.65,
+      closingBalance: 5004.65, totalDebits: 0, totalCredits: 38, validated: true } };
+
+  const result = trimCumulativeDraftAfterPendingApproval(uploaded, [earlier]);
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.equal(result.repeatedMatchBasis, 'zero_activity_cutoff_conflict');
+  assert.deepEqual(uploaded.transactions, []);
+  assert.deepEqual(uploaded.summary, { format: 'IndusInd mobile PDF', from: '2026-12-10', to: '2026-12-10',
+    openingBalance: 5004.65, closingBalance: 5004.65, totalDebits: 0, totalCredits: 0, validated: true });
+  assert.deepEqual(uploaded.pendingCutoffConflict, { cutoff: '2026-12-09', waitingClosing: 5254.65,
+    uploadedCutoffClosing: 5004.65, newPeriodOpening: 5004.65, uploadedCutoffDifference: -250,
+    statementBoundaryDifference: 0, difference: -250, waitingForDraftIds: [earlier.id] });
+  assert.deepEqual(earlier, before, 'the earlier evidence and unresolved decision must not be rewritten');
+});
+
 test('an exact late bank row at the protected cutoff is carried forward once instead of becoming an opening difference', async () => {
   const nature = 'PERSONAL', account = 'ICICI Bank 0992';
   const earlier = { ...draft('BRD-PERSONAL-LATE-CUTOFF-ROW', nature, account, '2098-08-30', '2098-11-30'),
