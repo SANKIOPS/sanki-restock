@@ -216,6 +216,23 @@ test('recent activity API keeps complete history despite register filters and ne
   assert.equal(fs.readFileSync(salaryPath,'utf8'),before,'reading the activity does not alter payments, approvals, deductions or audit');
 });
 
+test('compact advance register defers employee histories and paginates them on demand',()=>{
+  const employee=invoke('POST','/api/salary/employees',{body:{name:'Lazy History Employee',salary:12000,channel:'Shared'}}).body.employee;
+  for(let index=0;index<12;index++){
+    const posted=invoke('POST','/api/salary/advances',{role:'owner',username:'owner',body:{empId:employee.id,amount:100+index,date:'2099-11-'+String(index+1).padStart(2,'0'),account:'Axis Bank 3448',recoveryStartMonth:'2099-11',reference:'LAZY-HISTORY-'+index,proofs:['/proof-'+index+'.jpg']}});
+    assert.equal(posted.status,200);
+  }
+  const compact=invoke('GET','/api/salary/advances',{role:'owner',query:{compact:'1',summaryMonth:'2099-11',activityLimit:'20'}}).body,summary=compact.summary.find(x=>x.empId===employee.id);
+  assert.equal(compact.compact,true);assert.equal(summary.historyCount,12);assert.equal(summary.transactions,undefined);assert.equal(summary.requests,undefined);assert.equal(compact.audit,undefined);assert.equal(compact.requestAudit,undefined);assert.equal(compact.activityPage.limit,20);assert.ok(compact.employees.some(x=>x.id===employee.id));assert.ok(compact.advancePayingAccounts.length>0);
+  if(compact.sourceSheet){assert.equal(compact.sourceSheet.items,undefined);assert.equal(typeof compact.sourceSheet.itemCount,'number');}
+  const first=invoke('GET','/api/salary/advances/employee/:empId',{params:{empId:employee.id},query:{page:'1',limit:'10'},role:'owner'}).body;
+  assert.equal(first.transactions.length,10);assert.equal(first.total,12);assert.equal(first.hasMore,true);
+  const second=invoke('GET','/api/salary/advances/employee/:empId',{params:{empId:employee.id},query:{page:'2',limit:'10'},role:'owner'}).body;
+  assert.equal(second.transactions.length,2);assert.equal(second.requests.length,0);assert.equal(second.hasMore,false);
+  const full=invoke('GET','/api/salary/advances',{role:'owner',query:{summaryMonth:'2099-11'}}).body;
+  assert.ok(JSON.stringify(compact).length<JSON.stringify(full).length,'compact response is smaller than the compatibility response');
+});
+
 test('recent activity stays within the selected salary entity and preserves salary authorization',()=>{
   const owner={username:'owner',roles:['owner']};
   const employee=telegramApi('POST','/api/salary/employees',owner,{entity:'SAMAST',body:{name:'Samast Activity Employee',salary:10000}}).employee;
@@ -267,7 +284,7 @@ test('advance UI merges employee history and exposes approval and proof-backed p
   const html=fs.readFileSync(path.join(__dirname,'..','public','salary.html'),'utf8');
   assert.match(html,/data-v="advances"/); assert.match(html,/Employee advance register · closing/); assert.doesNotMatch(html,/Advance approval queue/);assert.match(html,/Requests, approvals, posted advances/);assert.match(html,/Submit for Owner approval/);assert.match(html,/Upload proof & post/); assert.match(html,/saveRecovery/); assert.match(html,/oldest-first/);assert.match(html,/Company owes/);assert.match(html,/editAdvance/);
   assert.match(html,/S\.No\./); assert.match(html,/\(index\+1\)/);assert.match(html,/Connected advance history/);assert.match(html,/Advance given/);assert.match(html,/Amount deducted/);assert.match(html,/Date not recorded/);assert.match(html,/deductionDate/);assert.match(html,/salaryPaymentReference/);assert.match(html,/Fully deducted/);assert.match(html,/remainingAfter/);
-  assert.match(html,/ed\.advancePayingAccounts/);assert.match(html,/x\.nature\+' · '\+x\.name/);
+  assert.match(html,/d\.advancePayingAccounts/);assert.match(html,/compact=1/);assert.match(html,/advances\/employee/);assert.doesNotMatch(html,/api\/expenses\/config/);assert.match(html,/x\.nature\+' · '\+x\.name/);
 });
 
 test('salary UI and storage keep SANKI and Samast payrolls independent',()=>{
@@ -418,7 +435,7 @@ test('payroll posting creates employee salary ledgers once and advances remain b
   assert.equal(ledger.ledgerName,'Ledger Employee — Salary');assert.equal(ledger.balance,0);assert.equal(ledger.status,'Settled');
   assert.ok(ledger.entries.some(x=>x.kind==='advance'&&x.reference==='UTR5000'));assert.ok(ledger.entries.some(x=>x.kind==='salary_earned'));
   const salaryHtml=fs.readFileSync(path.join(__dirname,'..','public','salary.html'),'utf8'),expensesHtml=fs.readFileSync(path.join(__dirname,'..','public','expenses.html'),'utf8');
-  assert.match(salaryHtml,/accountsByNature/);assert.match(salaryHtml,/salary earned in ledgers/);assert.match(expensesHtml,/data-t="salaryledgers"/);assert.match(expensesHtml,/function renderSalaryLedgers/);
+  assert.match(salaryHtml,/filterAccounts/);assert.doesNotMatch(salaryHtml,/api\/expenses\/config/);assert.match(salaryHtml,/salary earned in ledgers/);assert.match(expensesHtml,/data-t="salaryledgers"/);assert.match(expensesHtml,/function renderSalaryLedgers/);
   assert.match(salaryHtml,/fd\.append\('photo',file\)/,'advance proof uses the server upload field');
   assert.doesNotMatch(salaryHtml,/fd\.append\('file',file\)/);
   assert.match(salaryHtml,/Payment proof upload failed/);
@@ -473,7 +490,7 @@ test('Axis Bank 3448 pays full or partial salary while separate 3645 advance acc
   assert.equal(fullBalance.status,200);assert.equal(fullBalance.body.total,15000);
   const advance=invoke('POST','/api/salary/advances',{role:'owner',username:'owner',body:{empId:emp.id,amount:1000,date:'2098-10-01',account:'Prashant Axis 3645',recoveryStartMonth:'2098-10',proof:'/axis-advance.jpg'}});
   assert.equal(advance.status,200);assert.equal(advance.body.advance.account,'Prashant Axis 3645');
-  const html=fs.readFileSync(path.join(__dirname,'..','public','salary.html'),'utf8');assert.match(html,/Salary paying account \/ cash/);assert.match(html,/ed\.salaryPayingAccounts/);
+  const html=fs.readFileSync(path.join(__dirname,'..','public','salary.html'),'utf8');assert.match(html,/Salary paying account \/ cash/);assert.match(html,/d\.salaryPayingAccounts/);
 });
 
 test('retired 3645 cannot post a new salary while 3448 still requires proof and a partial-payment reason',()=>{

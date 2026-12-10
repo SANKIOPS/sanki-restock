@@ -3,6 +3,7 @@
 // Velocity API Direct + Shopify webhooks + full automation
 // ═══════════════════════════════════════════════════════════════
 const express = require('express');
+const compression = require('compression');
 const path    = require('path');
 const fs      = require('fs');
 const crypto  = require('crypto');
@@ -36,6 +37,11 @@ app.use(express.json({ limit: '10mb' }));
 // AUTH GATE (findings #1–#4) — protects all pages + /api/* except webhooks
 // and /api/health. Must come BEFORE static so HTML is not served unauthenticated.
 app.use(gate);
+
+// Accounting and reconciliation responses can contain long evidence histories.
+// Compress them in transit so growing ledgers do not make every page reload pay
+// the full JSON/HTML byte cost. Small responses are left untouched.
+app.use(compression({ threshold: 1024 }));
 
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: false,
