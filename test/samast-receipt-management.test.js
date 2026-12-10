@@ -43,3 +43,14 @@ test('security used for a rent month clears its due but adds no cash or profit',
  const r=build(s,{from:'2026-09-01',to:'2026-09-30',receipts:[],costs:[]});assert.equal(r.months[0].received,0);assert.equal(r.months[0].rentDifference,108000);
  const later=build(s,{from:'2026-09-01',to:'2026-10-31',receipts:s.receipts,costs:[]});assert.equal(later.months[0].rentDifference,58000);
 });
+test('security-only receipt offers prefilled editing and can be split without changing reconciled cash',()=>{
+ const h=harness(),s=h.get();s.receipts[0].receiptType='rental_security';s.receipts[0].amount=81000;s.rentals.deposits.push({id:'OLD-SEC',receiptId:'R',tenancyId:'T',date:'2026-10-05',amount:81000});
+ const before=structuredClone(s),row=require('../modules/samast-receipt-management').catalog(s)[0];assert.equal(row.canAssign,true);assert.deepEqual(row.parts,[{kind:'security',tenancyId:'T',amount:81000}]);
+ assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:54000},{kind:'security',tenancyId:'T',amount:27000}]}).status,200);
+ const after=h.get();assert.deepEqual(after.receipts,before.receipts);assert.deepEqual(after.expenses,before.expenses);assert.deepEqual(after.bankReconciliations,before.bankReconciliations);assert.ok(after.rentals.deposits[0].reversedAt);assert.equal(require('../modules/rental-register').depositBalance(after.rentals,'T'),27000);
+ const report=build(after,{from:'2026-09-01',to:'2026-10-31',receipts:[],costs:[]});assert.equal(report.months[1].received,54000);assert.equal(report.months[1].baseRent,50000);
+});
+test('security reclassification rejects historical shortfalls atomically',()=>{
+ const h=harness(),s=h.get();s.receipts[0].receiptType='rental_security';s.receipts[0].amount=81000;s.rentals.deposits.push({id:'OLD-SEC',receiptId:'R',tenancyId:'T',date:'2026-10-05',amount:81000},{id:'LATER-SEC',tenancyId:'T',date:'2026-11-01',amount:81000});s.rentals.allocations.push({id:'SEC-USED',tenancyId:'T',kind:'security',amount:50000,date:'2026-10-10'});
+ const before=structuredClone(s);assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:81000}]}).status,409);assert.deepEqual(h.get(),before,'a later deposit cannot cover an earlier shortfall');
+});

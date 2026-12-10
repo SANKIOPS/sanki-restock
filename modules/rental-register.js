@@ -195,8 +195,8 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
       if(!Number.isSafeInteger(b.revision))return deny(res,'Refresh receipts before saving.',409);
       const manager=require('./samast-receipt-management'),receipt=(s.receipts||[]).find(x=>x.id===b.receiptId&&manager.eligible(s,x)),parts=b.parts;
       if(!receipt||receipt.date>today||!Array.isArray(parts)||!parts.length||parts.length>60||reason.length<5)return deny(res,'Choose a finalized receipt, portions and a clear remark.');
-      const usage=manager.portions(s,receipt),reserved=active(r.credits).filter(c=>c.receiptId===receipt.id);
-      if(usage.rows.length||usage.security||reserved.some(c=>creditBalance(r,c)<c.amount))return deny(res,'This receipt already has used allocations. Use Rental income → Corrections to reverse them before reallocating; no duplicate link was created.',409);
+      const usage=manager.portions(s,receipt),reserved=active(r.credits).filter(c=>c.receiptId===receipt.id),deposits=active(r.deposits).filter(d=>d.receiptId===receipt.id);
+      if(usage.rows.length||deposits.some(d=>d.amount<=0)||reserved.some(c=>creditBalance(r,c)<c.amount))return deny(res,'This receipt already has used rent/credit allocations or a security refund. Use Rental income → Corrections to reverse those dependent entries before reallocating; no duplicate link was created.',409);
       if(parts.some(p=>!['number','string'].includes(typeof p.amount)||!Number.isFinite(Number(p.amount))||Math.abs(Number(p.amount)*100-Math.round(Number(p.amount)*100))>.00001||!positive(money(p.amount))||!['rent','security','advance'].includes(p.kind)||!r.tenancies.some(t=>t.id===p.tenancyId)||(p.kind==='rent'&&!validMonth(p.month))))return deny(res,'Each portion needs a tenant, a positive amount and a rent month where applicable.');
       if(sum(parts)>money(receipt.amount))return deny(res,'Portions exceed the original bank receipt.');
       const planned=new Map();
@@ -208,9 +208,13 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
         const total=money((planned.get(invoice.id)||0)+Number(p.amount));if(total>outstanding(r,invoice))return deny(res,'Rent portions exceed the remaining rent due. Classify excess as an advance.');planned.set(invoice.id,total);p.invoiceId=invoice.id;
       }
       for(const credit of reserved)Object.assign(credit,{reversedAt:now,reversedBy:actor,reversalReason:'Reassigned existing receipt portions: '+reason});
+      for(const deposit of deposits)Object.assign(deposit,{reversedAt:now,reversedBy:actor,reversalReason:'Reassigned existing receipt portions: '+reason});
       for(const p of parts){const common={source:'samast_receipt_management',id:id(p.kind==='rent'?'RA':p.kind==='security'?'SEC':'CREDIT'),tenancyId:p.tenancyId,receiptId:receipt.id,amount:money(p.amount),date:receipt.date,reason,createdAt:now,createdBy:actor};
         if(p.kind==='rent')r.allocations.push({...common,kind:'receipt',invoiceId:p.invoiceId});else if(p.kind==='security')r.deposits.push(common);else r.credits.push(common);
       }
+      // Check every affected tenant, including dated security already used after
+      // this deposit. A failed correction never reaches saveStore.
+      for(const tenantId of new Set([...deposits,...parts].map(p=>p.tenancyId)))if(!securityTimelineValid(r,tenantId))return deny(res,'Security has already been used or refunded. Keep enough security in this receipt to cover those dated movements, or correct them first.',409);
     }
     else if(b.action==='tax_payment_month'){
       if(!Number.isSafeInteger(b.revision))return deny(res,'Refresh before assigning a payment month.',409);
