@@ -10,7 +10,7 @@ test('combined rent/security links existing cash once, settles September and ear
  const h=harness(),before=structuredClone(h.get());assert.equal(h.call(structuredClone(request)).status,200);
  const s=h.get();assert.deepEqual(s.receipts,before.receipts);assert.deepEqual(s.expenses,before.expenses);assert.deepEqual(s.bankReconciliations,before.bankReconciliations);
  const r=build(s,{from:'2026-09-01',to:'2026-10-31',receipts:s.receipts,costs:[]});assert.equal(r.months[0].rentDifference,0);assert.equal(r.months[0].received,0);assert.equal(r.months[1].received,108000);assert.equal(r.months[1].baseRent,100000);assert.equal(r.months[1].profit,100000);assert.equal(s.rentals.deposits[0].amount,50000);
- assert.equal(h.call({...structuredClone(request),revision:1}).status,409);assert.equal(s.rentals.allocations.length,1);
+ assert.equal(h.call({...structuredClone(request),revision:1}).result.unchanged,true);assert.equal(s.rentals.allocations.length,1);
 });
 test('over-allocation, stale writes, invalid months and non-owner writes leave records unchanged',()=>{
  for(const update of [{parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:200000}]},{revision:3},{parts:[{kind:'rent',tenancyId:'T',month:'wrong',amount:1}]}]){const h=harness(),before=structuredClone(h.get());assert.ok(h.call({...structuredClone(request),...update}).status>=400);assert.deepEqual(h.get(),before);}
@@ -53,4 +53,24 @@ test('security-only receipt offers prefilled editing and can be split without ch
 test('security reclassification rejects historical shortfalls atomically',()=>{
  const h=harness(),s=h.get();s.receipts[0].receiptType='rental_security';s.receipts[0].amount=81000;s.rentals.deposits.push({id:'OLD-SEC',receiptId:'R',tenancyId:'T',date:'2026-10-05',amount:81000},{id:'LATER-SEC',tenancyId:'T',date:'2026-11-01',amount:81000});s.rentals.allocations.push({id:'SEC-USED',tenancyId:'T',kind:'security',amount:50000,date:'2026-10-10'});
  const before=structuredClone(s);assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:81000}]}).status,409);assert.deepEqual(h.get(),before,'a later deposit cannot cover an earlier shortfall');
+});
+test('existing rent can be reassigned to the correct floor and month without duplicating bank money',()=>{
+ const h=harness();h.call(structuredClone(request));const s=h.get(),before=structuredClone(s.receipts);s.rentals.tenancies.push({...s.rentals.tenancies[0],id:'T2',floor:'Second'});
+ assert.equal(require('../modules/samast-receipt-management').catalog(s)[0].canAssign,true);
+ const changed=h.call({...structuredClone(request),revision:1,reason:'Correct floor and month',parts:[{kind:'rent',tenancyId:'T2',month:'2026-10',amount:108000},{kind:'security',tenancyId:'T',amount:50000}]});assert.equal(changed.status,200);
+ const after=h.get();assert.deepEqual(after.receipts,before);assert.equal(after.rentals.allocations.filter(a=>!a.reversedAt).length,1);assert.equal(after.rentals.allocations.find(a=>!a.reversedAt).tenancyId,'T2');assert.ok(after.rentals.allocations[0].reversedAt);
+});
+test('editing a partly used advance prefills only its unused remainder and does not count it twice',()=>{
+ const h=harness(),s=h.get();s.receipts[0].amount=108000;s.rentals.credits.push({id:'C',receiptId:'R',tenancyId:'T',amount:108000,date:'2026-10-05'});s.rentals.invoices.push({id:'I',tenancyId:'T',month:'2026-09',baseRent:100000,bankDue:108000});s.rentals.allocations.push({id:'A',tenancyId:'T',invoiceId:'I',kind:'credit',creditId:'C',amount:54000,date:'2026-10-06'});
+ const row=require('../modules/samast-receipt-management').catalog(s)[0];assert.equal(row.parts.reduce((n,p)=>n+p.amount,0),108000);assert.equal(row.parts.find(p=>p.kind==='advance').amount,54000);
+ assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:108000}]}).status,200);assert.equal(h.get().rentals.allocations.filter(a=>!a.reversedAt).length,1);assert.ok(h.get().rentals.credits[0].reversedAt);
+});
+test('a floor can be added for an earlier selected month with rent pending and no invented income',()=>{
+ const h=harness();assert.equal(h.call({action:'add_tenant',revision:0,property:'Building',floor:'Third',tenant:'Pending agreement',baseRent:'',startMonth:'2026-08'}).status,200);const t=h.get().rentals.tenancies.at(-1);assert.equal(t.startMonth,'2026-08');assert.equal(t.baseRent,0);assert.equal(h.get().receipts.length,1);
+});
+test('August before tracking does not invent rental dues; reviewed historic terms allow receipt allocation',()=>{
+ const h=harness(),s=h.get();s.rentals.tenancies[0].startDate='2026-01-01';s.receipts[0].date='2026-08-25';s.receipts[0].amount=108000;
+ let r=build(s,{from:'2026-08-22',to:'2026-08-31',receipts:s.receipts,costs:[]});assert.equal(r.totals.desiredNet,0);assert.equal(r.totals.gstExpected,0);
+ s.rentals.leaseMonths=[{tenancyId:'T',month:'2026-08',status:'leased',baseRent:100000}];assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-08',amount:108000}]}).status,200);
+ r=build(h.get(),{from:'2026-08-22',to:'2026-08-31',receipts:s.receipts,costs:[]});assert.equal(r.totals.baseRent,100000);assert.equal(r.totals.rentDifference,0);
 });

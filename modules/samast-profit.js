@@ -24,7 +24,7 @@ function desiredRentEntries(store,months){
  const rental=store&&store.rentals,tenancies=list(rental&&rental.tenancies),invoices=list(rental&&rental.invoices).filter(activeInvoice),evidence=list(rental&&rental.tdsEvidence),controls=list(rental&&rental.leaseMonths),entries=[];
  for(const month of months)for(const tenancy of tenancies){
   const window=monthWindow(tenancy,month);if(!window)continue;
-  const terms=termsAt(tenancy,month),invoice=invoices.find(item=>item.tenancyId===tenancy.id&&item.month===month),control=controls.find(item=>!item.voidedAt&&item.tenancyId===tenancy.id&&item.month===month),configured=rates(terms);if(control?.status==='unleased')continue;
+  const terms=termsAt(tenancy,month),invoice=invoices.find(item=>item.tenancyId===tenancy.id&&item.month===month),control=controls.find(item=>!item.voidedAt&&item.tenancyId===tenancy.id&&item.month===month),configured=rates(terms);if(control?.status==='unleased'||(!control&&!invoice&&month<(tenancy.trackingFrom||tenancy.startMonth||'')))continue;
   let baseDue,gstExpected,tdsExpected,desiredNet,source;
   if(control){
    baseDue=money(Number(control.baseRent)||0);tdsExpected=money(baseDue*configured.tds/100);gstExpected=money(baseDue*configured.gst/100);desiredNet=money(baseDue+gstExpected-tdsExpected);

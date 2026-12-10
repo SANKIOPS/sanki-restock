@@ -342,6 +342,7 @@ $('note').textContent='';
 $('status').textContent=error.message;}}
 const reportBasis=text('p','');reportBasis.id='basis';reportBasis.className='muted';
 $('comparison').before(reportBasis);
+$('samastAugust').addEventListener('click',()=>{customReportDates=false;$('from').value='2026-08-22';$('to').value='2026-08-31';load();});
 $('refreshSamast').addEventListener('click',()=>load());
 $('filters').addEventListener('submit',e=>{e.preventDefault();load();});
 $('close').addEventListener('click',()=>$('detail').close());
