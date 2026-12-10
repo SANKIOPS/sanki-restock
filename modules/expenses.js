@@ -5443,14 +5443,35 @@ function sharedPhysicalBankView(s,account,to,options={}){
   projection.bankMovementAuthorityConflicts=rows.bankMovementAuthorityConflicts||[];
   return projection;
 }
+function sharedPendingStatementHistory(s,account,projection,book){
+  const anchor=projection&&projection.anchor,cutoff=String(anchor&&anchor.cutoffDate||'');
+  if(!anchor||anchor.provisionalStatement!==true||!cutoff)return[];
+  // A validated temporary statement is allowed to anchor the read-only
+  // physical balance, but its rows are not yet in bankStatements.transactions.
+  // Surface those retained source rows as evidence without posting them or
+  // replaying them in the balance.  Drafts are already trimmed to uncovered
+  // periods; the strong signature also protects the view from an overlapping
+  // cumulative upload or a row already present in finalized history.
+  const seen=new Set(Object.values(book.transactions||{}).map(reconciliationBankStrongSignature)),movements=appBankMovements(s,account,'SAMAST',{physical:true,raw:true}),movementById=new Map();
+  movements.forEach(movement=>[movement.id].concat(movement.sourceIds||[]).filter(Boolean).forEach(id=>{if(!movementById.has(id))movementById.set(id,movement);}));
+  const drafts=Object.values(s.bankReconciliationDrafts||{}).filter(draft=>draft&&draft.account===account&&draft.summary&&draft.summary.validated===true&&String(draft.summary.to||'')<=cutoff).sort((a,b)=>String(a.summary.from||'').localeCompare(String(b.summary.from||''))||String(a.createdAt||'').localeCompare(String(b.createdAt||''))||String(a.id||'').localeCompare(String(b.id||''))),rows=[];
+  drafts.forEach(draft=>(draft.transactions||[]).forEach((bank,index)=>{
+    if(!bank||!bank.date||bank.date>cutoff)return;
+    const signature=reconciliationBankStrongSignature(bank);if(seen.has(signature))return;seen.add(signature);
+    const rowId='bank-'+index,resolution=draft.resolutions&&draft.resolutions[rowId]||{},ownership=draft.transactionOwnership&&draft.transactionOwnership[rowId]||draft.entityAssignments&&draft.entityAssignments[rowId]||{},linked=[resolution.appId].concat(resolution.appIds||[]).map(id=>movementById.get(id)).filter(Boolean),linkedEntities=[...new Set(linked.map(item=>normalizedNature(item.entity)).filter(entity=>NATURES.includes(entity)))],entity=normalizedNature(ownership.nature||resolution.postingNature||(linkedEntities.length===1?linkedEntities[0]:bank.transactionNature||bank.entityTag&&bank.entityTag.nature));
+    rows.push({id:'PREVIEW-'+draft.id+'-'+rowId,date:bank.date,kind:'bank_statement_preview',entity:NATURES.includes(entity)?entity:'',description:String(bank.description||'Bank transaction'),reference:String(bank.reference||rowId),credit:num(bank.credit),debit:num(bank.debit),balance:Number.isFinite(Number(bank.balance))?num(bank.balance):null,proof:'',proofs:[],editable:false,statementPreview:true,reconciliation:{bankDate:bank.date,reconciliationId:draft.id,provisional:true}});
+  }));
+  return rows;
+}
 function sharedPhysicalLedger(req,res,s,account,nature,from,to,expenseNature){
   const projection=sharedPhysicalBankView(s,account,to,{allowPendingBankAnchor:true}),book=(s.bankStatements||{})[bankStatementBookKey('SAMAST',account)]||{};
   // Keep historical bank evidence visible, without replaying its source records.
   const history=Object.values(book.transactions||{}).filter(r=>projection.anchor&&r.date<=projection.anchor.cutoffDate&&(!from||r.date>=from)&&(!to||r.date<=to)).map(r=>({...r,kind:'bank_transaction',entity:r.entityTag&&r.entityTag.nature||r.transactionNature||'',reference:r.reference||r.id,editable:false,reconciliation:{bankDate:r.date,reconciliationId:r.lastSeenImport||r.firstSeenImport||''}}));
+  const pendingHistory=sharedPendingStatementHistory(s,account,projection,book);
   let running=num(projection.openingEntry.balance);
   const later=projection.rows.map(r=>{running=roundMoney(running+num(r.credit)-num(r.debit));return {...r,balance:running,kind:r.kind||'bank_movement',editable:false};});
   const canPrivate=canManagePersonalAccounting(req);
-  const visible=history.concat(later).filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)&&(!expenseNature||r.entity===expenseNature)).map(r=>canPrivate||r.entity&&r.entity!=='PERSONAL'?r:{id:r.id,date:r.date,kind:'bank_movement',entity:'',description:'Bank movement · private or unclassified details restricted',credit:r.credit,debit:r.debit,balance:r.balance,reference:'',proof:'',proofs:[],note:'',by:'',bankMovementAuthority:r.bankMovementAuthority,editable:false,privacyRedacted:true});
+  const visible=history.concat(pendingHistory,later).filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)&&(!expenseNature||r.entity===expenseNature)).map(r=>canPrivate||r.entity&&r.entity!=='PERSONAL'?r:{id:r.id,date:r.date,kind:'bank_movement',entity:'',description:'Bank movement · private or unclassified details restricted',credit:r.credit,debit:r.debit,balance:r.balance,reference:'',proof:'',proofs:[],note:'',by:'',bankMovementAuthority:r.bankMovementAuthority,editable:false,privacyRedacted:true,reconciliation:r.reconciliation});
   visible.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.id).localeCompare(String(a.id)));visible.push(projection.openingEntry);
   return res.json({success:true,account,nature,expenseNature,entries:visible,balance:projection.balance,statementBalance:projection.statementBalance,restrictedAmount:0,physicalBalance:true,balanceBasis:projection.basis,balanceWarnings:projection.warnings,bankVerified:projection.verified,reconciledThrough:projection.reconciledThrough,lastReconciliation:book.lastReconciliation||null,reconciliationIssues:projection.warnings.map(message=>({reference:account,message})),recordWarnings:[],reconciled:projection.verified,bankMovementAuthorityConflicts:projection.bankMovementAuthorityConflicts});
 }
