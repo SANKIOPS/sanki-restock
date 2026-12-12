@@ -1144,6 +1144,30 @@ function applySep13ShopifyCashComponentCorrections(s){
   if(changed){state.updatedAt=now;state.complete=targets.every(target=>state.completed[target.orderId]);s.oneTimeMigrations[key]=state;}
   return changed;
 }
+function applyOrder3083UpiCorrection(s,ordersOverride){
+  const key='correct-shopify-3083-cash-to-upi-2026-12-09-v1',now=new Date().toISOString();
+  s.oneTimeMigrations=s.oneTimeMigrations||{};
+  if(s.oneTimeMigrations[key])return false;
+  let orders=ordersOverride;
+  if(!orders){try{orders=JSON.parse(fs.readFileSync(ORDERS_PATH,'utf8')).orders||{};}catch{return false;}}
+  const matches=Object.values(orders||{}).filter(order=>String(order&&order.orderNumber||order&&order.number||order&&order.name||'').replace(/^#/,'')==='3083'||String(order&&order.id||'')==='19079506002172');
+  if(matches.length!==1)return false;
+  const order=matches[0],orderId=String(order.id||''),saleId='SHOPIFY/'+orderId,date=String(order.processedAt||order.createdAt||'').slice(0,10),gross=roundMoney(num(order.total)-num(order.refundAmount)),note=String(order.note||order.notes||''),cashEvidence=(order.paymentTransactions||[]).filter(tx=>['sale','capture'].includes(String(tx.kind||'').toLowerCase())&&(!tx.status||String(tx.status).toLowerCase()==='success')&&/cash/i.test(String(tx.gateway||tx.payment_gateway||''))).reduce((sum,tx)=>sum+num(tx.amount),0);
+  const protectedByReconciliation=!!((s.bankDateOverrides||{})[saleId]||(s.bankDateOverrides||{})[saleId+'/NONCASH']);
+  if(!orderId||date!=='2026-12-09'||gross!==2998||Math.abs(cashEvidence-2998)>.01||!/(?:received|paid).*upi|upi.*(?:received|paid)/i.test(note)||protectedByReconciliation){
+    s.oneTimeMigrations[key]={appliedAt:now,result:'identity_mismatch_no_change',orderId,date,gross,cashEvidence,noteMatched:/(?:received|paid).*upi|upi.*(?:received|paid)/i.test(note),protectedByReconciliation};
+    audit(s,null,'SALE_PAYMENT_METHOD_CORRECTION_SKIPPED','sale',saleId,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SANKI',account:DEFAULT_COUNTER_CASH,after:s.oneTimeMigrations[key],note:'Order #3083 correction was not applied because its exact Shopify evidence or reconciliation state did not match the owner-provided case.'});
+    return true;
+  }
+  const before={allocation:(s.saleAllocationOverrides||{})[saleId]||null,paymentEvidence:(s.paytmShopifyPayments||{})[orderId]||null};
+  s.saleAllocationOverrides=s.saleAllocationOverrides||{};s.paytmShopifyPayments=s.paytmShopifyPayments||{};
+  const allocation={saleId,orderId,orderNumber:'3083',gross:2998,cashAmount:0,nonCashAmount:2998,cashAccount:DEFAULT_COUNTER_CASH,nonCashAccount:PAYTM_CLEARING_ACCOUNT,reason:'Owner confirmed order #3083 was received by UPI; Shopify was accidentally marked Cash.',requestedBy:'gaganlambasanki',approvedBy:'gaganlambasanki',approvedAt:now};
+  const paymentEvidence=Object.assign({},s.paytmShopifyPayments[orderId]||{},{cashAmount:0,paytmAmount:2998,storeCreditAmount:0,otherAmount:0,source:'owner_confirmed_shopify_payment_method_correction',reason:allocation.reason,by:'gaganlambasanki',at:now});
+  s.saleAllocationOverrides[saleId]=allocation;s.paytmShopifyPayments[orderId]=paymentEvidence;
+  s.oneTimeMigrations[key]={appliedAt:now,result:'corrected',saleId,orderId,orderNumber:'3083',date,gross,from:{account:DEFAULT_COUNTER_CASH,amount:3000,shopifyAmount:2998,cashRoundingAmount:2},to:{account:PAYTM_CLEARING_ACCOUNT,amount:2998,paymentMethod:'UPI'},preservedSaleTotal:true,preservedShopifySource:true};
+  audit(s,null,'SALE_PAYMENT_METHOD_CORRECTED','sale',saleId,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SANKI',account:PAYTM_CLEARING_ACCOUNT,before,after:{allocation,paymentEvidence},note:allocation.reason+' The ₹2 cash-rounding amount was removed; the ₹2,998 sale total was preserved exactly.'});
+  return true;
+}
 function applyAxisArshpreetReimbursementDuplicateRepair(s){
   const key='repair-axis-arshpreet-reimbursement-2727-charge-5-90-remove-tr-00166-v1',draftId='BRD-1791965772925-126037',transferId='TR-00166',batchId='RB-20261013184837-6SMS',account='Axis Bank 3448',now=new Date().toISOString();
   s.oneTimeMigrations=s.oneTimeMigrations||{};
@@ -1397,6 +1421,7 @@ function loadStore() {
     if(applyApprovedExpenseVendorDirectoryRepair(s))saveStore(s);
     if(applySep11PrashantReimbursementDateCorrection(s))saveStore(s);
     if(applySep13ShopifyCashComponentCorrections(s))saveStore(s);
+    if(applyOrder3083UpiCorrection(s))saveStore(s);
     if(applyAxisArshpreetReimbursementDuplicateRepair(s))saveStore(s);
     const arshpreetSalaryStore=loadSalaryStore(),arshpreetAdvanceRepair=applyArshpreetSep12SalaryAdvanceRepair(s,arshpreetSalaryStore);
     if(arshpreetAdvanceRepair.salaryChanged)saveSalaryStore(arshpreetSalaryStore);
@@ -9278,6 +9303,7 @@ module.exports.statementScreenshotRowIsPlausible = statementScreenshotRowIsPlaus
 module.exports.indiaDisplayTimestamp = indiaDisplayTimestamp;
 module.exports.indiaBusinessDate = indiaBusinessDate;
 module.exports.applySep11PrashantReimbursementDateCorrection = applySep11PrashantReimbursementDateCorrection;
+module.exports.applyOrder3083UpiCorrection = applyOrder3083UpiCorrection;
 module.exports.applyAxisArshpreetReimbursementDuplicateRepair = applyAxisArshpreetReimbursementDuplicateRepair;
 module.exports.applyArshpreetSep12SalaryAdvanceRepair = applyArshpreetSep12SalaryAdvanceRepair;
 module.exports.applyArshpreetSep01SalaryAdvanceRepair = applyArshpreetSep01SalaryAdvanceRepair;

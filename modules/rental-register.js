@@ -81,6 +81,21 @@ function applyMonthlyControlMigration(s,now){
   r.activity.push({at:now,by:'owner instruction',action:'monthly_lease_controls',tenancyId:'sheet-second',detail:'Set Only Supplements November 2026 to leased at the full ₹81,000 agreed base rent; added proof-backed GST/TDS ledgers and month-wise lease controls.'});
   r.revision++;s.rentals=r;s.rentalMonthlyControlVersion=monthlyControlVersion;return true;
 }
+const onlySupplementsDuplicateRepairKey='merge-duplicate-only-supplements-second-floor-v1';
+const rentalIdentity=value=>String(value||'').trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+function applyOnlySupplementsDuplicateRepair(s,now){
+  s.oneTimeMigrations=s.oneTimeMigrations||{};
+  if(s.oneTimeMigrations[onlySupplementsDuplicateRepairKey])return false;
+  const r=state(s),source=r.tenancies.find(t=>t.id==='sheet-second'&&rentalIdentity(t.tenant)==='onlysupplements'),duplicates=r.tenancies.filter(t=>t!==source&&!t.voidedAt&&rentalIdentity(t.tenant)==='onlysupplements'&&['2nd','2ndfloor','second','secondfloor'].includes(rentalIdentity(t.floor))&&rentalIdentity(t.property||'Kirti Nagar')===rentalIdentity(source&&source.property||'Kirti Nagar'));
+  if(!source||duplicates.length!==1)return false;
+  const duplicate=duplicates[0],linked=[];
+  for(const field of ['invoices','deposits','allocations','credits','reminders','tdsEvidence','leaseMonths','taxLedger','fees'])for(const record of r[field]||[])if(record&&record.tenancyId===duplicate.id&&!record.voidedAt&&!record.reversedAt)linked.push(field+':'+String(record.id||''));
+  for(const receipt of s.receipts||[])if(receipt&&receipt.tenancyId===duplicate.id&&!receipt.accountingExcluded)linked.push('receipts:'+String(receipt.id||''));
+  if(linked.length){s.oneTimeMigrations[onlySupplementsDuplicateRepairKey]={appliedAt:now,result:'linked_duplicate_not_changed',sourceTenancyId:source.id,duplicateTenancyId:duplicate.id,linked};return true;}
+  Object.assign(duplicate,{voidedAt:now,voidedBy:'gaganlambasanki',voidReason:'Duplicate Only Supplements 2nd Floor tenancy created alongside the authoritative imported tenancy.',mergedInto:source.id,status:'ended'});
+  r.activity.push({at:now,by:'gaganlambasanki',action:'duplicate_tenancy_merged',tenancyId:duplicate.id,detail:'Retired duplicate Only Supplements 2nd Floor setup; authoritative tenancy '+source.id+' and all linked rent evidence remain unchanged.'});r.revision++;
+  s.rentals=r;s.oneTimeMigrations[onlySupplementsDuplicateRepairKey]={appliedAt:now,result:'duplicate_retired',sourceTenancyId:source.id,duplicateTenancyId:duplicate.id,preservedReceipts:true,preservedInvoices:true,preservedTaxEvidence:true};return true;
+}
 function depositBalance(r,tid){return money(Number((r.tenancies.find(t=>t.id===tid)||{}).securityOpening||0)+sum(active(r.deposits).filter(x=>x.tenancyId===tid))-sum(active(r.allocations).filter(x=>x.tenancyId===tid&&x.kind==='security')));}
 function outstanding(r,i){return i.voidedAt?0:money(i.bankDue-sum(active(r.allocations).filter(x=>x.invoiceId===i.id)));}
 function creditBalance(r,c){return c.reversedAt?0:money(c.amount-sum(active(r.allocations).filter(x=>x.creditId===c.id)));}
@@ -130,6 +145,7 @@ function makeInvoice(r,t,month,base,reason,now,automatic=false){
 function generate(r,today,now){
   let count=0;
   for(const t of r.tenancies){
+    if(t.voidedAt||t.mergedInto)continue;
     if(!t.confirmedAt||!t.autoEnabled||!validMonth(t.autoFrom)||['paused','ended'].includes(t.status))continue;
     for(let m=t.autoFrom,guard=0;m<=today.slice(0,7)&&guard<120;m=nextMonth(m),guard++){
       if(m<t.trackingFrom||(t.startDate&&m<t.startDate.slice(0,7))||(t.endDate&&m>t.endDate.slice(0,7)))continue;
@@ -156,7 +172,7 @@ function snapshot(s,today=indiaDate()){
     if(last&&daysBetween(last.date,today)<3)continue;
     followups.push({invoiceId:i.id,tenancyId:t.id,tenant:t.tenant,floor:t.floor,month:i.month,dueDate:i.dueDate,amount:i.outstanding,overdue,action:overdue>=7?'Call tenant':overdue?'Follow up':'Upcoming rent',phone:t.phone||'',email:t.email||'',message:`Hello ${t.tenant}, a reminder for ${t.property||'your property'} / ${t.floor}, rent ${i.month}. The remaining bank payment is ₹${i.outstanding.toLocaleString('en-IN')} (due ${i.dueDate}). Please transfer the balance and share the payment reference. Thank you.`});
   }
-  const tenancies=r.tenancies.map(t=>{
+  const tenancies=r.tenancies.filter(t=>!t.voidedAt&&!t.mergedInto).map(t=>{
     const issues=[];
     if(!t.confirmedAt)issues.push('Confirm tenant and terms.');if(!t.dueDay)issues.push('Rent due day missing.');if(!t.phone&&!t.email)issues.push('Tenant contact missing.');if(t.openingConfirmed!==true)issues.push('Opening balance not confirmed.');
     if(t.autoEnabled&&validMonth(t.autoFrom))for(let m=t.autoFrom,g=0;m<=month&&g++<120;m=nextMonth(m)){if((t.startDate&&m<t.startDate.slice(0,7))||(t.endDate&&m>t.endDate.slice(0,7)))continue;const note=manualMonth(t,m);if(note&&!r.invoices.some(i=>i.tenancyId===t.id&&i.month===m))issues.push(m+': '+note);}
@@ -175,7 +191,7 @@ function snapshot(s,today=indiaDate()){
 function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()}){
   const deny=(res,error,status=400)=>res.status(status).json({success:false,error});
   const canManageRentals=req=>isOwner(req)||String(req.user&&req.user.username||'').trim().toLowerCase()==='prashant';
-  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),migrated=applyMonthlyControlMigration(s,now),r=state(s),count=generate(r,today,now);if(imported||migrated||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
+  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),migrated=applyMonthlyControlMigration(s,now),duplicateRepaired=applyOnlySupplementsDuplicateRepair(s,now),r=state(s),count=generate(r,today,now);if(imported||migrated||duplicateRepaired||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
   let timer;
   function start(){if(timer)return;const run=()=>{try{tick();}catch(e){console.error('[rentals] scheduler failed:',e.message);try{const s=loadStore(),r=state(s);r.automation.error='Automatic dues could not be saved. Retry from Rental income.';s.rentals=r;saveStore(s);}catch{}}};run();timer=setInterval(run,15*60*1000);timer.unref();}
   router.get('/api/expenses/rentals',(req,res)=>{if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);res.json(snapshot(loadStore(),indiaDate(clock())));});
@@ -340,4 +356,4 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     r.activity.push({at:now,by:actor,action:b.action,tenancyId:t&&t.id,detail:reason||'Updated rental register.'});r.revision++;s.rentals=r;audit(s,req,'RENTAL_'+String(b.action).toUpperCase(),'rental',t?t.id:'register',openingCorrection?{before:openingCorrection.before,after:openingCorrection.after,note:reason,correctionId:openingCorrection.id}:{after:b});saveStore(s);res.json(openingCorrection?{...snapshot(s,today),tenancyId:t.id}:{success:true,tenancyId:t&&t.id,revision:r.revision});
   });return {tick,start};
 }
-module.exports={register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,snapshot,generate,termsAt,indiaDate,applySourceOverride,applyMonthlyControlMigration};
+module.exports={register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,snapshot,generate,termsAt,indiaDate,applySourceOverride,applyMonthlyControlMigration,applyOnlySupplementsDuplicateRepair};

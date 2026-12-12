@@ -21,7 +21,7 @@ function rates(terms){
  return {gst,tds};
 }
 function desiredRentEntries(store,months){
- const rental=store&&store.rentals,tenancies=list(rental&&rental.tenancies),invoices=list(rental&&rental.invoices).filter(activeInvoice),evidence=list(rental&&rental.tdsEvidence),controls=list(rental&&rental.leaseMonths),entries=[];
+ const rental=store&&store.rentals,tenancies=list(rental&&rental.tenancies).filter(tenancy=>tenancy&&!tenancy.voidedAt&&!tenancy.mergedInto),invoices=list(rental&&rental.invoices).filter(activeInvoice),evidence=list(rental&&rental.tdsEvidence),controls=list(rental&&rental.leaseMonths),entries=[];
  for(const month of months)for(const tenancy of tenancies){
   const window=monthWindow(tenancy,month);if(!window)continue;
   const terms=termsAt(tenancy,month),invoice=invoices.find(item=>item.tenancyId===tenancy.id&&item.month===month),control=controls.find(item=>!item.voidedAt&&item.tenancyId===tenancy.id&&item.month===month),configured=rates(terms);if(control?.status==='unleased'||(!control&&!invoice&&month<(tenancy.trackingFrom||tenancy.startMonth||'')))continue;
