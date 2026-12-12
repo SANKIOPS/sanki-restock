@@ -1,6 +1,7 @@
 'use strict';
 const {money}=require('./physical-bank-balance');
 const {termsAt}=require('./rental-register');
+const historicalRent=require('./samast-historical-rent-register');
 const list=value=>Array.isArray(value)?value:Object.values(value||{});
 const validMonth=value=>/^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(value||''));
 const daysInMonth=month=>new Date(Date.UTC(+month.slice(0,4),+month.slice(5,7),0)).getUTCDate();
@@ -21,8 +22,10 @@ function rates(terms){
  return {gst,tds};
 }
 function desiredRentEntries(store,months){
- const rental=store&&store.rentals,tenancies=list(rental&&rental.tenancies).filter(tenancy=>tenancy&&!tenancy.voidedAt&&!tenancy.mergedInto),invoices=list(rental&&rental.invoices).filter(activeInvoice),evidence=list(rental&&rental.tdsEvidence),controls=list(rental&&rental.leaseMonths),entries=[];
+ const rental=store&&store.rentals,tenancies=list(rental&&rental.tenancies).filter(tenancy=>tenancy&&!tenancy.voidedAt&&!tenancy.mergedInto),invoices=list(rental&&rental.invoices).filter(activeInvoice),evidence=list(rental&&rental.tdsEvidence),controls=list(rental&&rental.leaseMonths),entries=[],historicalRows=historicalRent.forStoreMonths(store,months);
+ for(const row of historicalRows)entries.push({id:row.id,reference:row.id,date:row.chargeDate,kind:'rent_due',entity:'SAMAST',category:'Rent to collect',description:row.tenant+' · '+row.floor+' · Historical proof-backed rent register',tenant:row.tenant,floor:row.floor,gstin:row.gstin,tenancyId:row.tenancyId,payer:row.tenant,account:'',amount:row.netRent,profitKind:'rent_due',baseDue:row.baseRent,baseRent:0,gst:0,tds:0,received:0,unassignedRent:0,desiredNet:row.netRent,rentDifference:row.netRent,gstExpected:row.totalGst,gstPending:row.totalGst,tdsExpected:row.tds,tdsVerified:0,tdsPending:row.tds,tdsEvidenceStatus:'pending',tdsReference:'',expense:0,salary:0,profit:0,gstPaid:0,incomeTaxPaid:0,gstAdjustment:0,tdsRecorded:0,tdsUtilized:0,tdsAdjustment:0,leaseStatus:'historical_register',leaseReason:'Owner-provided historical rent register',leaseReference:row.id,leaseProof:'',historicalRegister:true,immutable:true});
  for(const month of months)for(const tenancy of tenancies){
+  if(historicalRows.some(row=>row.month===month&&(row.tenancyId===tenancy.id||(row.tenant.toLowerCase()===String(tenancy.tenant||'').trim().toLowerCase()&&row.floor.toLowerCase()===String(tenancy.floor||'').replace(/\s+floor$/i,'').trim().toLowerCase()))))continue;
   const window=monthWindow(tenancy,month);if(!window)continue;
   const terms=termsAt(tenancy,month),invoice=invoices.find(item=>item.tenancyId===tenancy.id&&item.month===month),control=controls.find(item=>!item.voidedAt&&item.tenancyId===tenancy.id&&item.month===month),configured=rates(terms);if(control?.status==='unleased'||(!control&&!invoice&&month<(tenancy.trackingFrom||tenancy.startMonth||'')))continue;
   let baseDue,gstExpected,tdsExpected,desiredNet,source;
@@ -55,6 +58,16 @@ function receiptSplit(store,receipt,due,previousReceived=0){
  return {tenancy,received,baseRent:money(due.baseDue*portion),gst:money(due.gstExpected*portion),tds:money(due.tdsExpected*portion),covered:money(after-before),excess:money(received-(after-before)),calculationSource:'Agreed base rent'};
 }
 
+function historicalReceiptEntries(rows,zero,from,to){
+ const entries=[];
+ for(const row of rows){
+  const covered=Math.min(row.netRent,row.actualReceived),portion=row.netRent>0?covered/row.netRent:0,baseRent=money(row.baseRent*portion),gst=money(row.totalGst*portion),tds=money(row.tds*portion),excess=money(row.actualReceived-covered);
+  if(row.receivedDate>=from&&row.receivedDate<=to)entries.push({...zero,id:row.id+'/RECEIPT',reference:row.id,date:row.receivedDate,kind:'income',entity:'SAMAST',category:'Rental income',description:row.tenant+' · '+row.floor+' · Historical rent register receipt',account:'',amount:baseRent,profitKind:'rent',tenant:row.tenant,floor:row.floor,gstin:row.gstin,tenancyId:row.tenancyId,payer:row.tenant,received:row.actualReceived,baseRent,gst,tds,gstPending:-gst,profit:baseRent,excessRentReceipt:excess,calculationSource:'Historical agreed base rent',bankReference:row.id,bankDescription:'Owner-provided SAMAST rent register · bank account/reference not stored',sourceReceiptId:row.id,proof:'',proofs:[],historicalRegister:true,immutable:true,rentMonth:row.month});
+  if(row.receivedDate<=to)entries.push({...zero,id:row.id+'/SETTLED',reference:row.id,date:row.chargeDate,kind:'rent_settlement',profitKind:'rent_settlement',receiptDate:row.receivedDate,settled:covered,tenant:row.tenant,floor:row.floor,tenancyId:row.tenancyId,description:'Historical rent received '+row.receivedDate+' for '+row.month,amount:covered,rentDifference:-covered,historicalRegister:true,immutable:true});
+ }
+ return entries;
+}
+
 function payrollEarnedEntries(salary,months,from,to,zero){
  const compute=require('./salary')._computeMonth,entries=[];
  if(!salary||!salary.employees||!Object.keys(salary.employees).length)return entries;
@@ -85,9 +98,11 @@ function build(store,{from,to,receipts,costs,salary={}}){
  const allReceipts=[...new Map([...list(store.receipts).filter(r=>manager.eligible(store,r)),...receipts].map(r=>[r.id,r])).values()].filter(r=>r.date<=to).flatMap(r=>manager.rentPortions(store,r,to));
  const allMonths=[...new Set([...selectedMonths,...allReceipts.map(r=>String(r.rentMonth||r.month||r.date).slice(0,7))])];
  const allDues=desiredRentEntries(store,allMonths),rentDues=allDues.filter(r=>selectedMonths.includes(r.date.slice(0,7)));entries.push(...rentDues);
+ const historicalRows=historicalRent.forStoreMonths(store,selectedMonths),historicalKeys=new Set(historicalRows.map(row=>row.tenancyId+'|'+row.month));entries.push(...historicalReceiptEntries(historicalRows,zero,from,to));
  const coverage=new Map();
  for(const receipt of allReceipts.slice().sort((a,b)=>String(a.date+a.id).localeCompare(String(b.date+b.id)))){
   const received=money(Number(receipt.amount)||0),month=String(receipt.rentMonth||receipt.month||receipt.date||'').slice(0,7),key=(receipt.tenancyId||'')+'|'+month,due=allDues.find(row=>row.tenancyId===receipt.tenancyId&&row.date.startsWith(month)),before=coverage.get(key)||0,split=receiptSplit(store,receipt,due,before),common={...zero,id:receipt.id,reference:receipt.id,date:receipt.date,kind:'income',entity:'SAMAST',category:'Rental income',description:receipt.particulars||receipt.source||receipt.payer||'Rent receipt',account:receipt.account||'',received,rentDifference:0,rentMonth:month,sourceReceiptId:receipt.sourceReceiptId||receipt.id,proof:receipt.proof||receipt.paymentProof||'',proofs:receipt.proofs||receipt.paymentProofs||[],bankReference:receipt.bankReconciliationEvidence?.reference||receipt.bankReference||'',bankDescription:receipt.bankReconciliationEvidence?.description||'',payer:receipt.payer||receipt.receivedFrom||receipt.source||'',tenancyId:receipt.tenancyId||''};
+  if(historicalKeys.has(key))continue;
   if(!split&&receipt.date>=from)entries.push({...common,amount:received,profitKind:'rent_unassigned',unassignedRent:received});
   else if(split){coverage.set(key,before+received);if(selectedMonths.includes(month))entries.push({...zero,id:receipt.id+'/SETTLED',reference:receipt.sourceReceiptId||receipt.id,date:month+'-01',kind:'rent_settlement',profitKind:'rent_settlement',receiptDate:receipt.date,settled:split.covered,proof:receipt.proof||'',tenant:split.tenancy.tenant,floor:split.tenancy.floor,tenancyId:receipt.tenancyId,description:'Rent received '+receipt.date+' for '+month,amount:split.covered,rentDifference:-split.covered});if(receipt.date>=from)entries.push({...common,amount:split.baseRent,profitKind:'rent',tenant:split.tenancy.tenant||'',floor:split.tenancy.floor||'',baseRent:split.baseRent,gst:split.gst,tds:split.tds,gstPending:-split.gst,profit:split.baseRent,excessRentReceipt:split.excess,calculationSource:split.calculationSource});}
  }
@@ -126,10 +141,11 @@ function build(store,{from,to,receipts,costs,salary={}}){
  const taxableProfit=totals.profit==null?null:money(Math.max(0,totals.profit));
  const rental=store&&store.rentals||{},security=list(rental.deposits).concat(list(rental.allocations).filter(item=>item.kind==='security')).filter(item=>!item.voidedAt&&!item.reversedAt),controls=list(rental.leaseMonths).filter(item=>!item.voidedAt),tenancies=list(rental.tenancies);
  const floorMonths=selectedMonths.flatMap(month=>tenancies.map(tenancy=>{
+  if(historicalRows.some(row=>row.month===month&&row.tenancyId===tenancy.id))return null;
   const control=controls.find(item=>item.tenancyId===tenancy.id&&item.month===month),window=monthWindow(tenancy,month);if(!window&&!control)return null;
   const due=allDues.find(row=>row.tenancyId===tenancy.id&&row.date.startsWith(month)),terms=termsAt(tenancy,month),status=control?.status||(window?'automatic':'unleased');
   return {month,tenancyId:tenancy.id,tenant:tenancy.tenant||'',floor:tenancy.floor||'',status,baseRent:due?.baseDue??(status==='unleased'?0:money(Number(terms.baseRent||0)*Number(window?.factor||1))),gstExpected:due?.gstExpected||0,tdsExpected:due?.tdsExpected||0,reason:control?.reason||'',reference:control?.reference||'',proof:control?.proof||'',securityAdjustments:money(security.filter(item=>item.tenancyId===tenancy.id&&String(item.date||'').startsWith(month)).reduce((sum,item)=>sum+Number(item.amount||0),0))};
- }).filter(Boolean));
+ }).filter(Boolean)).concat(historicalRows.map(row=>({month:row.month,tenancyId:row.tenancyId,tenant:row.tenant,floor:row.floor,status:'historical_register',baseRent:row.baseRent,gstExpected:row.totalGst,tdsExpected:row.tds,reason:'Owner-provided historical rent register',reference:row.id,proof:'',securityAdjustments:0,gstin:row.gstin,historicalRegister:true,immutable:true})));
  return {basis:'Rent to collect and tax liabilities come only from reviewed month-wise floor status: base rent + GST − TDS. Unleased floors create no rent, GST or TDS. Profit uses rent received on its actual receipt date. Rent due/pending follows the assigned rent month; security and advances are separate. GST paid follows the bank payment date; GST applied settles the assigned tax month. Actual bank amounts remain unchanged.',months,totals,floorMonths,reconciliation:{gst:{accrued:totals.gstAccrued,calculatedCollected:totals.gst,adjustments:totals.gstAdjustment,paid:totals.gstPaid,outstanding:totals.gstLiability,evidencePending:totals.gstEvidencePending,status:totals.gstLiability||totals.gstEvidencePending?'pending':'reconciled'},tds:{expected:totals.tdsExpected,calculatedWithheld:totals.tds,recorded:totals.tdsRecorded,verified:totals.tdsVerified,utilized:totals.tdsUtilized,available:totals.tdsAvailable,pending:totals.tdsPending,status:totals.tdsPending?'pending':'reconciled'}},incomeTax:{status:'awaiting_rules',taxableProfit,calculated:null,paid:totals.incomeTaxPaid,outstanding:null,note:'Self-assessed income-tax slabs and calculation rules are awaiting Owner/CA confirmation.'},entries:require('./report-expense-entries').enrichMany(store,entries).sort((a,b)=>b.date.localeCompare(a.date))};
 }
 module.exports={build,taxKind,desiredRentEntries,receiptSplit,payrollEarnedEntries};

@@ -3,7 +3,7 @@ const {buildReport,validDate}=require('./pnl-report');
 const loans=require('./expense-loans');
 const {money}=require('./physical-bank-balance');
 const hotel=require('./sewak-park-reporting');
-const START='2026-08-22', list=v=>Array.isArray(v)?v:Object.values(v||{}), nature=v=>String(v||'SANKI').toUpperCase();
+const START='2026-08-22',SAMAST_START='2026-08-01', list=v=>Array.isArray(v)?v:Object.values(v||{}), nature=v=>String(v||'SANKI').toUpperCase();
 const active=r=>r&&!r.accountingExcluded&&!r.balanceSheetOnly&&!r.deletedAt&&!r.voided&&!r.voidedAt&&!r.reversedAt&&r.active!==false&&!['void','voided','deleted','reversed','rejected','cancelled','canceled'].includes(String(r.status||'').toLowerCase());
 // Transfers are balance-sheet movements by definition. `balanceSheetOnly`
 // excludes them from income/expense, but must never hide them from the
@@ -106,7 +106,8 @@ function buildHotel(sources,{entity,from,to,accounts=[]}){
 }
 
 function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',sharedAccountPositions={},personalMonthSpendingRows=null,accountOwners={}}){
-  if(!['SANKI','SAMAST','PERSONAL'].includes(entity)||!validDate(from)||!validDate(to)||from<START||from>to||to>today)throw Object.assign(Error('Select an entity and valid dates from 22 August 2026 through today.'),{status:400});
+  const reportStart=entity==='SAMAST'?SAMAST_START:START;
+  if(!['SANKI','SAMAST','PERSONAL'].includes(entity)||!validDate(from)||!validDate(to)||from<reportStart||from>to||to>today)throw Object.assign(Error('Select an entity and valid dates from '+(entity==='SAMAST'?'1 August':'22 August')+' 2026 through today.'),{status:400});
   const s=sources.expenses, warnings=[], rows=[], match=r=>nature(r.reportingNature||r.nature)===entity;
   if(!s||typeof s.expenses!=='object')throw Object.assign(Error('Accounting records are unavailable. No totals were assumed.'),{status:409});
   const reportingUnit=hotel.normalizeReportingUnit(unit);
@@ -136,7 +137,7 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
       reconciliationExpenses:list(s.reconciliationExpenses).filter(r=>match(r)&&reportCost(r)).map(r=>({...r,nature:'SANKI'})),
       vendorAdvances:list(s.vendorAdvances).filter(match).map(r=>({...r,nature:'SANKI'})),expenseRefunds:list(s.expenseRefunds).filter(match).map(r=>({...r,nature:'SANKI'})),loanRepayments:list(s.loanRepayments).filter(match).map(r=>({...r,nature:'SANKI'}))};
     const salary=entity==='SAMAST'?sources.samastSalary:{};
-    const report=buildReport({...sources,expenses:virtual,orders:{orders:{},dispatch:{}},manualSales:{sales:[]},purchases:{pos:{}},salary:salary||{},incentives:{payments:[]},lineCorrections:{},shopifyCosts:{items:[]}},{from,to,start:START,channel:'All'});
+    const report=buildReport({...sources,expenses:virtual,orders:{orders:{},dispatch:{}},manualSales:{sales:[]},purchases:{pos:{}},salary:salary||{},incentives:{payments:[]},lineCorrections:{},shopifyCosts:{items:[]}},{from,to,start:reportStart,channel:'All'});
     for(const r of report.transactions.filter(r=>r.expenses)){expenses+=r.expenses;add('expense',r,r.expenses);}
     warnings.push(...report.warnings.filter(w=>['expense','salary','source'].includes(w.scope)).map(w=>w.reference+': '+w.message));
     const profitRentReceipts=[];
@@ -145,11 +146,12 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
       if(receiptDraft&&s.bankReconciliationDrafts?.[receiptDraft]){warnings.push(r.id+': Pending reconciliation receipt excluded.');continue;}
       if(loans.isLoan(r)||r.expenseRefundId||r.refundRecoveryExpenseId||/security|deposit|contribution|exchange|refund/i.test(r.receiptType||''))continue;
       if(!incomeTypes.has(r.receiptType)){warnings.push(r.id+': Receipt type needs review before inclusion in income.');continue;}
-      if(r.receiptType==='rental_income')profitRentReceipts.push(r);
+      if(r.receiptType==='rental_income'){profitRentReceipts.push(r);if(entity==='SAMAST')continue;}
       income+=Number(r.amount)||0;add('income',{...r,category:r.category||r.receiptType},r.amount);
     }
     if(entity==='SAMAST'){
       samastProfit=require('./samast-profit').build(s,{from,to,receipts:profitRentReceipts,costs:report.transactions.filter(r=>r.expenses),salary:salary||{}});
+      for(const rent of samastProfit.entries.filter(row=>['rent','rent_unassigned'].includes(row.profitKind)&&inRange(row,from,to))){income+=Number(rent.received)||0;add('income',{...rent,category:'Rental income',description:rent.description||rent.bankDescription||'Rent receipt'},rent.received);}
       for(const month of samastProfit.months.filter(item=>item.unassignedRent>0))warnings.push('Rent '+month.month+': select the tenant for '+money(month.unassignedRent)+' of bank rent receipts before using their base rent, GST, TDS or profit.');
       if(samastProfit.totals.gstLiability>0)warnings.push('GST reconciliation: '+money(samastProfit.totals.gstLiability)+' remains payable until a recorded government payment and supporting document are matched.');
       if(samastProfit.totals.gstEvidencePending>0)warnings.push('GST reconciliation: payment evidence is still pending for '+money(samastProfit.totals.gstEvidencePending)+' of recorded GST government payments.');
@@ -201,4 +203,4 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
   }
   return response;
 }
-module.exports={build,START};
+module.exports={build,START,SAMAST_START};

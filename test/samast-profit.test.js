@@ -95,5 +95,29 @@ test('Samast monthly UI follows the simple rent formula and expands floor receip
  assert.match(js,/headers=\['Month','Agreed base rent','GST \(18%\)','TDS \(10%\)','Rent to collect','Actual rent received · base \/ GST \/ TDS','Difference','Expenses','Live Payroll salary','Profit before tax','5% of net income'\]/);
  assert.match(js,/samastMonthBreakdown\(expandedSamastMonth\)/);assert.match(js,/className='rent-receipt-evidence'/);
  assert.match(js,/\['Actual rent received',actualRentCell/);assert.match(js,/\['GST liability'/);assert.match(js,/\['TDS reconciliation'/);assert.match(js,/\['Self-assessed income tax'/);assert.match(js,/renderSamastFloorMonths\(data\)/);assert.match(js,/renderSamastTaxLedger\('gst',data\)/);
+ assert.match(js,/reportStart=.*SAMAST.*2026-08-01/);assert.match(js,/\$\('from'\)\.value='2026-08-01'/);assert.match(js,/Historical proof-backed register/);
  assert.doesNotMatch(js,/Search profit months/);
+});
+
+test('proof-backed August rent register reproduces every supplied amount without changing current tenancies',()=>{
+ const src=sources(),s=src.expenses,rows=require('../modules/samast-historical-rent-register').seedRows();s.rentals.historicalRentRegister=rows;
+ const beforeTenancies=JSON.stringify(s.rentals.tenancies),report=build(src,{entity:'SAMAST',from:'2026-08-01',to:'2026-08-31',today:'2026-12-12'}),r=report.samastProfit,m=r.months[0];
+ assert.deepEqual([m.baseDue,m.gstExpected,m.tdsExpected,m.desiredNet,m.received],[431802,77724.36,43180.2,466346.16,461527.2]);
+ assert.deepEqual([m.baseRent,m.gst,m.tds,m.profit],[414740,74653.2,41474,414740]);
+ assert.equal(m.rentDifference,18426.96);assert.equal(r.floorMonths.length,5);assert.equal(r.entries.filter(row=>row.profitKind==='rent_due').length,5);assert.equal(r.entries.filter(row=>row.profitKind==='rent').length,5);
+ assert.deepEqual(r.floorMonths.map(row=>[row.tenant,row.floor,row.gstin,row.historicalRegister]),[
+  ['Fraganote','3rd','07AAGCF1460N1ZG',true],['Fraganote','1st','07AAGCF1460N1ZG',true],['Luj O Fab','2nd','07AALFL8526H1ZZ',true],['Luj O Fab','Basement','07AALFL8526H1ZZ',true],['AMTY','4th','07BCGPN2816N1ZA',true]
+ ]);
+ assert.equal(JSON.stringify(s.rentals.tenancies),beforeTenancies);
+ assert.equal(report.totals.income,461527.2);assert.equal(report.transactions.filter(row=>row.kind==='income').length,5);
+});
+
+test('historical Only Supplements October row replaces generated charge and receipt totals once',()=>{
+ const src=sources(),s=src.expenses;s.rentals={tenancies:[tenant({id:'sheet-second',tenant:'Only Supplements',floor:'2nd Floor',baseRent:81000,netRent:87480,startMonth:'2026-09',trackingFrom:'2026-09'})],invoices:[],tdsEvidence:[],allocations:[],deposits:[],leaseMonths:[{id:'LM-OCT',tenancyId:'sheet-second',month:'2026-10',status:'leased',baseRent:81000}],historicalRentRegister:require('../modules/samast-historical-rent-register').seedRows()};
+ s.receipts=[{id:'OTHER-OCT-RENT-1',nature:'SAMAST',receiptType:'rental_income',tenancyId:'sheet-second',date:'2026-10-12',amount:162000},{id:'OTHER-OCT-RENT-2',nature:'SAMAST',receiptType:'rental_income',tenancyId:'sheet-second',date:'2026-10-16',amount:6480}];
+ const report=build(src,{entity:'SAMAST',from:'2026-10-01',to:'2026-10-31',today:'2026-12-12'}),r=report.samastProfit,m=r.months[0];
+ assert.deepEqual([m.baseDue,m.gstExpected,m.tdsExpected,m.desiredNet,m.received,m.rentDifference],[81000,14580,8100,87480,81000,6480]);
+ assert.equal(r.entries.filter(row=>row.profitKind==='rent_due'&&row.tenant==='Only Supplements').length,1);assert.equal(r.entries.filter(row=>row.profitKind==='rent'&&row.tenant==='Only Supplements').length,1);assert.equal(r.entries.some(row=>row.id==='OTHER-OCT-RENT-1'||row.id==='OTHER-OCT-RENT-2'),false);
+ assert.equal(r.floorMonths.filter(row=>row.tenant==='Only Supplements').length,1);assert.equal(r.floorMonths[0].historicalRegister,true);
+ assert.equal(report.totals.income,81000);assert.deepEqual(report.transactions.filter(row=>row.kind==='income').map(row=>row.id),['HIST-RENT-2026-10-ONLY-SUPPLEMENTS-2/RECEIPT']);
 });
