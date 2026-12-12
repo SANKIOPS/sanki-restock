@@ -6,6 +6,7 @@ const list=value=>Array.isArray(value)?value:Object.values(value||{});
 const validMonth=value=>/^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(value||''));
 const daysInMonth=month=>new Date(Date.UTC(+month.slice(0,4),+month.slice(5,7),0)).getUTCDate();
 const activeInvoice=invoice=>invoice&&invoice.voidedAt==null&&invoice.reversedAt==null&&!invoice.opening&&validMonth(invoice.month);
+const floorIdentity=value=>String(value||'').trim().toLowerCase().replace(/\s+floor$/,'').replace(/[^a-z0-9]/g,'');
 function monthWindow(tenancy,month){
  if(!tenancy||tenancy.status==='ended'&&!tenancy.endDate)return null;
  const start=String(tenancy.startDate||((tenancy.trackingFrom||tenancy.startMonth||'')+'-01')),end=String(tenancy.endDate||''),last=daysInMonth(month);
@@ -25,7 +26,7 @@ function desiredRentEntries(store,months){
  const rental=store&&store.rentals,tenancies=list(rental&&rental.tenancies).filter(tenancy=>tenancy&&!tenancy.voidedAt&&!tenancy.mergedInto),invoices=list(rental&&rental.invoices).filter(activeInvoice),evidence=list(rental&&rental.tdsEvidence),controls=list(rental&&rental.leaseMonths),entries=[],historicalRows=historicalRent.forStoreMonths(store,months);
  for(const row of historicalRows)entries.push({id:row.id,reference:row.id,date:row.chargeDate,kind:'rent_due',entity:'SAMAST',category:'Rent to collect',description:row.tenant+' · '+row.floor+' · Historical proof-backed rent register',tenant:row.tenant,floor:row.floor,gstin:row.gstin,tenancyId:row.tenancyId,payer:row.tenant,account:'',amount:row.netRent,profitKind:'rent_due',baseDue:row.baseRent,baseRent:0,gst:0,tds:0,received:0,unassignedRent:0,desiredNet:row.netRent,rentDifference:row.netRent,gstExpected:row.totalGst,gstPending:row.totalGst,tdsExpected:row.tds,tdsVerified:0,tdsPending:row.tds,tdsEvidenceStatus:'pending',tdsReference:'',expense:0,salary:0,profit:0,gstPaid:0,incomeTaxPaid:0,gstAdjustment:0,tdsRecorded:0,tdsUtilized:0,tdsAdjustment:0,leaseStatus:'historical_register',leaseReason:'Owner-provided historical rent register',leaseReference:row.id,leaseProof:'',historicalRegister:true,immutable:true});
  for(const month of months)for(const tenancy of tenancies){
-  if(historicalRows.some(row=>row.month===month&&(row.tenancyId===tenancy.id||(row.tenant.toLowerCase()===String(tenancy.tenant||'').trim().toLowerCase()&&row.floor.toLowerCase()===String(tenancy.floor||'').replace(/\s+floor$/i,'').trim().toLowerCase()))))continue;
+  if(historicalRows.some(row=>row.month===month&&(row.tenancyId===tenancy.id||floorIdentity(row.floor)===floorIdentity(tenancy.floor))))continue;
   const window=monthWindow(tenancy,month);if(!window)continue;
   const terms=termsAt(tenancy,month),invoice=invoices.find(item=>item.tenancyId===tenancy.id&&item.month===month),control=controls.find(item=>!item.voidedAt&&item.tenancyId===tenancy.id&&item.month===month),configured=rates(terms);if(control?.status==='unleased'||(!control&&!invoice&&month<(tenancy.trackingFrom||tenancy.startMonth||'')))continue;
   let baseDue,gstExpected,tdsExpected,desiredNet,source;
@@ -141,7 +142,7 @@ function build(store,{from,to,receipts,costs,salary={}}){
  const taxableProfit=totals.profit==null?null:money(Math.max(0,totals.profit));
  const rental=store&&store.rentals||{},security=list(rental.deposits).concat(list(rental.allocations).filter(item=>item.kind==='security')).filter(item=>!item.voidedAt&&!item.reversedAt),controls=list(rental.leaseMonths).filter(item=>!item.voidedAt),tenancies=list(rental.tenancies);
  const floorMonths=selectedMonths.flatMap(month=>tenancies.map(tenancy=>{
-  if(historicalRows.some(row=>row.month===month&&row.tenancyId===tenancy.id))return null;
+  if(historicalRows.some(row=>row.month===month&&(row.tenancyId===tenancy.id||floorIdentity(row.floor)===floorIdentity(tenancy.floor))))return null;
   const control=controls.find(item=>item.tenancyId===tenancy.id&&item.month===month),window=monthWindow(tenancy,month);if(!window&&!control)return null;
   const due=allDues.find(row=>row.tenancyId===tenancy.id&&row.date.startsWith(month)),terms=termsAt(tenancy,month),status=control?.status||(window?'automatic':'unleased');
   return {month,tenancyId:tenancy.id,tenant:tenancy.tenant||'',floor:tenancy.floor||'',status,baseRent:due?.baseDue??(status==='unleased'?0:money(Number(terms.baseRent||0)*Number(window?.factor||1))),gstExpected:due?.gstExpected||0,tdsExpected:due?.tdsExpected||0,reason:control?.reason||'',reference:control?.reference||'',proof:control?.proof||'',securityAdjustments:money(security.filter(item=>item.tenancyId===tenancy.id&&String(item.date||'').startsWith(month)).reduce((sum,item)=>sum+Number(item.amount||0),0))};

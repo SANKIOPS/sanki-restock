@@ -100,7 +100,7 @@ test('Samast monthly UI follows the simple rent formula and expands floor receip
 });
 
 test('proof-backed August rent register reproduces every supplied amount without changing current tenancies',()=>{
- const src=sources(),s=src.expenses,rows=require('../modules/samast-historical-rent-register').seedRows();s.rentals.historicalRentRegister=rows;
+ const src=sources(),s=src.expenses,rows=require('../modules/samast-historical-rent-register').seedRows();s.rentals.historicalRentRegister=rows;s.rentals.tenancies=[tenant({id:'sheet-first',tenant:'Luj O Fab',floor:'2nd Floor',startMonth:'2026-08',trackingFrom:'2026-08'}),tenant({id:'sheet-third',tenant:'Amty Global',floor:'4th Floor',startMonth:'2026-08',trackingFrom:'2026-08'})];
  const beforeTenancies=JSON.stringify(s.rentals.tenancies),report=build(src,{entity:'SAMAST',from:'2026-08-01',to:'2026-08-31',today:'2026-12-12'}),r=report.samastProfit,m=r.months[0];
  assert.deepEqual([m.baseDue,m.gstExpected,m.tdsExpected,m.desiredNet,m.received],[431802,77724.36,43180.2,466346.16,461527.2]);
  assert.deepEqual([m.baseRent,m.gst,m.tds,m.profit],[414740,74653.2,41474,414740]);
