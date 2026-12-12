@@ -81,7 +81,7 @@ function applyMonthlyControlMigration(s,now){
   r.activity.push({at:now,by:'owner instruction',action:'monthly_lease_controls',tenancyId:'sheet-second',detail:'Set Only Supplements November 2026 to leased at the full ₹81,000 agreed base rent; added proof-backed GST/TDS ledgers and month-wise lease controls.'});
   r.revision++;s.rentals=r;s.rentalMonthlyControlVersion=monthlyControlVersion;return true;
 }
-const onlySupplementsDuplicateRepairKey='merge-duplicate-only-supplements-second-floor-v1';
+const onlySupplementsDuplicateRepairKey='merge-duplicate-only-supplements-second-floor-v2';
 const rentalIdentity=value=>String(value||'').trim().toLowerCase().replace(/[^a-z0-9]/g,'');
 function applyOnlySupplementsDuplicateRepair(s,now){
   s.oneTimeMigrations=s.oneTimeMigrations||{};
@@ -89,12 +89,23 @@ function applyOnlySupplementsDuplicateRepair(s,now){
   const r=state(s),source=r.tenancies.find(t=>t.id==='sheet-second'&&rentalIdentity(t.tenant)==='onlysupplements'),duplicates=r.tenancies.filter(t=>t!==source&&!t.voidedAt&&rentalIdentity(t.tenant)==='onlysupplements'&&['2nd','2ndfloor','second','secondfloor'].includes(rentalIdentity(t.floor))&&rentalIdentity(t.property||'Kirti Nagar')===rentalIdentity(source&&source.property||'Kirti Nagar'));
   if(!source||duplicates.length!==1)return false;
   const duplicate=duplicates[0],linked=[];
-  for(const field of ['invoices','deposits','allocations','credits','reminders','tdsEvidence','leaseMonths','taxLedger','fees'])for(const record of r[field]||[])if(record&&record.tenancyId===duplicate.id&&!record.voidedAt&&!record.reversedAt)linked.push(field+':'+String(record.id||''));
+  for(const field of ['invoices','deposits','allocations','credits','reminders','tdsEvidence','taxLedger','fees'])for(const record of r[field]||[])if(record&&record.tenancyId===duplicate.id&&!record.voidedAt&&!record.reversedAt)linked.push(field+':'+String(record.id||''));
   for(const receipt of s.receipts||[])if(receipt&&receipt.tenancyId===duplicate.id&&!receipt.accountingExcluded)linked.push('receipts:'+String(receipt.id||''));
   if(linked.length){s.oneTimeMigrations[onlySupplementsDuplicateRepairKey]={appliedAt:now,result:'linked_duplicate_not_changed',sourceTenancyId:source.id,duplicateTenancyId:duplicate.id,linked};return true;}
+  // The legacy duplicate can contain a reviewed month status. That status is
+  // evidence, not a reason to keep emitting a second tenancy. Move it to the
+  // authoritative imported tenancy when that month is not already reviewed;
+  // otherwise retain the authoritative status and void only the duplicate
+  // control with a complete audit trail.
+  for(const control of r.leaseMonths||[]){
+    if(!control||control.tenancyId!==duplicate.id||control.voidedAt||control.reversedAt)continue;
+    const existing=(r.leaseMonths||[]).find(x=>x!==control&&!x.voidedAt&&!x.reversedAt&&x.tenancyId===source.id&&x.month===control.month);
+    if(existing)Object.assign(control,{voidedAt:now,voidedBy:'gaganlambasanki',voidReason:'Duplicate tenancy month status superseded by '+existing.id,mergedInto:existing.id});
+    else Object.assign(control,{tenancyId:source.id,mergedFromTenancyId:duplicate.id,mergedAt:now,mergedBy:'gaganlambasanki'});
+  }
   Object.assign(duplicate,{voidedAt:now,voidedBy:'gaganlambasanki',voidReason:'Duplicate Only Supplements 2nd Floor tenancy created alongside the authoritative imported tenancy.',mergedInto:source.id,status:'ended'});
-  r.activity.push({at:now,by:'gaganlambasanki',action:'duplicate_tenancy_merged',tenancyId:duplicate.id,detail:'Retired duplicate Only Supplements 2nd Floor setup; authoritative tenancy '+source.id+' and all linked rent evidence remain unchanged.'});r.revision++;
-  s.rentals=r;s.oneTimeMigrations[onlySupplementsDuplicateRepairKey]={appliedAt:now,result:'duplicate_retired',sourceTenancyId:source.id,duplicateTenancyId:duplicate.id,preservedReceipts:true,preservedInvoices:true,preservedTaxEvidence:true};return true;
+  r.activity.push({at:now,by:'gaganlambasanki',action:'duplicate_tenancy_merged',tenancyId:duplicate.id,detail:'Retired duplicate Only Supplements 2nd Floor setup; moved its non-conflicting month status to '+source.id+' and preserved all rent evidence.'});r.revision++;
+  s.rentals=r;s.oneTimeMigrations[onlySupplementsDuplicateRepairKey]={appliedAt:now,result:'duplicate_retired',sourceTenancyId:source.id,duplicateTenancyId:duplicate.id,preservedReceipts:true,preservedInvoices:true,preservedTaxEvidence:true,migratedLeaseMonths:true};return true;
 }
 function depositBalance(r,tid){return money(Number((r.tenancies.find(t=>t.id===tid)||{}).securityOpening||0)+sum(active(r.deposits).filter(x=>x.tenancyId===tid))-sum(active(r.allocations).filter(x=>x.tenancyId===tid&&x.kind==='security')));}
 function outstanding(r,i){return i.voidedAt?0:money(i.bankDue-sum(active(r.allocations).filter(x=>x.invoiceId===i.id)));}
