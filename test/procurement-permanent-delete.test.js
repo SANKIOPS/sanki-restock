@@ -16,12 +16,8 @@ test('permanent PO deletion requires the exact PO number and removes only that p
  assert.equal(store.purchaseDeletionLog.at(-1).poId,'PO-0099');
 });
 
-test('Owner-only permanent-delete control is available for every PO status and requires typed confirmation',()=>{
- const html=fs.readFileSync(path.join(__dirname,'..','public','procurement.html'),'utf8');
+test('legacy permanent-delete API remains Owner-only and requires typed confirmation',()=>{
  const source=fs.readFileSync(path.join(__dirname,'..','modules','procurement.js'),'utf8');
- assert.match(html,/if\(isOwnerUser\(\)\) actionButtons\+=.*hardDeletePoBtn/);
- assert.match(html,/Type '\+po\.id\+' to confirm/);
- assert.match(html,/confirmPoId:po\.id/);
  assert.match(source,/router\.delete\('\/api\/procurement\/pos\/:id\/permanent'/);
  assert.match(source,/if \(!isOwner\(req\)\) return res\.status\(403\)/);
  assert.match(source,/req\.body && req\.body\.confirmPoId/);

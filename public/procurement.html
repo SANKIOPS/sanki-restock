@@ -369,7 +369,7 @@
           <button class="btn ghost sm" id="refreshPos">Refresh</button>
         </div>
         <div class="purchase-ledger-body"><div class="purchase-filter-row" id="poFilterBar">
-          <div class="fld"><label>Search <span class="muted" style="font-weight:400;text-transform:none">PO / vendor / bill / design</span></label><input id="poSearch" type="search" placeholder="Type to filter…" autocomplete="off"></div>
+          <div class="fld"><label>Search <span class="muted" style="font-weight:400;text-transform:none">any PO detail</span></label><input id="poSearch" type="search" placeholder="Product, SKU, amount, colour, size…" autocomplete="off"></div>
           <div class="fld"><label>Vendor</label><select id="poVendorFilter"><option value="">All vendors</option></select></div>
           <div class="fld"><label>Status</label><select id="poStatusFilter"><option value="all" selected>All</option><option value="open">Open (not posted)</option><option value="advance">Advance</option><option value="received">Received</option><option value="posted">Posted</option></select></div>
           <div class="fld"><label>Source</label><select id="poOriginFilter"><option value="">Any source</option><option value="china">China</option><option value="india">India</option></select></div>
@@ -1776,12 +1776,18 @@
     var STATUS_META={ advance:['adv','Advance — awaiting goods'], received:['rec','Received — weighed'], awaiting_approval:['rec','Received — weighed'], posting_partial:['rec','Posting interrupted — review Shopify'], posted:['posted','Posted to Shopify'], cancelled:['err','Cancelled — record preserved'] };
     var poIndex={};   // id → full PO (from the last list load), used for list-level edit
     var allPos=[];    // full unfiltered list from the last load (search/filter work on this)
+    var deletedPurchases=[];
+    var showDeletedPurchases=false;
     function loadPos(){
       var reopenPoId=openPoId;openPoId=null;
       el('poListHost').innerHTML='<p class="muted">Loading…</p>';
       return fetch('/api/procurement/pos').then(r=>r.json()).then(function(d){
         if(!d.success){ el('poListHost').innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
         poIndex={}; allPos=(d.pos||[]); allPos.forEach(function(p){ poIndex[p.id]=p; });
+        var deletedRequest=isOwnerUser()?fetch('/api/procurement/deleted-purchases').then(readJson).then(function(result){
+          deletedPurchases=result.success?(result.purchases||[]):[];
+        }).catch(function(){deletedPurchases=[];}):Promise.resolve();
+        return deletedRequest.then(function(){
         refreshOnWayOptions(); renderOnWay();
         // Refresh the vendor dropdown from the vendors actually present on POs.
         var vf=el('poVendorFilter'); if(vf){
@@ -1793,15 +1799,27 @@
         renderPoList();
         var desiredPoId=openPoId||reopenPoId;
         if(desiredPoId){openPoId=null;openPo(desiredPoId);}
+        });
       });
     }
     // Filter allPos by the search box + vendor/status/source selects, then render.
-    function poMatches(p){
-      var q=(el('poSearch')&&el('poSearch').value||'').trim().toLowerCase();
-      if(q){
-        var hay=[p.id, p.vendor, p.billNo].concat((p.lines||[]).map(function(l){ return (l.designName||'')+' '+(l.designCode||'')+' '+(l.sku||''); })).join(' ').toLowerCase();
-        if(hay.indexOf(q)<0) return false;
+    function normalizePurchaseSearch(value){return String(value==null?'':value).toLowerCase().replace(/[₹¥,]/g,'').replace(/\s+/g,' ').trim();}
+    function purchaseSearchText(po){
+      try{
+        var extras=[fmtDate(po.datePurchase),fmtDate(po.expectedReceiveDate),fmtDate(po.receivedAt),fmtDate(po.dateReceive),((STATUS_META[po.status]||[])[1]||''),po.workflowState||''];
+        var qtyTotal=(po.lines||[]).reduce(function(sum,line){return sum+(Number(line.qty)||0);},0),rate=Number(po.exRate!=null?po.exRate:settings.exRate)||0,freight=Number(po.freightPerGram!=null?po.freightPerGram:settings.freightPerGram)||0;
+        var transportShare=po.origin==='india'&&qtyTotal?(Number(po.transportTotal)||0)/qtyTotal:0,logisticsShare=po.origin!=='india'&&qtyTotal?(Number(po.additionalLogisticsYuan)||0)*rate/qtyTotal:0;
+        (po.lines||[]).forEach(function(line){
+          var qty=Number(line.qty)||0,unitCost=Number(line.perPcsYuan)||0,autoLanded=po.origin==='india'?unitCost+transportShare:unitCost*rate+(Number(line.weightGrams)||0)*freight+logisticsShare;
+          [unitCost,unitCost*qty,autoLanded,autoLanded*qty,Number(line.finalLandedCost)||0,(Number(line.finalLandedCost)||0)*qty,Number(line.manualMrp||line.suggestedMrp||line.calculatedMrp)||0,Number(line.compareAtPrice)||0].forEach(function(value){if(value)extras.push(value,String(Math.round(value)),value.toFixed(2));});
+        });
+        return normalizePurchaseSearch(JSON.stringify(po)+' '+extras.join(' '));
       }
+      catch(error){return normalizePurchaseSearch([po&&po.id,po&&po.vendor,po&&po.billNo].join(' '));}
+    }
+    function poMatches(p){
+      var q=normalizePurchaseSearch(el('poSearch')&&el('poSearch').value||'');
+      if(q){var searchHay=purchaseSearchText(p);if(!q.split(' ').every(function(token){return !token||searchHay.indexOf(token)>=0;}))return false;}
       var vf=el('poVendorFilter')&&el('poVendorFilter').value; if(vf && (p.vendor||'').toUpperCase()!==vf) return false;
       var of=el('poOriginFilter')&&el('poOriginFilter').value; if(of && (p.origin==='india'?'india':'china')!==of) return false;
       var sf=(el('poStatusFilter')&&el('poStatusFilter').value)||'all';
@@ -1813,19 +1831,16 @@
     function renderPoList(){
       var matched=allPos.filter(poMatches);
       var pos=matched.filter(function(p){ return p.status!=='posted'; });
-      var html='';
-      if(!matched.length){
-        html='<p class="muted">'+(allPos.length?'No purchases match your search / filters.':'No open purchases. Create one under “New advance purchase”.')+'</p>';
-        el('poListHost').innerHTML=html;
-      } else {
-        if(pos.length){
-          html='<div id="poBulkBar" style="display:none;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;padding:8px 10px;background:var(--ivory2);border:1px solid var(--line);border-radius:8px">'+
+      var owner=isOwnerUser(), selectable=owner?matched:pos;
+      var html=owner?deletedPurchasesHtml():'';
+      if(selectable.length){
+          html+='<div id="poBulkBar" style="display:none;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;padding:8px 10px;background:var(--ivory2);border:1px solid var(--line);border-radius:8px">'+
             '<span class="muted" id="poSelCount" style="font-size:13px">0 selected</span>'+
-            '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="poEditSel">Edit</button><button class="btn danger sm" id="poDelSel">Delete selected</button></div></div>';
-        }
-        html+='<table class="po-ledger-table"><thead><tr><th>Select</th><th>PO</th><th>Vendor</th><th>Bill</th><th>Purchased</th><th>Expected / received</th><th>Items</th><th>Group</th><th>Status</th></tr></thead><tbody>'+matched.map(poRow).join('')+'</tbody></table>';
-        el('poListHost').innerHTML=html;
+            '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="poEditSel">Edit</button><button class="btn danger sm" id="poDelSel">'+(owner?'Move selected to Deleted purchases':'Cancel selected')+'</button></div></div>';
       }
+      if(!matched.length) html+='<p class="muted">'+(allPos.length?'No purchases match your search / filters.':'No active purchases. Create one under “New advance purchase”.')+'</p>';
+      else html+='<table class="po-ledger-table"><thead><tr><th>'+(selectable.length?'<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="poSelectAll"> Select</label>':'Select')+'</th><th>PO</th><th>Vendor</th><th>Bill</th><th>Purchased</th><th>Expected / received</th><th>Items</th><th>Group</th><th>Status</th></tr></thead><tbody>'+matched.map(poRow).join('')+'</tbody></table>';
+      el('poListHost').innerHTML=html;
       // count note
       var note=el('poFilterNote'); if(note){ note.textContent = allPos.length ? ('Showing '+matched.length+' of '+allPos.length+' purchase(s).') : ''; }
       // open on row click (but not when clicking the checkbox)
@@ -1836,6 +1851,8 @@
         button.onclick=function(e){e.stopPropagation();openPo(button.getAttribute('data-po'),'final-landed');};
       });
       Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poCheck'),function(c){ c.onclick=function(e){ e.stopPropagation(); }; c.onchange=updateBulkBar; });
+      var selectAll=el('poSelectAll');if(selectAll)selectAll.onchange=function(){Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poCheck'),function(c){c.checked=selectAll.checked;});updateBulkBar();};
+      Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poRestoreCheck'),function(c){c.onclick=function(e){e.stopPropagation();};c.onchange=updateDeletedBar;});
       // Per-row Line tagging (Funky / Casuals) — posts immediately, no page reload.
       Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poLineSel'),function(sel){
         sel.onclick=function(e){ e.stopPropagation(); };
@@ -1850,6 +1867,14 @@
       updateBulkBar();
       markOpenRow();
     }
+    function deletedPurchasesHtml(){
+      var button='<button type="button" class="btn ghost sm" id="poDeletedToggle">'+(showDeletedPurchases?'Hide':'Deleted purchases')+' ('+deletedPurchases.length+')</button>';
+      var html='<div style="display:flex;justify-content:flex-end;margin:0 0 8px">'+button+'</div>';
+      if(!showDeletedPurchases)return html;
+      if(!deletedPurchases.length)return html+'<div class="banner" style="margin-bottom:10px">Deleted purchases is empty.</div>';
+      var rows=deletedPurchases.map(function(item){return '<tr><td><input type="checkbox" class="poRestoreCheck" data-po="'+esc(item.poId)+'" title="Select deleted purchase"></td><td class="po-id">'+esc(item.poId)+'</td><td>'+esc(item.vendor||'—')+'</td><td>'+esc(item.billNo||'—')+'</td><td>'+esc(item.status||'—')+'</td><td>'+esc(item.lineCount)+'</td><td>'+esc(fmtDate(item.deletedAt))+'</td><td>'+esc(item.deletedBy||'—')+'</td></tr>';}).join('');
+      return html+'<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:#fff8f6"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px"><div><b>Deleted purchases</b><div class="muted">Recoverable records removed from the active Purchases list.</div></div><button type="button" class="btn sm" id="poRestoreSel" disabled>Restore selected</button></div><table class="po-ledger-table"><thead><tr><th>Select</th><th>PO</th><th>Vendor</th><th>Bill</th><th>Previous status</th><th>Items</th><th>Deleted</th><th>Deleted by</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+    }
     function selectedPoIds(){
       var ids=[]; Array.prototype.forEach.call(document.querySelectorAll('.poCheck:checked'),function(c){ ids.push(c.getAttribute('data-po')); }); return ids;
     }
@@ -1859,6 +1884,8 @@
       var c=el('poSelCount'); if(c) c.textContent=ids.length+' selected';
       var eb=el('poEditSel'); if(eb){ eb.disabled=ids.length!==1; eb.title=ids.length!==1?'Select exactly one PO to edit':''; }
     }
+    function selectedDeletedPoIds(){var ids=[];Array.prototype.forEach.call(document.querySelectorAll('.poRestoreCheck:checked'),function(c){ids.push(c.getAttribute('data-po'));});return ids;}
+    function updateDeletedBar(){var ids=selectedDeletedPoIds(),button=el('poRestoreSel');if(button){button.disabled=!ids.length;button.textContent=ids.length?'Restore selected ('+ids.length+')':'Restore selected';}}
     function poRow(p){
       var m=STATUS_META[p.status]||['adv',p.status];
       if(p.workflowState==='awaiting_purchase_approval')m=['adv','Approval awaited'];
@@ -1873,7 +1900,7 @@
       } else if(p.receivedAt){
         eta=esc(fmtDate(p.receivedAt));
       }
-      var chk = p.status!=='posted' ? '<input type="checkbox" class="poCheck" data-po="'+esc(p.id)+'" title="Select">' : '—';
+      var chk = (isOwnerUser()||p.status!=='posted') ? '<input type="checkbox" class="poCheck" data-po="'+esc(p.id)+'" title="Select">' : '—';
       var lineBg = p.line==='funky'?'#ede9fe':(p.line==='casuals'?'#dcfce7':'#fff');
       var lineSel='<select class="poLineSel" data-po="'+esc(p.id)+'" title="Product line — Funky or Casuals" style="font-size:11px;padding:2px 6px;border:1px solid var(--line);border-radius:7px;margin-right:8px;background:'+lineBg+'">'+
         '<option value=""'+(!p.line?' selected':'')+'>Unclassified</option>'+
@@ -1885,15 +1912,26 @@
         : '<span class="pill '+m[0]+'">'+esc(m[1])+'</span>';
       return '<tr class="porow" data-po="'+esc(p.id)+'"><td>'+chk+'</td><td class="po-id">'+esc(p.id)+'</td><td title="'+esc(p.vendor||'—')+'">'+esc(p.vendor||'—')+'</td><td title="'+esc(p.billNo||'—')+'">'+esc(p.billNo||'—')+'</td><td>'+esc(p.datePurchase?fmtDate(p.datePurchase):'—')+'</td><td>'+eta+'</td><td>'+n+'</td><td>'+lineSel+'</td><td>'+statusControl+'</td></tr>';
     }
-    // bulk edit / delete (delegated — the buttons live inside poListHost)
+    // Bulk actions and the Owner recycle bin (delegated — controls live inside poListHost).
     el('poListHost').addEventListener('click',function(e){
       var t=e.target;
-      if(t&&t.id==='poEditSel'){ var ids=selectedPoIds(); if(ids.length!==1){ alert('Select exactly one PO to edit.'); return; } var po=poIndex[ids[0]]; if(po) editPoFull(po); }
+      if(t&&t.id==='poDeletedToggle'){showDeletedPurchases=!showDeletedPurchases;renderPoList();}
+      else if(t&&t.id==='poRestoreSel'){
+        var restoreIds=selectedDeletedPoIds();if(!restoreIds.length)return;
+        if(!confirm('Restore '+restoreIds.length+' purchase(s) to the active Purchases list?'))return;
+        t.disabled=true;fetch('/api/procurement/deleted-purchases/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:restoreIds})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error||'Could not restore purchases.');loadPos();}).catch(function(error){t.disabled=false;alert(error.message);});
+      }
+      else if(t&&t.id==='poEditSel'){ var ids=selectedPoIds(); if(ids.length!==1){ alert('Select exactly one PO to edit.'); return; } var po=poIndex[ids[0]]; if(po&&['posted','posting_partial','cancelled'].indexOf(po.status)<0) editPoFull(po); else alert('This purchase is locked and cannot be edited.'); }
       else if(t&&t.id==='poDelSel'){
         var sel=selectedPoIds(); if(!sel.length) return;
-        if(!confirm('Cancel '+sel.length+' purchase(s)? Their invoices, lines, SKUs and audit history will be preserved.')) return;
-        Promise.all(sel.map(function(id){ return fetch('/api/procurement/pos/'+encodeURIComponent(id),{method:'DELETE'}).then(r=>r.json()); }))
-          .then(function(){ loadPos(); }).catch(function(err){ alert(err.message); loadPos(); });
+        if(isOwnerUser()){
+          if(!confirm('Move '+sel.length+' purchase(s) to Deleted purchases? They will disappear from this list, but the Owner can restore them later with all PO details intact.'))return;
+          t.disabled=true;fetch('/api/procurement/deleted-purchases/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:sel})}).then(readJson).then(function(d){if(!d.success)throw new Error(d.error||'Could not delete purchases.');openPoId=null;loadPos();}).catch(function(error){t.disabled=false;alert(error.message);});
+        }else{
+          if(!confirm('Cancel '+sel.length+' purchase(s)? Their invoices, lines, SKUs and audit history will be preserved.')) return;
+          Promise.all(sel.map(function(id){ return fetch('/api/procurement/pos/'+encodeURIComponent(id),{method:'DELETE'}).then(r=>r.json()); }))
+            .then(function(){ loadPos(); }).catch(function(err){ alert(err.message); loadPos(); });
+        }
       }
     });
 
@@ -2085,7 +2123,7 @@
       }
       var actionButtons = posted ? '' :
         '<button class="btn ghost sm" id="editPoBtn">Edit</button><button class="btn danger sm" id="delPoBtn">Cancel purchase</button>';
-      if(isOwnerUser()) actionButtons+='<button class="btn danger sm" id="hardDeletePoBtn">Delete permanently</button>';
+      if(isOwnerUser()) actionButtons+='<button class="btn danger sm" id="archivePoBtn">Move to Deleted purchases</button>';
       var actions=actionButtons?'<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">'+actionButtons+'</div>':'';
       var stMeta=STATUS_META[po.status]||['adv',po.status];
       if(po.workflowState==='awaiting_final_landed_cost')stMeta=['rec','Final landed cost awaiting Owner'];
@@ -2138,6 +2176,7 @@
           (isOwnerUser()?'<div class="po-cost-approval-actions"><button class="btn sm" id="approveFinalLandedBtn">Approve final landed costs</button><button class="btn ghost sm" id="confirmLandedBtn">Use all calculated costs &amp; approve</button></div>':'<span class="pill rec">Awaiting Owner</span>')+'</div>';
       }
       // One progressive line table: receipt, corrections, costing, images, barcode and Shopify stay together.
+      h+='<div style="display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin:10px 0 8px"><label style="flex:1;min-width:260px">Search within '+esc(po.id)+'<input id="poLineSearch" type="search" placeholder="Product name, SKU, amount, colour, size, quantity…" autocomplete="off" style="margin-top:4px"></label><span class="muted" id="poLineSearchCount">'+(po.lines||[]).length+' of '+(po.lines||[]).length+' product rows</span></div>';
       h+='<div class="po-unified-scroll"><table class="po-unified-table'+(costReviewMode?' cost-review-mode':'')+'"><thead><tr><th>'+(costReviewMode?'Image':'References')+'</th><th>Product name</th><th>Vendor code</th><th>Group</th><th>Category</th><th>Gender</th><th>Fit</th><th>Colour</th><th>SKU</th><th>CN size</th><th>India size</th><th>Ordered</th><th>Received</th><th>Purchase cost</th><th>Weight / pc</th><th>Total weight</th><th>Freight / pc</th><th>Logistics / pc</th><th>Selling price</th><th>Compare at</th><th>Calculated landed</th><th>Final landed (Owner)</th><th>Image status</th><th>Barcode · Shopify · activity</th></tr></thead><tbody>';
       (po.lines||[]).forEach(function(l,i){
         l.designId=l.designId||String(l.designCode||l.designName||('DESIGN-'+i)).toUpperCase();
@@ -2199,7 +2238,7 @@
         var postingMode=(po.workflow&&po.workflow.shopifyPosting&&po.workflow.shopifyPosting.postingMode)||po.postingMode||'';
         var sampleLink=po.workflow&&po.workflow.shopifyPosting&&(po.workflow.shopifyPosting.sampleLinks||[])[0];
         var auditText=l.editedBy?('Edited '+esc(String(l.editedAt||'').slice(0,10))+' · '+esc(l.editedBy)):'No correction';
-        h+='<tr>'+
+        h+='<tr class="po-product-row">'+
           '<td>'+photoCell+'</td>'+
           '<td>'+designNameCell+(costReviewMode?'':'<div style="margin-top:4px">'+cls+'</div>')+'</td><td class="mono">'+designCodeCell+'</td><td>'+groupCell+'</td><td>'+productCell+'</td><td>'+audienceCell+'</td><td>'+fitCell+'</td><td>'+colourCell+'</td><td class="mono">'+skuCell+'</td><td>'+chinaCell+'</td><td>'+sizeCell+'</td>'+
           '<td>'+esc(orderedQty)+'</td><td>'+receivedCell+'</td><td class="money">'+((posted||costReviewMode)?unit(l.perPcsYuan):edInput(l,'perPcsYuan',i,{type:'number',step:'0.01'}))+'</td>'+
@@ -2246,6 +2285,18 @@
       h+='</section></div>';
       h+='<div id="receiveHost"></div>';
       el('poDetailHost').innerHTML=h;
+      var poLineSearch=el('poLineSearch');
+      if(poLineSearch)poLineSearch.oninput=function(){
+        var query=normalizePurchaseSearch(poLineSearch.value),tokens=query.split(' ').filter(Boolean),visible=0;
+        var rows=el('poDetailHost').querySelectorAll('.po-product-row');
+        Array.prototype.forEach.call(rows,function(row){
+          var fieldValues=[];Array.prototype.forEach.call(row.querySelectorAll('input,select'),function(field){fieldValues.push(field.value||'');if(field.tagName==='SELECT'&&field.selectedIndex>=0)fieldValues.push(field.options[field.selectedIndex].text||'');});
+          var hay=normalizePurchaseSearch((row.innerText||row.textContent||'')+' '+fieldValues.join(' '));
+          var matches=!tokens.length||tokens.every(function(token){return hay.indexOf(token)>=0;});
+          row.style.display=matches?'':'none';if(matches)visible++;
+        });
+        var count=el('poLineSearchCount');if(count)count.textContent=visible+' of '+rows.length+' product rows';
+      };
       function decidePurchase(decision){
         var note='';
         if(decision==='changes_required'){
@@ -2447,16 +2498,14 @@
           }).catch(function(e){ alert(e.message); });
         };
       }
-      var hardDeletePoBtn=el('hardDeletePoBtn');
-      if(hardDeletePoBtn) hardDeletePoBtn.onclick=function(){
-        var typed=prompt('Permanently delete '+po.id+' from SANKI OS?\n\nThis cannot be undone. The PO and its attached purchase details will be erased. Shopify products, Shopify inventory and outside accounting records will NOT be deleted.\n\nType '+po.id+' to confirm:','');
-        if(typed===null)return;
-        if(String(typed).trim()!==po.id){alert('PO number did not match. Nothing was deleted.');return;}
-        hardDeletePoBtn.disabled=true;
-        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/permanent',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmPoId:po.id})}).then(readJson).then(function(d){
-          if(!d.success)throw new Error(d.error||'Could not permanently delete purchase.');
-          var deletedHost=el('poDetailHost');if(deletedHost)deletedHost.innerHTML='<div class="banner ok">'+esc(po.id)+' permanently deleted.</div>';openPoId=null;loadPos();
-        }).catch(function(error){hardDeletePoBtn.disabled=false;alert(error.message);});
+      var archivePoBtn=el('archivePoBtn');
+      if(archivePoBtn) archivePoBtn.onclick=function(){
+        if(!confirm('Move '+po.id+' to Deleted purchases? It will disappear from the active list, but the Owner can restore it later with all PO details intact.'))return;
+        archivePoBtn.disabled=true;
+        fetch('/api/procurement/deleted-purchases/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:[po.id]})}).then(readJson).then(function(d){
+          if(!d.success)throw new Error(d.error||'Could not delete purchase.');
+          var deletedHost=el('poDetailHost');if(deletedHost)deletedHost.innerHTML='<div class="banner ok">'+esc(po.id)+' moved to Deleted purchases. You can restore it from the top of this list.</div>';openPoId=null;loadPos();
+        }).catch(function(error){archivePoBtn.disabled=false;alert(error.message);});
       };
     }
 

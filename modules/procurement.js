@@ -214,6 +214,7 @@ function loadStore() {
   if (!s.settings) s.settings = { ...SEED.settings };
   else s.settings = { ...SEED.settings, ...s.settings };
   if (!s.pos)      s.pos = {};      // { [poId]: PO }
+  if (!s.deletedPurchases || typeof s.deletedPurchases !== 'object' || Array.isArray(s.deletedPurchases)) s.deletedPurchases = {};
   if (!s.combinedVendorInvoices) s.combinedVendorInvoices = {};
   if (!Array.isArray(s.purchaseNotifications)) s.purchaseNotifications = [];
   if (!s.seq)      s.seq = 0;       // internal PO counter
@@ -257,7 +258,8 @@ function loadStore() {
 }
 function reclaimRejectedPhotoStorage(s) {
   const protectedFiles=new Set(),add=url=>{const name=path.basename(String(url||''));if(name)protectedFiles.add(name);};
-  for(const po of Object.values(s.pos||{})){
+  const preservedPurchases = Object.values(s.pos||{}).concat(Object.values(s.deletedPurchases||{}).map(entry=>entry&&entry.po).filter(Boolean));
+  for(const po of preservedPurchases){
     for(const images of Object.values(po.aiImages||{}))for(const image of images||[])add(image&&image.url);
     for(const url of Object.values(po.backRefs||{}))add(url);
     for(const line of po.lines||[]){add(line&&line.photoUrl);add(line&&line.rawPhotoUrl);}
@@ -286,7 +288,7 @@ function saveStore(s) {
     if (equal(baseline[key], s[key])) continue;
     // Merge independent POs/settings after an await. A changed record itself
     // must be reloaded rather than overwriting a newer quantity or approval.
-    if (['pos','settings','combinedVendorInvoices'].includes(key)) {
+    if (['pos','settings','combinedVendorInvoices','deletedPurchases'].includes(key)) {
       next[key] = next[key] || {};
       for (const id of new Set([...Object.keys(baseline[key] || {}), ...Object.keys(s[key] || {})])) {
         const before = (baseline[key] || {})[id], after = (s[key] || {})[id];
@@ -1177,6 +1179,65 @@ function permanentlyDeletePo(store, id, actor, confirmation) {
   store.purchaseDeletionLog.push(audit);
   if (store.purchaseDeletionLog.length > 500) store.purchaseDeletionLog = store.purchaseDeletionLog.slice(-500);
   return audit;
+}
+function normalizePurchaseIds(ids) {
+  return Array.from(new Set((Array.isArray(ids) ? ids : []).map(id => String(id || '').trim()).filter(Boolean)));
+}
+function movePurchasesToDeleted(store, ids, actor) {
+  const poIds = normalizePurchaseIds(ids);
+  if (!poIds.length) throw Object.assign(new Error('Select at least one purchase.'), { status: 400 });
+  if (poIds.length > 100) throw Object.assign(new Error('Delete no more than 100 purchases at a time.'), { status: 400 });
+  const missing = poIds.filter(id => !store || !store.pos || !store.pos[id]);
+  if (missing.length) throw Object.assign(new Error('Purchase not found: ' + missing.join(', ')), { status: 404 });
+  store.deletedPurchases = store.deletedPurchases && typeof store.deletedPurchases === 'object' && !Array.isArray(store.deletedPurchases)
+    ? store.deletedPurchases : {};
+  const at = new Date().toISOString(), by = String(actor || 'owner');
+  const notifications = Array.isArray(store.purchaseNotifications) ? store.purchaseNotifications : [];
+  const moved = poIds.map(poId => {
+    const po = store.pos[poId];
+    const entry = {
+      po,
+      deletedAt: at,
+      deletedBy: by,
+      notifications: notifications.filter(item => String(item && item.poId || '') === poId)
+    };
+    store.deletedPurchases[poId] = entry;
+    delete store.pos[poId];
+    return { poId, vendor: String(po.vendor || ''), billNo: String(po.billNo || ''), status: String(po.status || ''), lineCount: Array.isArray(po.lines) ? po.lines.length : 0, deletedAt: at, deletedBy: by, recoverable: true };
+  });
+  store.purchaseNotifications = notifications.filter(item => !poIds.includes(String(item && item.poId || '')));
+  store.purchaseDeletionLog = Array.isArray(store.purchaseDeletionLog) ? store.purchaseDeletionLog : [];
+  store.purchaseDeletionLog.push(...moved);
+  if (store.purchaseDeletionLog.length > 500) store.purchaseDeletionLog = store.purchaseDeletionLog.slice(-500);
+  return moved;
+}
+function restoreDeletedPurchases(store, ids, actor) {
+  const poIds = normalizePurchaseIds(ids);
+  if (!poIds.length) throw Object.assign(new Error('Select at least one deleted purchase.'), { status: 400 });
+  const deleted = store && store.deletedPurchases && typeof store.deletedPurchases === 'object' ? store.deletedPurchases : {};
+  const missing = poIds.filter(id => !deleted[id] || !deleted[id].po);
+  if (missing.length) throw Object.assign(new Error('Deleted purchase not found: ' + missing.join(', ')), { status: 404 });
+  const conflicts = poIds.filter(id => store.pos && store.pos[id]);
+  if (conflicts.length) throw Object.assign(new Error('Cannot restore because an active purchase already uses: ' + conflicts.join(', ')), { status: 409 });
+  store.pos = store.pos && typeof store.pos === 'object' ? store.pos : {};
+  store.purchaseNotifications = Array.isArray(store.purchaseNotifications) ? store.purchaseNotifications : [];
+  const notificationIds = new Set(store.purchaseNotifications.map(item => String(item && item.id || '')));
+  const at = new Date().toISOString(), by = String(actor || 'owner');
+  const restored = poIds.map(poId => {
+    const entry = deleted[poId];
+    store.pos[poId] = entry.po;
+    for (const item of (Array.isArray(entry.notifications) ? entry.notifications : [])) {
+      const notificationId = String(item && item.id || '');
+      if (!notificationId || notificationIds.has(notificationId)) continue;
+      store.purchaseNotifications.push(item); notificationIds.add(notificationId);
+    }
+    delete deleted[poId];
+    return { poId, restoredAt: at, restoredBy: by, deletedAt: entry.deletedAt || '', deletedBy: entry.deletedBy || '' };
+  });
+  store.purchaseRestoreLog = Array.isArray(store.purchaseRestoreLog) ? store.purchaseRestoreLog : [];
+  store.purchaseRestoreLog.push(...restored);
+  if (store.purchaseRestoreLog.length > 500) store.purchaseRestoreLog = store.purchaseRestoreLog.slice(-500);
+  return restored;
 }
 function legacyWorkflowStage(po) {
   if (!po) return '';
@@ -2960,6 +3021,48 @@ router.post('/api/procurement/pos/:id/line', (req, res) => {
   po.sourceBatchId = ''; po.sourceBatchName = '';
   saveStore(s);
   res.json({ success: true, poId: po.id, line: po.line });
+});
+
+// ── Owner recycle bin: bulk delete + restore complete POs ────────
+router.get('/api/procurement/deleted-purchases', (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can view deleted purchases.' });
+  const s = loadStore();
+  const purchases = Object.entries(s.deletedPurchases || {}).map(([poId, entry]) => {
+    const po = entry && entry.po || {};
+    return {
+      poId,
+      vendor: String(po.vendor || ''),
+      billNo: String(po.billNo || ''),
+      status: String(po.status || ''),
+      datePurchase: String(po.datePurchase || ''),
+      lineCount: Array.isArray(po.lines) ? po.lines.length : 0,
+      deletedAt: String(entry && entry.deletedAt || ''),
+      deletedBy: String(entry && entry.deletedBy || '')
+    };
+  }).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  res.set('Cache-Control', 'no-store').json({ success: true, purchases });
+});
+router.post('/api/procurement/deleted-purchases/delete', (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can delete purchases.' });
+  const s = loadStore();
+  try {
+    const moved = movePurchasesToDeleted(s, (req.body || {}).ids, req.user && req.user.username);
+    saveStore(s);
+    res.json({ success: true, deleted: moved.map(item => item.poId), recoverable: true });
+  } catch (error) {
+    res.status(error.status || 400).json({ success: false, error: error.message || 'Could not delete purchases.' });
+  }
+});
+router.post('/api/procurement/deleted-purchases/restore', (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can restore purchases.' });
+  const s = loadStore();
+  try {
+    const restored = restoreDeletedPurchases(s, (req.body || {}).ids, req.user && req.user.username);
+    saveStore(s);
+    res.json({ success: true, restored: restored.map(item => item.poId) });
+  } catch (error) {
+    res.status(error.status || 400).json({ success: false, error: error.message || 'Could not restore purchases.' });
+  }
 });
 
 // ── Permanently delete only the SANKI purchase record (Owner) ────
@@ -4787,4 +4890,4 @@ router.get('/api/procurement/summary', (req, res) => {
   res.json({ success: true, totals, categories, vendors, generatedAt: new Date().toISOString() });
 });
 
-module.exports = { router, createDraftProduct, rejectGeneratedImage, imageCheckAccepted, genSeo, normalizeSeoStyle, canonicalSeoNaming, buildSku, rebuildLineSku, landedCost, parseSerial, nextSerial, canManagePurchases, canStartPaidPilot, canReviewPaidImage, parseLocalInvoiceText, duplicateBillPo, expandArticleWeights, retireAudienceModelImages, reconcileStudioKeysAfterLineEdit, permanentlyDeletePo };
+module.exports = { router, createDraftProduct, rejectGeneratedImage, imageCheckAccepted, genSeo, normalizeSeoStyle, canonicalSeoNaming, buildSku, rebuildLineSku, landedCost, parseSerial, nextSerial, canManagePurchases, canStartPaidPilot, canReviewPaidImage, parseLocalInvoiceText, duplicateBillPo, expandArticleWeights, retireAudienceModelImages, reconcileStudioKeysAfterLineEdit, permanentlyDeletePo, movePurchasesToDeleted, restoreDeletedPurchases };
