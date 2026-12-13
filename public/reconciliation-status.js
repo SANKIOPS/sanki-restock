@@ -48,15 +48,17 @@
   }
   function paytmRow(s){if(!s)return '';return '<div class="msg '+(s.code==='incomplete'?'err':'ok')+'"><b>'+esc(s.label)+'</b>'+(s.reasons||[]).map(function(r){return '<div>'+esc(r)+'</div>';}).join('')+(s.bankReasons||[]).map(function(r){return '<div class="muted">Bank link: '+esc(r)+'</div>';}).join('')+'</div>';}
   function bank(d){
-    var approval=d.finalizationApproval,pending=approval&&approval.status==='pending',conflicts=d.reconciliationConflicts||[],title,tone='';
+    var approval=d.finalizationApproval,pending=approval&&approval.status==='pending',queued=approval&&approval.status==='approved_queued',conflicts=d.reconciliationConflicts||[],title,tone='';
     if(conflicts.length){title='Review blocked — reconciliation conflicts';tone='err';}
     else if(d.statementSummary&&d.statementSummary.validated===false){title='Review blocked — statement totals are not validated';tone='err';}
     else if(d.unresolved){title='Review required — '+d.unresolved+' unresolved item(s)';tone='err';}
     else if(pending){title='Awaiting Owner approval';}
+    else if(queued){title='Owner approved — queued for automatic posting';tone='ok';}
     else if(!d.balanceResolved){title='Transactions reviewed — closing balance pending';tone='err';}
     else{title='Ready for final reconciliation approval';tone='ok';}
     var detail='Shared statement '+esc(d.draftId)+' · Ledger closing '+money(d.ledgerClosing)+' · Bank closing '+money(d.bankClosing)+' · Difference '+money(d.balanceDifference)+'. No status refresh changes balances.';
     if(pending)detail+='<div>Final reconciliation requested by '+esc(approval.requestedBy)+' on '+esc(when(approval.requestedAt))+'. Awaiting Owner approval; nothing has been posted by this request.</div>';
+    if(queued)detail+='<div>Approved by '+esc(approval.approvedBy||'Owner')+(approval.approvedAt?' on '+esc(when(approval.approvedAt)):'')+'. It will post automatically after every earlier cutoff has posted; no second Owner approval is required.</div>';
     if(approval&&approval.status==='rejected')detail+='<div>Previous request rejected: '+esc(approval.reason||approval.decisionReason||'Review the approval record.')+'</div>';
     return notice(title,detail,tone);
   }

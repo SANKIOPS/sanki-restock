@@ -91,20 +91,35 @@ for (const scope of [
     assert.ok(queuedEarlier.inlineView, 'the earlier unfinished period is included inline with the selected period');
     assert.equal(queuedEarlier.inlineView.rows.length, 0);
 
-    const outOfOrder = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    const queuedApproval = await invoke('POST', '/api/expenses/bank-statements/finalize', {
       body: { draftId: later.id, approveRequestId: second.body.approval.id, approveCurrentState: true }, user: owner
     });
-    assert.equal(outOfOrder.status, 409, JSON.stringify(outOfOrder.body));
-    assert.equal(outOfOrder.body.earlierDraftId, earlier.id);
-    assert.match(outOfOrder.body.error, /Final posting remains oldest-first/);
-    assert.deepEqual(read().bankStatements, {}, 'Owner cannot create a later balance anchor first');
+    assert.equal(queuedApproval.status, 202, JSON.stringify(queuedApproval.body));
+    assert.equal(queuedApproval.body.approvalQueued, true);
+    assert.equal(queuedApproval.body.earlierDraftId, earlier.id);
+    assert.equal(read().bankReconciliationApprovals[second.body.approval.id].status, 'approved_queued');
+    assert.deepEqual(read().bankStatements, {}, 'Owner approval must not create a later balance anchor first');
+
+    const queuedView = await invoke('GET', '/api/expenses/bank-statements', {
+      query: { nature: scope.nature, account: scope.account, draftId: later.id }, user: owner
+    });
+    assert.equal(queuedView.status, 200, JSON.stringify(queuedView.body));
+    assert.equal(queuedView.body.draft.workflowStatus, 'approved_queued');
+    assert.deepEqual(new Set(queuedView.body.draftOptions.map(item => item.status)), new Set(['waiting_approval', 'approved_queued']));
+    assert.equal(queuedView.body.autoFinalizeDraftId, '', 'queued posting waits until the older draft posts');
 
     const approveFirst = await invoke('POST', '/api/expenses/bank-statements/finalize', {
       body: { draftId: earlier.id, approveRequestId: first.body.approval.id, approveCurrentState: true }, user: owner
     });
     assert.equal(approveFirst.status, 200, JSON.stringify(approveFirst.body));
+    assert.equal(approveFirst.body.autoFinalizeDraftId, later.id);
+    const readyAfterReload = await invoke('GET', '/api/expenses/bank-statements', {
+      query: { nature: scope.nature, account: scope.account, draftId: later.id }, user: owner
+    });
+    assert.equal(readyAfterReload.status, 200, JSON.stringify(readyAfterReload.body));
+    assert.equal(readyAfterReload.body.autoFinalizeDraftId, later.id, 'a page reload resumes the already-approved queue without another approval');
     const approveSecond = await invoke('POST', '/api/expenses/bank-statements/finalize', {
-      body: { draftId: later.id, approveRequestId: second.body.approval.id, approveCurrentState: true }, user: owner
+      body: { draftId: later.id, postApprovedQueue: true }, user: owner
     });
     assert.equal(approveSecond.status, 200, JSON.stringify(approveSecond.body));
     const saved = read();
@@ -115,11 +130,34 @@ for (const scope of [
   });
 }
 
+test('automatic queued posting stops and returns to Owner approval when saved evidence changes', async () => {
+  const nature = 'SANKI', account = 'Axis Bank 3448', { earlier, later } = seed(nature, account), store = read();
+  delete store.bankReconciliationDrafts[earlier.id];
+  store.bankReconciliationApprovals.QUEUED = { id: 'QUEUED', draftId: later.id, nature, account,
+    from: later.summary.from, to: later.summary.to, status: 'approved_queued', requestedBy: reviewer.username,
+    requestedAt: '2098-01-02T12:00:00.000Z', approvedBy: owner.username,
+    approvedAt: '2098-01-02T13:00:00.000Z', bankAmountAuthorityFingerprint: 'evidence-that-no-longer-matches',
+    ownerPersonalTransferFingerprint: '', gokwikFingerprint: '' };
+  write(store);
+  const response = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    body: { draftId: later.id, postApprovedQueue: true }, user: owner
+  });
+  assert.equal(response.status, 409, JSON.stringify(response.body));
+  assert.equal(response.body.approvalRefreshRequired, true);
+  const saved = read();
+  assert.equal(saved.bankReconciliationApprovals.QUEUED.status, 'pending');
+  assert.ok(saved.bankReconciliationDrafts[later.id]);
+  assert.deepEqual(saved.bankStatements, {});
+});
+
 test('the ledger screen explains the non-blocking approval queue', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'expenses.html'), 'utf8');
   assert.match(html, /Waiting for Owner approval/);
-  assert.match(html, /does not block the next statement/);
-  assert.match(html, /Final posting remains oldest-first/);
+  assert.match(html, /Owner approved — queued/);
+  assert.match(html, /approval never blocks later review/i);
+  assert.match(html, /post automatically in oldest-first order/);
+  assert.match(html, /no second approval/i);
+  assert.match(html, /function postApprovedBankQueue/);
   assert.match(html, /Combined unfinished reconciliation/);
   assert.match(html, /one continuous table/);
   assert.match(html, /Nothing is discarded or reviewed twice/);
