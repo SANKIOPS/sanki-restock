@@ -1243,17 +1243,11 @@ function legacyWorkflowStage(po) {
   if (!po) return '';
   if (po.status === 'posted') return 'complete';
   if (po.status === 'posting_partial') return 'shopify_posting_interrupted';
-  if (po.status === 'received') {
-    const receivedLines = (po.lines || []).filter(line => num(line.qty) > 0);
-    const allReceivedLinesWeighed = po.origin === 'india' ||
-      (receivedLines.length > 0 && receivedLines.every(line => num(line.weightGrams) > 0));
-    const finalLandedCostMissing = receivedLines.some(line => !(num(line.finalLandedCost) > 0));
-    // Older purchases pre-date the v2 approval object. Derive their next real
-    // action from the saved line data so a fully weighed PO does not remain
-    // labelled only as "Received — weighed" while Owner COGS is outstanding.
-    if (allReceivedLinesWeighed && finalLandedCostMissing) return 'awaiting_final_landed_cost';
-    return 'received_awaiting_processing';
-  }
+  // A legacy received PO has no trustworthy approval record. Weight values in
+  // the lines prove only that data was entered; they do not prove that the
+  // purchase or weights were approved. Keep it at the first auditable action
+  // instead of inferring later approval stages from populated fields.
+  if (po.status === 'received') return 'received_awaiting_weight_submission';
   return 'awaiting_delivery';
 }
 function workflowStage(po) { return String(po && po.workflow && po.workflow.stage || legacyWorkflowStage(po)); }
@@ -2300,7 +2294,9 @@ router.post('/api/procurement/pos/:id/purchase-approval', (req, res) => {
     decidedBy: by,
     note
   };
-  po.workflow.stage = decision === 'approve' ? 'awaiting_delivery' : 'changes_required';
+  po.workflow.stage = decision === 'approve'
+    ? (po.status === 'received' ? 'received_awaiting_weight_submission' : 'awaiting_delivery')
+    : 'changes_required';
   po.workflow.activity.push({ type: decision === 'approve' ? 'purchase_approved' : 'purchase_changes_required', at, by, note });
   addPurchaseNotification(s, {
     roles: decision === 'approve' ? ['inventory', 'procurement'] : [], users: po.createdBy ? [po.createdBy] : [], poId: po.id,
@@ -2342,6 +2338,8 @@ router.post('/api/procurement/pos/:id/weight-submission', (req, res) => {
   const s = loadStore(), po = s.pos[req.params.id];
   if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
   if (po.status !== 'received') return res.status(409).json({ success: false, error: 'Mark the goods received first.' });
+  if (!po.workflow || !po.workflow.purchaseApproval || po.workflow.purchaseApproval.status !== 'approved')
+    return res.status(409).json({ success: false, error: 'Record purchase approval before submitting weights.' });
   const missing = (po.lines || []).filter(line => num(line.qty) > 0 && !(num(line.weightGrams) > 0));
   if (missing.length) return res.status(400).json({ success: false, error: 'Enter a positive total weight for every received article (' + missing.length + ' missing).' });
   po.workflow = po.workflow && typeof po.workflow === 'object' ? po.workflow : { version: 2, activity: [] };
@@ -2359,6 +2357,8 @@ router.post('/api/procurement/pos/:id/weight-approval', (req, res) => {
   if (!isAdminOrOwner(req)) return res.status(403).json({ success: false, error: 'Admin approval is required.' });
   const s = loadStore(), po = s.pos[req.params.id], body = req.body || {};
   if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
+  if (!po.workflow || !po.workflow.purchaseApproval || po.workflow.purchaseApproval.status !== 'approved')
+    return res.status(409).json({ success: false, error: 'Purchase approval is missing.' });
   const decision = String(body.decision || '').toLowerCase(), note = String(body.note || '').trim();
   if (!['approve', 'changes_required'].includes(decision)) return res.status(400).json({ success: false, error: 'Choose approve or changes required.' });
   if (decision === 'changes_required' && !note) return res.status(400).json({ success: false, error: 'Explain what must be corrected.' });
@@ -2378,7 +2378,9 @@ router.post('/api/procurement/pos/:id/final-landed-cost', (req, res) => {
   if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can confirm final landed cost.' });
   const s = loadStore(), po = s.pos[req.params.id], body = req.body || {};
   if (!po) return res.status(404).json({ success: false, error: 'PO not found.' });
-  if (po.workflow && po.workflow.weightApproval && po.workflow.weightApproval.status !== 'approved')
+  if (!po.workflow || !po.workflow.purchaseApproval || po.workflow.purchaseApproval.status !== 'approved')
+    return res.status(409).json({ success: false, error: 'Purchase approval is missing.' });
+  if (!po.workflow.weightApproval || po.workflow.weightApproval.status !== 'approved')
     return res.status(409).json({ success: false, error: 'Approve the submitted weights first.' });
   if (body.additionalLogisticsYuan != null) {
     const extra = Number(body.additionalLogisticsYuan);

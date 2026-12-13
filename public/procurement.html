@@ -185,6 +185,7 @@
     .po-stage-strip{display:flex;gap:4px;overflow-x:auto;padding:7px 9px;border-bottom:1px solid var(--line);background:#f7fbf9}
     .po-stage-step{display:flex;align-items:center;gap:5px;min-width:max-content;padding:4px 8px;border-radius:999px;background:#eef2f0;color:#68766f;font-size:10px;font-weight:700}
     .po-stage-step.done{background:#dcfce7;color:#166534}.po-stage-step.current{background:#d1fae5;color:#065f46;box-shadow:inset 0 0 0 1px #34d399}
+    .po-stage-step.missing{background:#fff7d6;color:#7c4a03;box-shadow:inset 0 0 0 1px #fbbf24}.po-stage-step.locked{background:#f1f3f2;color:#7b8580}
     .po-level-fields{display:flex;gap:7px;align-items:end;flex-wrap:wrap;padding:8px 9px;border-bottom:1px solid var(--line);background:#fffdf6}
     .po-level-fields .fld{min-width:130px;max-width:190px}.po-level-fields .fld label{font-size:9px}.po-level-fields .fld input{height:30px;padding:4px 7px;font-size:11px}
     .po-unified-scroll{overflow-x:auto;max-width:100%}
@@ -216,6 +217,7 @@
     .po-unified-table.cost-review-mode th:nth-child(24),.po-unified-table.cost-review-mode td:nth-child(24){display:none}
     .po-unified-table.cost-review-mode .totalrow{display:none}
     .po-difference-panel{border:1px solid #f59e0b;background:#fffbeb}
+    .po-difference-panel.reviewed{border-color:#b7d8c8;background:#f7fbf9}.po-difference-panel.reviewed>summary{color:#315f4e}
     .po-difference-panel>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding:7px 9px;color:#92400e;font-size:11px;font-weight:800;list-style:none}
     .po-difference-panel>summary::-webkit-details-marker{display:none}.po-difference-panel>summary:before{content:'▸';font-size:13px}.po-difference-panel[open]>summary:before{content:'▾'}
     .po-difference-scroll{max-height:260px;overflow:auto;border-top:1px solid #fde68a}
@@ -1890,6 +1892,7 @@
       var m=STATUS_META[p.status]||['adv',p.status];
       if(p.workflowState==='awaiting_purchase_approval')m=['adv','Approval awaited'];
       else if(p.workflowState==='changes_required')m=['adv','Changes required'];
+      else if(p.workflowState==='received_awaiting_weight_submission')m=['rec','Weights must be submitted'];
       else if(p.workflowState==='awaiting_weight_approval')m=['rec','Weight approval awaited'];
       else if(p.workflowState==='awaiting_final_landed_cost')m=['rec','Final landed cost awaiting Owner'];
       var n=(p.lines||[]).length;
@@ -2016,7 +2019,10 @@
       });
       if(!entries.length)return '';
       var rows=entries.map(function(entry){var line=entry.line,image=line.photoUrl?'<img class="thumb" src="'+esc(line.photoUrl)+'" alt="'+esc(line.designName||line.sku||'Product')+'" title="Click to zoom">':'<span class="muted">—</span>';var audit=(line.editedBy?esc(line.editedBy):'—')+(line.editedAt?'<div class="muted">'+esc(String(line.editedAt).slice(0,10))+'</div>':'');return '<tr><td>'+image+'</td><td><b>'+esc(line.designName||'Line '+(entry.index+1))+'</b><div class="mono muted">'+esc(line.sku||line.designCode||'—')+'</div></td><td>'+esc(entry.label)+'</td><td>'+esc(diffValue(po,entry.key,entry.before))+'</td><td>'+esc(diffValue(po,entry.key,entry.after))+'</td><td><b>'+esc(diffDelta(po,entry.key,entry.before,entry.after))+'</b></td><td>'+audit+'</td></tr>';}).join('');
-      return '<details class="po-difference-panel" open><summary><span>⚠ Arrival differences</span><span>'+Object.keys(affected).length+' affected line(s) · '+entries.length+' recorded change(s)</span></summary><div class="po-difference-scroll"><table class="po-difference-table"><thead><tr><th>Image</th><th>Product / SKU</th><th>Changed field</th><th>Ordered / desired</th><th>Actually received</th><th>Difference</th><th>Updated by</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+      var review=po.workflow&&po.workflow.finalLandedCost;
+      var reviewed=!!(review&&review.status==='confirmed');
+      var reviewedBy=reviewed?('Reviewed'+(review.confirmedBy?' by '+esc(review.confirmedBy):'')+(review.confirmedAt?' · '+esc(fmtDate(review.confirmedAt)) : '')):'Review required';
+      return '<details class="po-difference-panel'+(reviewed?' reviewed':'')+'"'+(reviewed?'':' open')+'><summary><span>⚠ Arrival differences</span><span>'+Object.keys(affected).length+' products changed · '+entries.length+' changes · '+reviewedBy+' · View details</span></summary><div class="po-difference-scroll"><table class="po-difference-table"><thead><tr><th>Image</th><th>Product / SKU</th><th>Changed field</th><th>Ordered / desired</th><th>Actually received</th><th>Difference</th><th>Updated by</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
     }
     function postingResultPanel(po){
       if(po.status!=='posting_partial') return '';
@@ -2146,11 +2152,29 @@
       if(po.status==='posted'&&isOwnerUser()) h+='<details class="po-fold" id="shopifyRecoveryFold"><summary>Recover deleted Shopify drafts <span class="po-fold-summary">Check saved listings and recreate only missing products</span></summary><div class="po-fold-body"><label>Inventory on recreated variants <select id="shopifyRecoveryInventory"><option value="zero">Zero — check current stock before setting inventory</option><option value="received">Restore saved received quantities from this PO</option></select></label> <label>Missing selling prices <select id="shopifyRecoveryPrices"><option value="saved">Require saved prices</option><option value="calculated">Use calculated MRP when no saved price remains</option><option value="zero">Use ₹0 on drafts when no saved price remains</option></select></label> <label><input type="checkbox" id="shopifyRecoveryRestocks"> Include deleted restock variants using saved PO quantities</label> <button type="button" class="btn ghost" id="previewShopifyRecoveryBtn">Check recovery availability</button> <button type="button" class="btn ghost" id="recoveryProgressBtn">Check recovery progress</button><div id="shopifyRecoveryPreview" style="margin-top:10px">This check does not write to Shopify. Existing stock and zero-quantity lines are preserved. Select the option to recover deleted restock variants too.</div></div></details>';
       var stageOrder=['awaiting_purchase_approval','awaiting_delivery','received_awaiting_weight_submission','awaiting_weight_approval','awaiting_final_landed_cost','awaiting_image_references','awaiting_image_creation','image_creation_in_progress','images_ready_for_review','awaiting_image_approval','ready_for_shopify','complete'];
       var currentStage=po.workflowState||'',stageIndex=stageOrder.indexOf(currentStage);if(stageIndex<0)stageIndex=po.status==='posted'?stageOrder.length-1:(po.status==='received'?2:1);
-      var stageGroups=[['Purchase',0],['Receive',2],['Cost',4],['Images',5],['Barcode',9],['Shopify',10]];
-      var stageStrip=stageGroups.map(function(step){var cls=stageIndex>step[1]?' done':stageIndex===step[1]?' current':'';return '<span class="po-stage-step'+cls+'">'+(cls.indexOf('done')>=0?'✓':'•')+' '+step[0]+'</span>';}).join('');
+      var purchaseApproval=po.workflow&&po.workflow.purchaseApproval;
+      var weightApproval=po.workflow&&po.workflow.weightApproval;
+      var landedApproval=po.workflow&&po.workflow.finalLandedCost;
+      function workflowChip(label,state,title){var icon=state==='done'?'✓':state==='current'?'•':state==='missing'?'!':'○';return '<span class="po-stage-step '+state+'"'+(title?' title="'+esc(title)+'"':'')+'>'+icon+' '+label+'</span>';}
+      var stageStrip='';
+      if(purchaseApproval&&purchaseApproval.status==='approved')stageStrip+=workflowChip('Purchase approved','done','Approved by '+(purchaseApproval.decidedBy||'Admin/Owner'));
+      else if(purchaseApproval&&purchaseApproval.status==='pending')stageStrip+=workflowChip('Purchase approval pending','current','Submitted by '+(purchaseApproval.submittedBy||'Purchases'));
+      else if(purchaseApproval&&purchaseApproval.status==='changes_required')stageStrip+=workflowChip('Purchase changes required','current',purchaseApproval.note||'Corrections requested');
+      else stageStrip+=workflowChip('Purchase approval not recorded','missing','This PO cannot advance until Admin or Owner records approval.');
+      stageStrip+=workflowChip(po.status==='received'||po.status==='posted'?'Goods received':'Awaiting goods',po.status==='received'||po.status==='posted'?'done':currentStage==='awaiting_delivery'?'current':'locked',po.receivedBy?('Received by '+po.receivedBy):'');
+      if(weightApproval&&weightApproval.status==='approved')stageStrip+=workflowChip('Weights approved','done','Approved by '+(weightApproval.decidedBy||'Admin/Owner'));
+      else if(weightApproval&&weightApproval.status==='pending')stageStrip+=workflowChip('Weight approval pending','current','Submitted by '+(weightApproval.submittedBy||'Purchases'));
+      else if(weightApproval&&weightApproval.status==='changes_required')stageStrip+=workflowChip('Weight changes required','current',weightApproval.note||'Corrections requested');
+      else stageStrip+=workflowChip('Submit weights',currentStage==='received_awaiting_weight_submission'?'current':'locked','Weight entry must be submitted, then approved.');
+      if(landedApproval&&landedApproval.status==='confirmed')stageStrip+=workflowChip('Landed cost approved','done','Approved by '+(landedApproval.confirmedBy||'Owner'));
+      else stageStrip+=workflowChip('Landed cost '+(currentStage==='awaiting_final_landed_cost'?'awaiting Owner':'locked'),currentStage==='awaiting_final_landed_cost'?'current':'locked','Available only after weight approval.');
+      stageStrip+=workflowChip('Images',stageIndex>9?'done':stageIndex>=5&&stageIndex<=9?'current':'locked','Image creation and approval');
+      stageStrip+=workflowChip('Barcode',stageIndex>=10?'done':stageIndex===9?'current':'locked','Barcode stage');
+      stageStrip+=workflowChip('Shopify',currentStage==='complete'?'done':stageIndex===10?'current':'locked','Final posting stage');
       h+='<section class="po-workspace" style="margin-top:10px"><div class="po-workspace-head"><div><h2>Complete purchase workflow</h2><span class="muted">'+(po.lines||[]).length+' product rows · fields unlock as this PO progresses</span></div><div class="po-workspace-actions">'+
         (!posted&&me.canManage?'<a class="btn ghost sm" target="_blank" rel="noopener" href="/purchase-image-review.html?poId='+encodeURIComponent(po.id)+'">Review &amp; create images</a>':'')+
         '<span class="pill '+stMeta[0]+'">'+esc(stMeta[1])+'</span></div></div><div class="po-stage-strip">'+stageStrip+'</div>';
+      if((po.status==='received'||po.status==='advance')&&!purchaseApproval)h+='<div class="banner warn" style="margin:8px 9px"><b>Purchase approval is not recorded.</b> Later approvals are locked until Admin or Owner records this step.'+(isAdminOrOwnerUser()?'<div style="margin-top:7px"><button class="btn sm" id="approvePurchaseBtn">Record purchase approval</button></div>':'')+'</div>';
       // rates + date-of-receive carried from the advance purchase — editable here before final calc
       if(!posted){
         h+='<div class="po-level-fields">'+

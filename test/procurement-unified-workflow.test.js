@@ -19,7 +19,8 @@ test('clicked purchase expands inline into one progressive workflow table',()=>{
 test('final landed cost status is explicit and opens the owner cost column',()=>{
   const html=fs.readFileSync(path.join(__dirname,'..','public','procurement.html'),'utf8');
   const source=fs.readFileSync(path.join(__dirname,'..','modules','procurement.js'),'utf8');
-  assert.match(source,/allReceivedLinesWeighed && finalLandedCostMissing/);
+  assert.match(source,/if \(po\.status === 'received'\) return 'received_awaiting_weight_submission'/);
+  assert.doesNotMatch(source,/allReceivedLinesWeighed && finalLandedCostMissing/);
   assert.match(html,/Final landed cost awaiting Owner/);
   assert.match(html,/class="pill '\+m\[0\]\+' poStatusJump"/);
   assert.match(html,/openPo\(button\.getAttribute\('data-po'\),'final-landed'\)/);
@@ -32,6 +33,8 @@ test('final landed cost status is explicit and opens the owner cost column',()=>
   assert.match(html,/title="Click to zoom"/);
   assert.match(html,/copyAutomatic:false/);
   assert.match(source,/Only the Owner can confirm final landed cost/);
+  assert.match(source,/Record purchase approval before submitting weights/);
+  assert.match(source,/Purchase approval is missing/);
 });
 
 test('Casuals and Funky have separate image defaults and women uppers stay tucked',()=>{
@@ -58,4 +61,16 @@ test('Admin and Owner receive a separate ordered-versus-received difference repo
   assert.match(html,/Actually received/);
   assert.match(html,/Line amount/);
   assert.match(html,/if\(isAdminOrOwnerUser\(\)\)h\+=poDifferenceReport\(po\)/);
+  assert.match(html,/reviewed\?'':' open'/);
+  assert.match(html,/products changed ·/);
+  assert.match(html,/Review required/);
+});
+
+test('approval strip exposes missing legacy approvals instead of inferring completed stages',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'..','public','procurement.html'),'utf8');
+  assert.match(html,/Purchase approval not recorded/);
+  assert.match(html,/Weight approval pending/);
+  assert.match(html,/Landed cost .*locked/);
+  assert.match(html,/Record purchase approval/);
+  assert.match(html,/Later approvals are locked/);
 });
