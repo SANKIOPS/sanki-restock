@@ -2083,8 +2083,10 @@
         var ov=(daysUntil(po.expectedReceiveDate)||0)<0;
         etaHdr='<div class="muted" style="font-size:12px;margin-top:2px">Expected arrival: <b>'+esc(fmtDate(po.expectedReceiveDate))+'</b> <span style="color:'+(ov?'var(--err)':'var(--emerald-d)')+';font-weight:600">('+esc(etaLabel(po.expectedReceiveDate))+')</span>'+(po.leadTimeDays!=null?(' · lead time '+esc(po.leadTimeDays)+' days'):'')+'</div>';
       }
-      var actions = posted ? '' :
-        '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="editPoBtn">Edit</button><button class="btn danger sm" id="delPoBtn">Cancel purchase</button></div>';
+      var actionButtons = posted ? '' :
+        '<button class="btn ghost sm" id="editPoBtn">Edit</button><button class="btn danger sm" id="delPoBtn">Cancel purchase</button>';
+      if(isOwnerUser()) actionButtons+='<button class="btn danger sm" id="hardDeletePoBtn">Delete permanently</button>';
+      var actions=actionButtons?'<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">'+actionButtons+'</div>':'';
       var stMeta=STATUS_META[po.status]||['adv',po.status];
       if(po.workflowState==='awaiting_final_landed_cost')stMeta=['rec','Final landed cost awaiting Owner'];
       var h='<div class="po-sticky"><div><b>'+esc(po.id)+'</b> <span class="muted">· Vendor: '+esc(po.vendor||'—')+(po.billNo?(' · bill '+esc(po.billNo)):'')+'</span></div>'+
@@ -2445,6 +2447,17 @@
           }).catch(function(e){ alert(e.message); });
         };
       }
+      var hardDeletePoBtn=el('hardDeletePoBtn');
+      if(hardDeletePoBtn) hardDeletePoBtn.onclick=function(){
+        var typed=prompt('Permanently delete '+po.id+' from SANKI OS?\n\nThis cannot be undone. The PO and its attached purchase details will be erased. Shopify products, Shopify inventory and outside accounting records will NOT be deleted.\n\nType '+po.id+' to confirm:','');
+        if(typed===null)return;
+        if(String(typed).trim()!==po.id){alert('PO number did not match. Nothing was deleted.');return;}
+        hardDeletePoBtn.disabled=true;
+        fetch('/api/procurement/pos/'+encodeURIComponent(po.id)+'/permanent',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmPoId:po.id})}).then(readJson).then(function(d){
+          if(!d.success)throw new Error(d.error||'Could not permanently delete purchase.');
+          var deletedHost=el('poDetailHost');if(deletedHost)deletedHost.innerHTML='<div class="banner ok">'+esc(po.id)+' permanently deleted.</div>';openPoId=null;loadPos();
+        }).catch(function(error){hardDeletePoBtn.disabled=false;alert(error.message);});
+      };
     }
 
     function collectWeights(){

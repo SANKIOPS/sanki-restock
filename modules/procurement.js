@@ -1159,6 +1159,25 @@ function addPurchaseNotification(store, data) {
   if (store.purchaseNotifications.length > 500) store.purchaseNotifications = store.purchaseNotifications.slice(-500);
 }
 function isLockedPo(po) { return po.status === 'posted' || po.status === 'posting_partial' || po.status === 'cancelled'; }
+function permanentlyDeletePo(store, id, actor, confirmation) {
+  const poId = String(id || '').trim();
+  const po = store && store.pos && store.pos[poId];
+  if (!po) throw Object.assign(new Error('PO not found'), { status: 404 });
+  if (String(confirmation || '').trim() !== poId)
+    throw Object.assign(new Error('Type the exact PO number to confirm permanent deletion.'), { status: 400 });
+  const audit = {
+    poId, vendor: String(po.vendor || ''), billNo: String(po.billNo || ''),
+    status: String(po.status || ''), lineCount: Array.isArray(po.lines) ? po.lines.length : 0,
+    deletedAt: new Date().toISOString(), deletedBy: String(actor || 'owner')
+  };
+  delete store.pos[poId];
+  if (Array.isArray(store.purchaseNotifications))
+    store.purchaseNotifications = store.purchaseNotifications.filter(item => String(item && item.poId || '') !== poId);
+  store.purchaseDeletionLog = Array.isArray(store.purchaseDeletionLog) ? store.purchaseDeletionLog : [];
+  store.purchaseDeletionLog.push(audit);
+  if (store.purchaseDeletionLog.length > 500) store.purchaseDeletionLog = store.purchaseDeletionLog.slice(-500);
+  return audit;
+}
 function legacyWorkflowStage(po) {
   if (!po) return '';
   if (po.status === 'posted') return 'complete';
@@ -2941,6 +2960,19 @@ router.post('/api/procurement/pos/:id/line', (req, res) => {
   po.sourceBatchId = ''; po.sourceBatchName = '';
   saveStore(s);
   res.json({ success: true, poId: po.id, line: po.line });
+});
+
+// ── Permanently delete only the SANKI purchase record (Owner) ────
+router.delete('/api/procurement/pos/:id/permanent', (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can permanently delete a purchase.' });
+  const s = loadStore();
+  try {
+    const audit = permanentlyDeletePo(s, req.params.id, req.user && req.user.username, req.body && req.body.confirmPoId);
+    saveStore(s);
+    res.json({ success: true, deleted: audit.poId, permanent: true });
+  } catch (error) {
+    res.status(error.status || 400).json({ success: false, error: error.message || 'Could not permanently delete purchase.' });
+  }
 });
 
 // ── Cancel a PO without deleting its data ────────────────────────
@@ -4755,4 +4787,4 @@ router.get('/api/procurement/summary', (req, res) => {
   res.json({ success: true, totals, categories, vendors, generatedAt: new Date().toISOString() });
 });
 
-module.exports = { router, createDraftProduct, rejectGeneratedImage, imageCheckAccepted, genSeo, normalizeSeoStyle, canonicalSeoNaming, buildSku, rebuildLineSku, landedCost, parseSerial, nextSerial, canManagePurchases, canStartPaidPilot, canReviewPaidImage, parseLocalInvoiceText, duplicateBillPo, expandArticleWeights, retireAudienceModelImages, reconcileStudioKeysAfterLineEdit };
+module.exports = { router, createDraftProduct, rejectGeneratedImage, imageCheckAccepted, genSeo, normalizeSeoStyle, canonicalSeoNaming, buildSku, rebuildLineSku, landedCost, parseSerial, nextSerial, canManagePurchases, canStartPaidPilot, canReviewPaidImage, parseLocalInvoiceText, duplicateBillPo, expandArticleWeights, retireAudienceModelImages, reconcileStudioKeysAfterLineEdit, permanentlyDeletePo };
