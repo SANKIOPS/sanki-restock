@@ -89,6 +89,24 @@ test('the next unfinished period shows protected continuity without implying Own
   assert.match(table.innerHTML, /No balancing entry was created/);
 });
 
+test('an uncovered strict statement period shows the source gap and never offers a balancing entry', () => {
+  const conflict = { type: 'unfinished_statement_opening_gap', cutoffDate: '2026-12-08',
+    statementFrom: '2026-12-11', previousClosing: 193751.45, statementOpening: 272427.12,
+    difference: 78675.67,
+    message: 'Bank movement after 2026-12-08 and before 2026-12-11 is not covered.' };
+  const table = harness().render(view({ statementSummary: { from: '2026-12-11', to: '2026-12-11' },
+    openingSource: 'previous_reconciliation', openingAnchorSource: 'unfinished_statement',
+    openingBaselineDate: '2026-12-08', provisionalStatementAnchor: true,
+    currentOpening: 193751.45, proposedOpening: 193751.45, postedPeriodNet: -28740,
+    ledgerClosing: 165011.45, bankClosing: 243687.12, balanceDifference: 78675.67,
+    balanceResolved: false, reconciliationConflicts: [conflict], unresolved: 1 }));
+  assert.match(table.innerHTML, /Statement period missing from this reconciliation/);
+  assert.match(table.innerHTML, /Bank movement after 2026-12-08 and before 2026-12-11 is not covered/);
+  assert.match(table.innerHTML, /earlier reviewed closing remains the accounting anchor/i);
+  assert.match(table.innerHTML, /Upload the missing bank-statement period; no balancing entry will be created/);
+  assert.doesNotMatch(table.innerHTML, /Continuous unfinished statement verified|onclick="resolveBankBalance/);
+});
+
 test('balance dates, carried movement details and conflict evidence are escaped as text', () => {
   const attack = '<img src=x onerror="alert(1)">';
   const table = harness().render(view({ statementSummary: { from: attack, to: attack }, accountingFrom: attack,

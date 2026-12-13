@@ -99,7 +99,7 @@ function buildHotel(sources,{entity,from,to,accounts=[]}){
     accounts:accounts.filter(row=>hotel.isHotelAccount(row.name)),transactions:require('./report-expense-entries').enrichMany(s,transactions).sort((a,b)=>b.date.localeCompare(a.date)),transfers,
     personalUse:require('./report-expense-entries').enrichMany(s,personalUse), fundsIntroduced, hotelInternalTransfers, unclassified0992Movements,
     otherMovements:[],paidFrom:Object.entries(usage).map(([account,amount])=>({account,amount})),
-    obligations:{loans:[],security:[],securityKnown:true,loanTotal:0,securityTotal:0},
+    obligations:{loans:[],security:[],tenantLiabilities:[],tenantPassThroughs:[],securityKnown:true,loanTotal:0,securityTotal:0,tenantLiabilityTotal:0,tenantPassThroughTotal:0},
     warnings:[...new Set(warnings)],
     note:'ICICI Bank 0992 remains a PERSONAL bank account. This report is a separate management view only: it does not change entities, bank evidence, reconciliation links, amounts or dates.'
   };
@@ -174,13 +174,25 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
   const pendingEntityTransfers=pendingTransfers.filter(r=>[nature(r.fromNature||r.nature),nature(r.toNature||r.nature)].includes(entity));
   if(pendingEntityTransfers.length)warnings.push(pendingEntityTransfers.length+' transfer(s) from an unfinished bank reconciliation were excluded until finalization.');
   const loanRows=loans.catalog(s,to).filter(match).map(r=>({id:r.id,description:r.source,account:r.account,borrowed:r.borrowed,repaid:r.repaid,outstanding:r.outstanding,interestPaid:r.interestPaid}));
-  const security=[];
+  const security=[],tenantLiabilities=[],tenantPassThroughs=[];
   if(entity==='SAMAST'){
     const r=s.rentals||{};
     for(const t of list(r.tenancies)){
       const opening=t.securityOpeningDate&&t.securityOpeningDate<=to?Number(t.securityOpening)||0:0;
       const depositRows=list(r.deposits).filter(x=>active(x)&&x.tenancyId===t.id&&x.date<=to),allocationRows=list(r.allocations).filter(x=>active(x)&&x.tenancyId===t.id&&x.kind==='security'&&x.date<=to),deposits=depositRows.reduce((n,x)=>n+Number(x.amount||0),0),used=allocationRows.reduce((n,x)=>n+Number(x.amount||0),0);
       const amount=money(opening+deposits-used);if(amount)security.push({id:t.id,description:t.tenant||t.name||t.unit||t.id,amount,evidence:[...(opening?[{date:t.securityOpeningDate,amount:opening,reference:'Opening security'}]:[]),...depositRows.map(x=>({date:x.date,amount:x.amount,reference:x.payer||x.reason||x.id})),...allocationRows.map(x=>({date:x.date,amount:-Number(x.amount||0),reference:'Applied to rent · '+(x.reason||x.id)}))]});
+    }
+    for(const liability of list(r.liabilities).filter(active)){
+      const recognitionDate=liability.receivedDate||liability.receivedBefore||'';
+      if(recognitionDate&&recognitionDate>to)continue;
+      const received=Number(liability.receivedAmount||0),settlements=list(liability.settlements).filter(active).filter(item=>!item.date||item.date<=to),returned=settlements.reduce((sum,item)=>sum+Number(item.amount||0),0),outstanding=money(Math.max(0,received-returned));
+      tenantLiabilities.push({id:liability.id,description:liability.label||liability.tenant||liability.id,kind:liability.kind||'refundable_tenant_money',received:money(received),returned:money(returned),outstanding,evidenceStatus:liability.sourceEvidenceStatus||'',evidenceNote:liability.sourceEvidenceNote||'',settlements:settlements.map(item=>({date:item.date,amount:item.amount,reference:item.reference||item.expenseId||item.id,account:item.account||''}))});
+    }
+    for(const settlement of list(r.passThroughSettlements).filter(active)){
+      const collection=settlement.collection||{},payment=settlement.payment||{};
+      if(collection.date&&collection.date>to&&payment.date&&payment.date>to)continue;
+      const collected=collection.date&&collection.date<=to?Number(settlement.amount||0):0,paid=payment.date&&payment.date<=to?Number(settlement.amount||0):0,outstanding=money(collected-paid);
+      tenantPassThroughs.push({id:settlement.id,description:(settlement.tenant||settlement.tenancyId||'Tenant')+' · '+(settlement.kind||'pass-through')+' · '+(settlement.period||''),collected:money(collected),paid:money(paid),outstanding,collection,payment});
     }
     if(!s.rentals)warnings.push('Rental security register is unavailable; security owed is not assumed to be zero.');
   }
@@ -189,7 +201,7 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
   for(const feed of sources.feeds||[])if(feed.required&&feed.status!=='ready')warnings.push(feed.name+' is '+feed.status+'. Report may be incomplete.');
   if(reviewCosts.length)result=null;
   const transactions=require('./report-expense-entries').enrichMany(s,rows).sort((a,b)=>b.date.localeCompare(a.date));
-  const response={success:true,entity,from,to,basis,resultLabel,otherMovements,...(unitEconomics?{unitEconomics}:{}),...(samastProfit?{samastProfit}:{}),totals:{income:income==null?null:money(income),expenses:money(expenses),costOfSales:money(cogs),result:result==null?null:money(result)},accounts,transactions,transfers,paidFrom:Object.entries(usage).map(([account,amount])=>({account,amount})),obligations:{loans:loanRows,security,securityKnown:entity!=='SAMAST'||!!s.rentals,loanTotal:money(loanRows.reduce((n,r)=>n+r.outstanding,0)),securityTotal:money(security.reduce((n,r)=>n+r.amount,0))},warnings:[...new Set(warnings)],note:'Account balances cover all money held in those accounts, including borrowed money and deposits. Shared bank money is not allocated to an entity by this report. Personal spending by paying account does not prove that rental income funded it. Transfers are shown once and are not additional expenses. No automatic debts are created.'};
+  const response={success:true,entity,from,to,basis,resultLabel,otherMovements,...(unitEconomics?{unitEconomics}:{}),...(samastProfit?{samastProfit}:{}),totals:{income:income==null?null:money(income),expenses:money(expenses),costOfSales:money(cogs),result:result==null?null:money(result)},accounts,transactions,transfers,paidFrom:Object.entries(usage).map(([account,amount])=>({account,amount})),obligations:{loans:loanRows,security,tenantLiabilities,tenantPassThroughs,securityKnown:entity!=='SAMAST'||!!s.rentals,loanTotal:money(loanRows.reduce((n,r)=>n+r.outstanding,0)),securityTotal:money(security.reduce((n,r)=>n+r.amount,0)),tenantLiabilityTotal:money(tenantLiabilities.reduce((n,r)=>n+r.outstanding,0)),tenantPassThroughTotal:money(tenantPassThroughs.reduce((n,r)=>n+r.outstanding,0))},warnings:[...new Set(warnings)],note:'Account balances cover all money held in those accounts, including borrowed money and deposits. Shared bank money is not allocated to an entity by this report. Personal spending by paying account does not prove that rental income funded it. Transfers are shown once and are not additional expenses. No automatic debts are created.'};
   if(entity==='PERSONAL'){
     const loanAccountChecks=Object.fromEntries(accounts.map(row=>[row.name,{matched:row.reconciled===true&&row.balance!=null,reconciledThrough:row.reconciledThrough||'',closingBalance:row.balance,warnings:row.warnings||[]} ]));
     response.personal=require('./personal-accounting-report').build(s,{from,to,viewer,spendingRows:transactions,monthSpendingRows:personalMonthSpendingRows||transactions,accounts,transfers,allTransfers,loanAccountChecks,sharedAccountPositions,accountOwners});

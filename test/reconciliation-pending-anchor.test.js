@@ -52,6 +52,22 @@ test('7883 uses exact validated IndusInd running-balance continuity across a no-
   });
 });
 
+test('7883 keeps the latest reviewed close and reports the exact uncovered statement gap', () => {
+  const earlier = draft('BRD-1796815903995', '2026-12-08', '2026-12-08', 10746.45, 193751.45);
+  const current = draft('BRD-1797090567448', '2026-12-11', '2026-12-11', 272427.12, 243687.12);
+  earlier.summary.format = current.summary.format = 'IndusInd Privilege savings PDF';
+  assert.deepEqual(verifiedPendingReconciliationAnchor([earlier, current], current), {
+    cutoffDate: '2026-12-08', previousClosing: 193751.45, anchorSource: 'unfinished_statement',
+    anchorRecordId: earlier.id, provisionalStatementAnchor: true,
+    statementGapBeforeOpening: { after: '2026-12-08', before: '2026-12-11' },
+    anchorConflict: {
+      type: 'unfinished_statement_opening_gap', cutoffDate: '2026-12-08', statementFrom: '2026-12-11',
+      previousClosing: 193751.45, statementOpening: 272427.12, difference: 78675.67,
+      message: 'Bank movement after 2026-12-08 and before 2026-12-11 is not covered: the previous reviewed statement closes at 193751.45, but this statement opens at 272427.12 (difference 78675.67). Upload the statement covering that period or a cumulative statement containing those rows; no balancing entry was created.',
+    },
+  });
+});
+
 test('8181 chains two separately reviewed same-day IndusInd statement parts in creation order', () => {
   const earlier = draft('BRD-1796640126008-b08464', '2026-12-07', '2026-12-07', 781.61, 541.01);
   const current = draft('BRD-1796727636657-334eab', '2026-12-07', '2026-12-08', 541.01, 188.65);

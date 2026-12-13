@@ -25,6 +25,18 @@ test('tenant pass-through collections and payments remain balance-sheet movement
  s.expenses.PASS={id:'PASS',nature:'PERSONAL',status:'paid',date:'2026-10-02',amount:4800,ledger:'Tenant Pass-through',tenantPassThrough:true,balanceSheetOnly:true,nonExpenseReimbursement:true,payments:[{id:'PAY',date:'2026-10-02',amount:4800,account:'IndusInd Bank 7883'}]};
  const r=build(src,options);assert.equal(r.totals.income,0);assert.equal(r.totals.expenses,0);assert.equal(r.transactions.length,0);assert.equal(r.paidFrom.length,0);
 });
+test('SAMAST reports settled tenant pass-throughs and refundable token returns without changing profit',()=>{
+ const src=sources(),s=src.expenses;
+ s.expenses.POWER={id:'POWER',nature:'SAMAST',status:'paid',date:'2026-11-26',amount:21180,ledger:'Tenant Pass-through',tenantPassThrough:true,balanceSheetOnly:true,nonExpenseReimbursement:true,payments:[{id:'POWER/PAY-001',date:'2026-11-26',amount:21180,account:'IndusInd Bank 7883'}]};
+ s.expenses.TOKEN={id:'TOKEN',nature:'SAMAST',status:'paid',date:'2026-11-15',amount:31000,ledger:'Refundable Tenant Token',balanceSheetOnly:true,nonExpenseReimbursement:true,payments:[{id:'TOKEN/PAY-001',date:'2026-11-15',amount:31000,account:'IndusInd Bank 7883'}]};
+ s.rentals.liabilities=[{id:'TOKEN-LIABILITY',tenant:'Only Supplements',kind:'refundable_token',receivedAmount:31000,receivedBefore:'2026-11-15',sourceEvidenceStatus:'owner_confirmed_source_pending',settlements:[{id:'RETURN',amount:31000,date:'2026-11-15',expenseId:'TOKEN',account:'IndusInd Bank 7883'}]}];
+ s.rentals.passThroughSettlements=[{id:'POWER-PASS',tenant:'Nvikk Beauty Private Ltd.',kind:'electricity',period:'2026-10',amount:21180,collection:{receiptId:'REC-00641',date:'2026-11-18',reference:'HSBCN32208806418'},payment:{expenseId:'POWER',date:'2026-11-26',reference:'YIDS2740595146'},outstanding:0}];
+ const r=build(src,{...options,entity:'SAMAST',from:'2026-08-01',to:'2026-12-13',today:'2026-12-13'});
+ assert.equal(r.totals.expenses,0);assert.equal(r.transactions.length,0);assert.equal(r.paidFrom.length,0);
+ assert.deepEqual(r.obligations.tenantLiabilities.map(x=>[x.received,x.returned,x.outstanding,x.evidenceStatus]),[[31000,31000,0,'owner_confirmed_source_pending']]);
+ assert.deepEqual(r.obligations.tenantPassThroughs.map(x=>[x.collected,x.paid,x.outstanding]),[[21180,21180,0]]);
+ assert.equal(r.obligations.tenantLiabilityTotal,0);assert.equal(r.obligations.tenantPassThroughTotal,0);
+});
 test('balance-sheet-only transfers remain visible for both participating entities and selected dates',()=>{
  const src=sources();src.expenses.transfers=[{id:'VISIBLE-TRANSFER',date:'2026-11-01',amount:25000,fromNature:'PERSONAL',toNature:'SAMAST',fromAccount:'ICICI Bank 0993',toAccount:'IndusInd Bank 7883',classification:'internal_transfer',balanceSheetOnly:true},{id:'OUTSIDE',date:'2026-11-14',amount:1,fromNature:'PERSONAL',toNature:'SAMAST',balanceSheetOnly:true}];
  const personal=build(src,options),samast=build(src,{...options,entity:'SAMAST'});assert.deepEqual(personal.transfers.map(x=>x.id),['VISIBLE-TRANSFER']);assert.deepEqual(samast.transfers.map(x=>x.id),['VISIBLE-TRANSFER']);assert.equal(personal.totals.income,0);assert.equal(samast.totals.income,0);

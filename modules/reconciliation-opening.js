@@ -361,11 +361,30 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
   if (new Set(closings.map(cents)).size !== 1) {
     return unavailable;
   }
+  const selected = atCutoff.slice().sort((a, b) => String(a.draft.id || '').localeCompare(String(b.draft.id || '')))[0];
   const previousClosing = closings[0];
   if (cents(previousClosing) !== cents(currentOpening)) {
-    return unavailable;
+    // A strict running-balance bank statement proves both physical amounts.
+    // Keep the preceding reviewed closing as the protected accounting anchor
+    // and expose the unexplained bank movement as a source-evidence conflict.
+    // Falling back to an older finalized ledger closing here replayed rows that
+    // were already inside unfinished reviews and reported a different, false
+    // reconciliation difference (notably on IndusInd 7883).
+    if (!hasRunningBalanceProof(current) || atCutoff.some(item => !hasRunningBalanceProof(item.summary))) return unavailable;
+    const difference = cents(currentOpening - previousClosing) / 100;
+    const missingPeriod = hasDateGap ? `Bank movement after ${cutoffDate} and before ${currentFrom}`
+      : sameDay ? `A later statement part on ${currentFrom}` : `The statement beginning ${currentFrom}`;
+    return { cutoffDate, previousClosing, anchorSource: 'unfinished_statement',
+      anchorRecordId: String(selected && selected.draft.id || ''), provisionalStatementAnchor: true,
+      ...(sameDay ? { sameDayStatementContinuation: true } : {}),
+      ...(hasDateGap ? { statementGapBeforeOpening: { after: cutoffDate, before: currentFrom } } : {}),
+      anchorConflict: {
+        type: 'unfinished_statement_opening_gap', cutoffDate, statementFrom: currentFrom,
+        previousClosing, statementOpening: currentOpening, difference,
+        message: `${missingPeriod} is not covered: the previous reviewed statement closes at ${previousClosing.toFixed(2)}, but this statement opens at ${currentOpening.toFixed(2)} (difference ${difference.toFixed(2)}). Upload the statement covering that period or a cumulative statement containing those rows; no balancing entry was created.`,
+      },
+    };
   }
-  const selected = atCutoff.slice().sort((a, b) => String(a.draft.id || '').localeCompare(String(b.draft.id || '')))[0];
   return { cutoffDate, previousClosing, anchorSource: 'unfinished_statement',
     anchorRecordId: String(selected && selected.draft.id || ''), provisionalStatementAnchor: true,
     ...(sameDay ? { sameDayStatementContinuation: true } : {}),

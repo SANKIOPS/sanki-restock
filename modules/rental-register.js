@@ -68,7 +68,7 @@ function applySourceOverride(s,now){
   }
   s.rentalSourceImport=rentalSource.id;return true;
 }
-function state(s){const r=s.rentals||{tenancies:seeds()};for(const k of ['invoices','deposits','allocations','credits','reminders','activity','tdsEvidence','leaseMonths','taxLedger','historicalRentRegister'])if(!Array.isArray(r[k]))r[k]=[];r.revision=r.revision||0;r.automation=r.automation||{};return r;}
+function state(s){const r=s.rentals||{tenancies:seeds()};for(const k of ['invoices','deposits','allocations','credits','reminders','activity','tdsEvidence','leaseMonths','taxLedger','historicalRentRegister','liabilities','passThroughSettlements'])if(!Array.isArray(r[k]))r[k]=[];r.revision=r.revision||0;r.automation=r.automation||{};return r;}
 const monthlyControlVersion='samast-monthly-floor-tax-ledger-v1';
 function applyMonthlyControlMigration(s,now){
   if(s.rentalMonthlyControlVersion===monthlyControlVersion)return false;

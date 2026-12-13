@@ -60,6 +60,7 @@ const { registerGoKwikReports } = require('./gokwik-reports-routes');
 const expenseRefunds = require('./expense-refunds');
 const expenseLoans = require('./expense-loans');
 const expenseProofGaps = require('./expense-proof-gaps');
+const samastBalanceSheetCorrection = require('./samast-pass-through-liability-correction');
 const expenseRefundRoutes = require('./expense-refunds-routes');
 const { expenseFinancialLock, reconciliationEvidence:expenseReconciliationEvidence } = require('./expense-financial-lock');
 const bankAmountAuthority = require('./bank-amount-authority');
@@ -1422,6 +1423,11 @@ function loadStore() {
     if(applySep11PrashantReimbursementDateCorrection(s))saveStore(s);
     if(applySep13ShopifyCashComponentCorrections(s))saveStore(s);
     if(applyOrder3083UpiCorrection(s))saveStore(s);
+    const samastCorrection=samastBalanceSheetCorrection.apply(s);
+    if(samastCorrection.changed){
+      audit(s,null,'SAMAST_BALANCE_SHEET_RECLASSIFICATION','expense_batch',samastBalanceSheetCorrection.MIGRATION||'samast-balance-sheet-correction',{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SAMAST',account:'IndusInd Bank 7883',after:samastCorrection.result,note:'Nvikk electricity reimbursement/payment and Only Supplements refundable token return were moved out of SAMAST P&L without changing bank evidence or reconciliation links.'});
+      saveStore(s);
+    }
     if(applyAxisArshpreetReimbursementDuplicateRepair(s))saveStore(s);
     const arshpreetSalaryStore=loadSalaryStore(),arshpreetAdvanceRepair=applyArshpreetSep12SalaryAdvanceRepair(s,arshpreetSalaryStore);
     if(arshpreetAdvanceRepair.salaryChanged)saveSalaryStore(arshpreetSalaryStore);
