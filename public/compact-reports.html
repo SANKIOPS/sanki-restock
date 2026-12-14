@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Reports · SANKI</title>
 <link rel="stylesheet" href="/pnl.css">
-<link rel="stylesheet" href="/compact-reports.css?v=20261214-simple-samast-v1">
+<link rel="stylesheet" href="/compact-reports.css?v=20261214-simple-samast-v2">
 </head>
 <body>
 <main class="wrap">
@@ -79,8 +79,8 @@
 <div class="section-heading"><div><h2>Samast</h2><p id="samastPeriod" class="muted"></p></div><button id="refreshSamast" type="button">Refresh</button></div>
 <div class="samast-simple-nav" aria-label="Samast sections"><button type="button" data-samast-panel="summary" aria-pressed="true">Summary</button><button type="button" data-samast-panel="taxes" aria-pressed="false">Taxes</button><button type="button" data-samast-panel="manage" aria-pressed="false">Manage entries</button></div>
 <div id="samast-summary">
-<div id="samastSummary" class="panel"></div><p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p>
-<div id="samastMoney" class="panel"></div>
+<div class="samast-summary-grid"><div id="samastSummary" class="panel"></div><div id="samastMoney" class="panel"></div></div>
+<p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p>
 <details class="samast-more"><summary>Monthly comparison</summary><div id="samastMonths" class="panel"></div></details>
 <button id="samastAugust" type="button">Aug 2026 · full month</button>
 </div>
@@ -234,7 +234,7 @@
 <script src="/report-expense-groups.js?v=20261118-expense-groups-v1">
 </script>
 <script src="/samast-receipt-management.js?v=20261210-corrections-v2"></script>
-<script src="/compact-reports.js?v=20261214-simple-samast-v1">
+<script src="/compact-reports.js?v=20261214-simple-samast-v2">
 </script>
 <script src="/sidebar.js">
 </script>
