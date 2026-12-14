@@ -7,15 +7,15 @@
   const amount=value=>Math.round((Number(value)||0)*100)/100;
   const text=value=>String(value||'').trim();
 
-  function purpose(entry,pool,businessIds,repaymentIds,loanIds){
+  function classification(entry,pool,businessIds,repaymentIds,loanIds){
     const kind=text(entry.kind).toLowerCase(),entity=text(entry.entity).toUpperCase();
-    if(loanIds.has(text(entry.id)))return 'Loan principal received';
-    if(businessIds.has(text(entry.id)))return 'Verified transfer to '+text(pool.owner||'business');
-    if(repaymentIds.has(text(entry.id))||kind==='loan_repayment')return 'Loan payment';
-    if(kind.includes('expense')||['purchase','salary_advance','salary_payment','incentive_payment','sales_refund','reimbursement','vendor_advance'].includes(kind))return 'Recorded '+(entity||'PERSONAL')+' '+kind.replaceAll('_',' ');
-    if(kind.includes('transfer'))return (Number(entry.debit)||0)>0?'Other recorded transfer out':'Other recorded transfer in';
-    if((Number(entry.credit)||0)>0)return 'Other credit recorded in the ledger';
-    return 'Other recorded '+(kind||'account')+' movement';
+    if(loanIds.has(text(entry.id)))return{purpose:'Loan principal received',group:'loan_credit'};
+    if(businessIds.has(text(entry.id)))return{purpose:'Verified transfer to '+text(pool.owner||'business'),group:'business_transfer'};
+    if(repaymentIds.has(text(entry.id))||kind==='loan_repayment')return{purpose:'Loan payment',group:'loan_payment'};
+    if(kind.includes('expense')||['purchase','salary_advance','salary_payment','incentive_payment','sales_refund','reimbursement','vendor_advance'].includes(kind))return{purpose:'Recorded '+(entity||'PERSONAL')+' '+kind.replaceAll('_',' '),group:entity==='PERSONAL'?'personal_expense':'other_expense'};
+    if(kind.includes('transfer'))return{purpose:(Number(entry.debit)||0)>0?'Other recorded transfer out':'Other recorded transfer in',group:(text(entry.fromNature).toUpperCase()==='PERSONAL'&&text(entry.toNature).toUpperCase()==='PERSONAL')?'personal_transfer':'other_transfer'};
+    if((Number(entry.credit)||0)>0)return{purpose:'Other credit recorded in the ledger',group:'other_credit'};
+    return{purpose:'Other recorded '+(kind||'account')+' movement',group:'other_debit'};
   }
 
   function build(ledger,pool){
@@ -49,12 +49,15 @@
         const afterOther=amount(debit-fromOther);loanFunded=Math.min(loanAvailable,afterOther);loanAvailable=amount(loanAvailable-loanFunded);loanUsed=amount(loanUsed+loanFunded);
         unfunded=amount(unfunded+Math.max(0,afterOther-loanFunded));
       }
-      movements.push({id:text(entry.id),date:text(entry.date),reference:text(entry.reference||entry.id),description:text(entry.description),kind:text(entry.kind),entity:text(entry.entity),credit,debit,balance:Number.isFinite(Number(entry.balance))?amount(entry.balance):null,loanFunded:amount(loanFunded),purpose:purpose(entry,pool,businessIds,repaymentIds,loanIds),proof:entry.proof||'',reconciliation:entry.reconciliation||null});
+      const classified=classification(entry,pool,businessIds,repaymentIds,loanIds);
+      movements.push({id:text(entry.id),date:text(entry.date),reference:text(entry.reference||entry.id),description:text(entry.description),kind:text(entry.kind),entity:text(entry.entity),credit,debit,balance:Number.isFinite(Number(entry.balance))?amount(entry.balance):null,loanFunded:amount(loanFunded),purpose:classified.purpose,group:classified.group,proof:entry.proof||'',reconciliation:entry.reconciliation||null});
     }
-    const derivedClosing=amount(opening+loanCredits+otherCredits-totalDebits),difference=amount(derivedClosing-closing),loanRemaining=amount(Math.max(0,loanCredits-loanUsed));
+    const derivedClosing=amount(opening+loanCredits+otherCredits-totalDebits),difference=amount(derivedClosing-closing),loanRemaining=amount(Math.max(0,loanCredits-loanUsed)),groupLabels={business_transfer:'Verified transfers to '+text(pool.owner||'business'),personal_expense:'Recorded Personal expenses',personal_transfer:'Transfers within Personal accounts / cards',loan_payment:'Other loan payments from this account',other_expense:'Other recorded expenses',other_transfer:'Other recorded transfers',other_debit:'Other recorded debits'},groupOrder=Object.keys(groupLabels),groupMap=new Map();
+    for(const row of movements.filter(item=>item.debit>0)){const key=groupLabels[row.group]?row.group:'other_debit',group=groupMap.get(key)||{key,label:groupLabels[key],count:0,debit:0,loanFunded:0};group.count+=1;group.debit=amount(group.debit+row.debit);group.loanFunded=amount(group.loanFunded+row.loanFunded);groupMap.set(key,group);}
+    const debitGroups=groupOrder.filter(key=>groupMap.has(key)).map(key=>groupMap.get(key));
     return{
       account:text(pool.account),owner:text(pool.owner),from:text(first.date),to:text(ledger.asOf||''),opening,loanCredits,otherCredits,totalDebits,closing,derivedClosing,difference,loanUsed,loanRemaining,unfunded,
-      reconciled:ledger.reconciled===true,reconciledThrough:text(ledger.reconciledThrough),warnings:[...(ledger.recordWarnings||[]),...(ledger.reconciliationIssues||[])],movements
+      reconciled:ledger.reconciled===true,reconciledThrough:text(ledger.reconciledThrough),warnings:[...(ledger.recordWarnings||[]),...(ledger.reconciliationIssues||[])],debitGroups,movements
     };
   }
 

@@ -12,6 +12,7 @@ test('loan funds trail closes the account bridge and allocates debits chronologi
   const result=trail.build({...ledger,asOf:'2026-10-20'},pool);
   assert.deepEqual({opening:result.opening,loans:result.loanCredits,other:result.otherCredits,debits:result.totalDebits,closing:result.closing,difference:result.difference,loanUsed:result.loanUsed,loanRemaining:result.loanRemaining},{opening:10,loans:100,other:20,debits:80,closing:50,difference:0,loanUsed:50,loanRemaining:50});
   assert.deepEqual(result.movements.filter(row=>row.debit).map(row=>[row.id,row.purpose,row.loanFunded]),[['TR-BUSINESS','Verified transfer to SANKI',40],['EX-1/PAY-1','Recorded PERSONAL expense',10]]);
+  assert.deepEqual(result.debitGroups.map(group=>[group.key,group.count,group.debit,group.loanFunded]),[['business_transfer',1,50,40],['personal_expense',1,30,10]]);
 });
 
 test('loan funds trail rejects a ledger that does not contain the saved loan receipt',()=>{
