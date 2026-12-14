@@ -90,9 +90,9 @@ test('reviewed floor months override automatic proration, stop unleased tax, and
  assert.equal(r.totals.gstAccrued,13580);assert.equal(r.totals.gstPaid,5000);assert.equal(r.totals.gstLiability,8580);
  assert.equal(r.totals.tdsRecorded,8100);assert.equal(r.totals.tdsUtilized,1000);assert.equal(r.totals.tdsAvailable,7100);assert.equal(r.totals.tdsPending,0);
 });
-test('Samast main layout has a four-row summary and separate taxes and management',()=>{
+test('Samast has the five confirmed tabs and a four-row summary without money-position clutter',()=>{
  const fs=require('node:fs'),path=require('node:path'),js=fs.readFileSync(path.join(__dirname,'../public/compact-reports.js'),'utf8'),html=fs.readFileSync(path.join(__dirname,'../public/compact-reports.html'),'utf8');
- assert.match(js,/table\(\$\('samastSummary'\)/);assert.match(js,/\['Month','Rent income','Expenses','Salaries','Profit'\]/);assert.match(html,/id="samast-taxes" hidden/);assert.match(html,/id="samast-manage" hidden/);assert.match(js,/GST from receipts still to pay/);
+ assert.match(js,/table\(\$\('samastSummary'\)/);for(const name of ['register','summary','gst','tds','differences'])assert.match(html,new RegExp('data-samast-panel="'+name+'"'));assert.doesNotMatch(html,/id="samastMoney"/);assert.match(js,/\['Expenses paid'/);
 });
 
 test('proof-backed August rent register reproduces every supplied amount without changing current tenancies',()=>{

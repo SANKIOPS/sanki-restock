@@ -79,6 +79,7 @@ function harness({ nature = 'SAMAST', account = 'IndusInd Bank 7883', tag = 'SAM
     entityTag: { nature: tag }, ...rowPatch
   };
   const context = {
+    URLSearchParams,bankCanAttachCreditCardPayment:()=>false,
     cfg: { canManageRentals, isAdmin: true, approvalNatures: ['SAMAST','PERSONAL'], canManagePersonalAccounting: true, ...cfgPatch },
     bankNature: nature, bankDraftId: 'BRD-7883', bankEntityTagRowId: '',
     bankReconView: { account, rows: [row] },
@@ -89,6 +90,7 @@ function harness({ nature = 'SAMAST', account = 'IndusInd Bank 7883', tag = 'SAM
     document: { createElement: () => ({}) },
     api: async (url, options) => {
       calls.push({ url, options });
+      if(url.startsWith('/api/expenses/rentals/expected?'))return {success:true,baseRent:100000,gst:18000,tds:10000};
       if (responses.length) {
         const response = responses.shift();
         if (response instanceof Error) throw response;
@@ -211,7 +213,7 @@ for (const kind of ['rent', 'security']) test(`${kind} selection posts existing 
   const post = ui.calls.find(call => call.options?.method === 'POST');
   assert.equal(post.url, '/api/expenses/bank-statements/create-rental');
   assert.deepEqual(JSON.parse(post.options.body), {
-    draftId: 'BRD-7883', rowId: 'bank-1', tenancyId: tenancy.id, kind, note: 'Confirmed tenant payment'
+    draftId: 'BRD-7883', rowId: 'bank-1', tenancyId: tenancy.id, kind, note: 'Confirmed tenant payment',...(kind==='rent'?{rentMonth:'2026-10',baseRent:'',gstAmount:'',tdsAmount:'',submitForApproval:false}:{})
   }, 'amount, entity and paying account must remain server-derived from bank evidence');
   assert.equal(ui.nodes.bankRentalDlg.open, false);
   assert.equal(ui.nodes.bankRentalSave.disabled, false);
@@ -253,7 +255,7 @@ test('combined rent and security requires an explicit exact split and posts only
   assert.equal(writes.length, 1);
   assert.deepEqual(JSON.parse(writes[0].options.body), {
     draftId: 'BRD-7883', rowId: 'bank-1', tenancyId: tenancy.id, kind: 'rent_security',
-    note: ui.nodes.rentalReconNote.value, rentAmount: '10000.25', securityAmount: '14999.75'
+    note: ui.nodes.rentalReconNote.value, rentAmount: '10000.25', securityAmount: '14999.75',rentMonth:'2026-10',baseRent:'',gstAmount:'',tdsAmount:'',submitForApproval:false
   });
   assert.match(ui.nodes.bs_msg.textContent, /Rent ₹10000.25 \+ security deposit ₹14999.75/);
   assert.equal(ui.nodes.bankRentalDlg.open, false);
@@ -509,4 +511,7 @@ test('rental payment pickers include SAMAST rent and unbound legacy receipts, no
     assert.match(html, /value="LEGACY-PERSONAL"/);
     assert.doesNotMatch(html, /value="(?:SAMAST-RENT|SECURITY-RECEIPT|USED-RECEIPT)"/);
   }
+});
+test('rent month prefills registered components and a pending approval leaves the bank row unresolved',async()=>{
+ const ui=harness({responses:[{success:true,tenancies:[tenancy]},{success:true,approvalPending:true,request:{id:'A'}}]});ui.clickRental('rent');await flush();ui.nodes.rentalReconTenancy.value=tenancy.id;ui.context.prefillRentComponents();await flush();assert.equal(ui.nodes.rentalReconBase.value,100000);assert.equal(ui.nodes.rentalReconGst.value,18000);assert.equal(ui.nodes.rentalReconTds.value,10000);ui.context.rentalApprovalSubmit=true;ui.fire('bankRentalSave');await flush();const body=JSON.parse(ui.calls.find(c=>c.options?.method==='POST').options.body);assert.equal(body.submitForApproval,true);assert.equal(body.rentMonth,'2026-10');assert.equal(ui.rendered.length,0);assert.equal(ui.nodes.bankRentalDlg.open,true);assert.match(ui.nodes.bankRentalMsg.textContent,/No receipt or payment was created/);
 });

@@ -7,7 +7,9 @@
 <title>Reports · SANKI</title>
 <link rel="stylesheet" href="/pnl.css">
 <link rel="stylesheet" href="/compact-reports.css?v=20261214-simple-samast-v3">
-</head>
+<style>
+#samastLedgerDialog{width:min(96vw,1400px);max-width:96vw;max-height:90vh;background:#fffdf5;color:#174c3e;border:1px solid #bbc9b8;border-radius:8px;padding:22px;overflow:auto}#samastLedgerDialog::backdrop{background:#173f3566}.detail-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.samast-ledger-table{overflow:auto;margin:12px 0}.samast-ledger-table table{width:100%;font-size:13px;table-layout:auto}.samast-ledger-table th,.samast-ledger-table td{padding:10px 8px;vertical-align:top}.samast-ledger-table th{background:#eaf0e2}.samast-ledger-table input[type=search]{width:100%;margin-bottom:12px}.samast-ledger-form{display:flex;gap:12px;flex-wrap:wrap;padding:14px 0;align-items:end}.samast-ledger-form label{display:flex;flex-direction:column;gap:5px;min-width:160px;flex:1}.samast-ledger-form input,.samast-ledger-form select{width:100%;min-width:0}.samast-ledger-form button{min-height:40px}#samast-register>button{margin:15px 0}#samastLedgerMessage:empty{display:none}
+</style></head>
 <body>
 <main class="wrap">
 <header>
@@ -77,20 +79,12 @@
 </section>
 <section id="view-samast" role="tabpanel" aria-labelledby="tab-samast" hidden>
 <div class="section-heading"><div><h2>Samast</h2><p id="samastPeriod" class="muted"></p></div><button id="refreshSamast" type="button">Refresh</button></div>
-<div class="samast-simple-nav" aria-label="Samast sections"><button type="button" data-samast-panel="summary" aria-pressed="true">Summary</button><button type="button" data-samast-panel="taxes" aria-pressed="false">Taxes</button><button type="button" data-samast-panel="manage" aria-pressed="false">Manage entries</button></div>
-<div id="samast-summary">
-<div class="samast-summary-grid"><div id="samastSummary" class="panel"></div><div id="samastMoney" class="panel"></div></div>
-<p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p>
-<details class="samast-more"><summary>Monthly comparison</summary><div id="samastMonths" class="panel"></div></details>
-<button id="samastAugust" type="button">Aug 2026 · full month</button>
-</div>
-<div id="samast-taxes" hidden><h3>Taxes</h3><div id="samastTaxSummary" class="panel"></div><p class="muted">GST money spent is still owed. Paying GST later reduces the bank balance, not profit again. TDS is shown separately from money received.</p>
-<details class="samast-more"><summary id="samastGstHeading">GST payments and month assignment</summary><div id="samastGstLedger" class="panel"></div></details>
-<details class="samast-more"><summary id="samastTdsHeading">TDS records and proof</summary><div id="samastTdsLedger" class="panel"></div></details>
-</div>
-<div id="samast-manage" hidden><h3>Manage entries</h3><div id="samastReceiptManagement" class="panel scroll"></div>
-<details class="samast-more"><summary>Floor and rent setup</summary><div id="samastFloorMonths" class="panel scroll"></div></details>
-</div>
+<div class="samast-simple-nav" aria-label="Samast sections"><button type="button" data-samast-panel="register" aria-pressed="true">Rental Register</button><button type="button" data-samast-panel="summary" aria-pressed="false">Summary</button><button type="button" data-samast-panel="gst" aria-pressed="false">GST</button><button type="button" data-samast-panel="tds" aria-pressed="false">TDS</button><button type="button" data-samast-panel="differences" aria-pressed="false">Differences</button></div>
+<p id="samastLedgerMessage" class="muted" role="status"></p>
+<div id="samast-register"></div>
+<div id="samast-summary" hidden><div id="samastSummary" class="panel"></div><p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p></div>
+<div id="samast-gst" hidden></div><div id="samast-tds" hidden></div><div id="samast-differences" hidden></div>
+<dialog id="samastLedgerDialog"><div class="detail-heading"><h2 id="samastLedgerTitle">Tenant ledger</h2><button id="samastLedgerClose" type="button">Close</button></div><div id="samastLedgerBody"></div></dialog>
 </section>
 <section id="view-personal-spending" role="tabpanel" aria-labelledby="tab-personal-spending" hidden>
 <div class="section-heading"><div><h2>Personal spending &amp; budget</h2><p id="personalBudgetPeriod" class="muted"></p></div></div>
@@ -233,8 +227,9 @@
 </script>
 <script src="/report-expense-groups.js?v=20261118-expense-groups-v1">
 </script>
-<script src="/samast-receipt-management.js?v=20261210-corrections-v2"></script>
-<script src="/compact-reports.js?v=20261214-simple-samast-v3">
+<script src="/samast-receipt-management.js?v=20261214-tenant-ledgers-v1"></script>
+<script src="/samast-tenant-ledgers.js?v=20261214-tenant-ledgers-v1"></script>
+<script src="/compact-reports.js?v=20261214-tenant-ledgers-v1">
 </script>
 <script src="/sidebar.js">
 </script>
