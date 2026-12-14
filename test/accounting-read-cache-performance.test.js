@@ -55,13 +55,26 @@ function request(account, { username = 'owner', endpoint = '/api/expenses/bank-s
 function response() {
   const listeners = new Map();
   return {
-    statusCode: 200, output: [],
+    statusCode: 200, output: [], headers: {}, headersSent: false,
     status(code) { this.statusCode = code; return this; },
+    setHeader(name, value) { this.headers[String(name).toLowerCase()] = String(value); return this; },
     json(payload) { this.output.push({ statusCode: this.statusCode, payload }); return payload; },
     once(event, listener) { listeners.set(event, listener); return this; },
     emit(event) { const listener = listeners.get(event); if (listener) listener(); }
   };
 }
+
+test('all heavy accounting screens use the shared snapshot and expose cache timing diagnostics', () => {
+  const endpoints = ['/api/expenses/config', '/api/expenses/reconciliation-reminders', '/api/expenses/list', '/api/expenses/vendors', '/api/expenses/spending-dashboard', '/api/expenses/reimbursements', '/api/expenses/receivables', '/api/expenses/audit-log'];
+  for (const endpoint of endpoints) assert.match(expensesSource, new RegExp("'" + endpoint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "'"));
+  const h = cacheHarness(), first = response(), second = response(), req = request('', { endpoint: '/api/expenses/vendors', nature: 'SANKI' });
+  h.middleware(req, first, () => first.json({ success: true, vendors: [] }));
+  assert.equal(first.headers['x-sanki-accounting-cache'], 'miss');
+  assert.match(first.headers['server-timing'], /^accounting;dur=\d+$/);
+  h.middleware(request('', { endpoint: '/api/expenses/vendors', nature: 'SANKI' }), second, () => assert.fail('hot vendor summary should not execute twice'));
+  assert.equal(second.headers['x-sanki-accounting-cache'], 'hit');
+  assert.deepEqual(second.output[0].payload, { success: true, vendors: [] });
+});
 
 test('hot accounting reads retain more than three accounts and both endpoints without eviction', () => {
   const h = cacheHarness();

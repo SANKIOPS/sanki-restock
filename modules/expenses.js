@@ -118,6 +118,19 @@ const accountingReadCache = new Map();
 // account (and each account uses both the ledger and reconciliation routes).
 const ACCOUNTING_READ_CACHE_MAX = 64;
 const ACCOUNTING_READ_CACHE_TTL_MS = 5 * 60 * 1000;
+const ACCOUNTING_READ_CACHE_PATHS = new Set([
+  '/api/expenses/config',
+  '/api/expenses/reconciliation-reminders',
+  '/api/expenses/list',
+  '/api/expenses/vendors',
+  '/api/expenses/spending-dashboard',
+  '/api/expenses/reimbursements',
+  '/api/expenses/receivables',
+  '/api/expenses/audit-log',
+  '/api/expenses/bank-statements',
+  '/api/expenses/account-ledger',
+  '/api/expenses/balances'
+]);
 const accountingBankMovementsCache = new Map();
 const ACCOUNTING_BANK_MOVEMENTS_CACHE_MAX = 32;
 const accountingReadInflight = new Map();
@@ -168,13 +181,14 @@ function accountingReadAuthorizationKey(req){
 // accounting sources. Reuse an identical read until any source file changes;
 // every accounting save publishes a new generation explicitly below.
 function accountingReadCacheMiddleware(req,res,next){
-  if(req.method!=='GET'||!['/api/expenses/bank-statements','/api/expenses/account-ledger','/api/expenses/balances'].includes(req.path))return next();
+  if(req.method!=='GET'||!ACCOUNTING_READ_CACHE_PATHS.has(req.path))return next();
+  const startedAt=Date.now();
   const snapshot=currentAccountingReadSnapshot(req.query&&req.query.nature);req.accountingReadSnapshot=snapshot;
   // The snapshot generation already represents all file fingerprints. Do not
   // stat every accounting source a second time while constructing this key.
   const key=[snapshot.generation,req.path,JSON.stringify(req.query||{}),accountingReadAuthorizationKey(req)].join('|');
   const now=Date.now(),cached=accountingReadCache.get(key);
-  if(cached&&now-cached.cachedAt<=ACCOUNTING_READ_CACHE_TTL_MS){accountingReadCache.delete(key);accountingReadCache.set(key,cached);return res.status(cached.statusCode||200).json(cached.payload);}
+  if(cached&&now-cached.cachedAt<=ACCOUNTING_READ_CACHE_TTL_MS){accountingReadCache.delete(key);accountingReadCache.set(key,cached);if(typeof res.setHeader==='function')res.setHeader('X-Sanki-Accounting-Cache','hit');return res.status(cached.statusCode||200).json(cached.payload);}
   if(cached)accountingReadCache.delete(key);
   // Identical requests from the same authorized user share the first route
   // computation. Authorization context is part of the key, so responses can
@@ -183,15 +197,20 @@ function accountingReadCacheMiddleware(req,res,next){
   if(pending)return pending.then(result=>{if(!result)return next();return res.status(result.statusCode||200).json(result.payload);},next);
   let release;const flight=new Promise(resolve=>{release=resolve;});accountingReadInflight.set(key,flight);
   let settled=false;const settle=result=>{if(settled)return;settled=true;if(accountingReadInflight.get(key)===flight)accountingReadInflight.delete(key);release(result);};
+  if(typeof res.setHeader==='function')res.setHeader('X-Sanki-Accounting-Cache','miss');
   const original=res.json.bind(res);res.json=payload=>{
     const statusCode=res.statusCode||200,current=accountingReadSnapshot;
     if(payload&&payload.success&&current&&current.generation===snapshot.generation){accountingReadCache.set(key,{payload,statusCode,cachedAt:Date.now()});while(accountingReadCache.size>ACCOUNTING_READ_CACHE_MAX)accountingReadCache.delete(accountingReadCache.keys().next().value);}
+    const elapsed=Date.now()-startedAt;if(typeof res.setHeader==='function'&&!res.headersSent)res.setHeader('Server-Timing','accounting;dur='+elapsed);if(elapsed>=5000)console.warn('[expenses] Slow accounting read',req.path,elapsed+'ms',JSON.stringify(req.query||{}));
     settle({payload,statusCode});return original(payload);
   };
   if(typeof res.once==='function'){res.once('finish',()=>settle(null));res.once('close',()=>settle(null));}
   return next();
 }
 router.use(accountingReadCacheMiddleware);
+function accountingReadStore(req,nature){
+  return (req.accountingReadSnapshot||currentAccountingReadSnapshot(nature||(req.query&&req.query.nature))).store;
+}
 try { fs.mkdirSync(STATEMENT_DIR, { recursive:true }); } catch {}
 try { fs.mkdirSync(STATEMENT_DRAFT_DIR, { recursive:true }); } catch {}
 const statementUpload=multer({storage:multer.diskStorage({destination:(req,file,cb)=>cb(null,STATEMENT_DRAFT_DIR),filename:(req,file,cb)=>cb(null,Date.now()+'-'+crypto.randomBytes(4).toString('hex')+path.extname(file.originalname||'.xlsx').toLowerCase())}),limits:{fileSize:15*1024*1024}});
@@ -2971,13 +2990,12 @@ router.get('/api/expenses/category-review-finalization', (req,res)=>{
   res.json({success:true,report,categories:s.sankiCategoryCatalog.categories.length,groups:new Set(s.sankiCategoryCatalog.categories.map(x=>x.group)).size,expenses:categoryFinalization.rows.map(([id])=>({id,nature:s.expenses[id].nature,ledger:s.expenses[id].ledger,group:s.expenses[id].categoryGroup||null,amount:s.expenses[id].amount,status:s.expenses[id].status}))});
 });
 router.get('/api/expenses/config', (req, res) => {
-  const s = loadStore();
+  const s = accountingReadStore(req);
   const allowed = submissionNatures(req);
   const ownerView = isOwner(req);
   const personalView = canManagePersonalAccounting(req);
   const pendingReqs = (s.requests || []).filter(r => r.status === 'pending' && approvalNatures(req).includes(normalizedNature(r.nature)));
   const visiblePendingReqs = isAdmin(req) ? pendingReqs : (canApprove(req) ? pendingReqs.filter(r => r.kind === 'vendor') : []);
-  syncSharedVendorDirectory(s);
   const sharedVendorsFor=nature=>Object.values(s.vendorDirectory||{}).filter(v=>(v.entities||[]).includes(nature)).map(v=>v.name);
   const vendorsByNature = { SANKI: sharedVendorsFor('SANKI'), SAMAST: sharedVendorsFor('SAMAST'), PERSONAL: personalView ? sharedVendorsFor('PERSONAL') : [] };
   const visibleVendorNames=new Set(Object.values(vendorsByNature).flat()),vendorPhones={};Object.values(s.vendorDirectory||{}).forEach(v=>{if(v&&v.name&&v.phone&&visibleVendorNames.has(v.name))vendorPhones[v.name]=v.phone;});
@@ -3776,7 +3794,7 @@ router.post('/api/expenses/:id/claimant-pay', (req,res) => {
 // receiving transactions.
 router.get('/api/expenses/reconciliation-reminders',(req,res)=>{
   if(!isAdmin(req)&&!isPrashant(req))return res.status(403).json({success:false,error:'Owner, Admin or Prashant only.'});
-  const s=loadStore(),requiredThrough=previousIndiaBusinessDate(),cadenceDays={'Axis Bank 3448':2,'Tiana 0425':7,'IndusInd Bank 8181':2,'Counter Cash':1,'Paytm Settlement Clearing':2,'Velocity':7,'Credit cards':7},daysSince=date=>date?Math.max(0,Math.floor((Date.parse(requiredThrough+'T00:00:00Z')-Date.parse(String(date).slice(0,10)+'T00:00:00Z'))/86400000)):null,isDue=(date,every)=>!date||daysSince(date)>=every,accounts=['Axis Bank 3448','Tiana 0425','IndusInd Bank 8181'];
+  const s=accountingReadStore(req),requiredThrough=previousIndiaBusinessDate(),cadenceDays={'Axis Bank 3448':2,'Tiana 0425':7,'IndusInd Bank 8181':2,'Counter Cash':1,'Paytm Settlement Clearing':2,'Velocity':7,'Credit cards':7},daysSince=date=>date?Math.max(0,Math.floor((Date.parse(requiredThrough+'T00:00:00Z')-Date.parse(String(date).slice(0,10)+'T00:00:00Z'))/86400000)):null,isDue=(date,every)=>!date||daysSince(date)>=every,accounts=['Axis Bank 3448','Tiana 0425','IndusInd Bank 8181'];
   const reminders=accounts.map(account=>{
     const every=cadenceDays[account],key=bankStatementBookKey('SANKI',account),book=(s.bankStatements||{})[key]||{},through=String(book.reconciledThrough||''),draft=Object.values(s.bankReconciliationDrafts||{}).filter(x=>normalizedNature(x.nature)==='SANKI'&&x.account===account).sort((a,b)=>String(a.summary&&a.summary.from||'').localeCompare(String(b.summary&&b.summary.from||'')))[0],needsStatement=isDue(through,every),daysBehind=daysSince(through);
     return{type:'bank',account,nature:'SANKI',cadenceDays:every,cadenceLabel:every===2?'Every alternate day':'Weekly',reconciledThrough:through,requiredThrough,needsStatement,pendingDraft:!!draft,draftId:draft&&draft.id||'',draftFrom:draft&&draft.summary&&draft.summary.from||'',draftTo:draft&&draft.summary&&draft.summary.to||'',daysBehind,status:draft?'review_pending':(needsStatement?'statement_required':'up_to_date'),href:'/expenses.html?tab=cash&account='+encodeURIComponent(account)};
@@ -4191,7 +4209,7 @@ router.delete('/api/expenses/:id', (req, res) => {
 
 // ── List with filters + totals ───────────────────────────────────
 router.get('/api/expenses/list', (req, res) => {
-  const s = loadStore();
+  const s = accountingReadStore(req);
   const id = (req.query.id || '').toString().trim();
   const from = (req.query.from || '').toString();
   const to = (req.query.to || '').toString();
@@ -4472,7 +4490,7 @@ router.post('/api/expenses/procurement-payables/:id/pay', (req, res) => {
 // One-click spending: one row per actual payment, dated by the payment event.
 router.get('/api/expenses/spending-dashboard', (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ success: false, error: 'Owner/Admin only.' });
-  const s = loadStore(), from = String(req.query.from || ''), to = String(req.query.to || '');
+  const s = accountingReadStore(req), from = String(req.query.from || ''), to = String(req.query.to || '');
   const nature = req.query.nature ? normalizedNature(req.query.nature) : '', accountFilter = String(req.query.account || '').trim().toLowerCase(), categoryFilter=String(req.query.category||'').trim().toLowerCase(),search=String(req.query.search||'').trim().toLowerCase();
   if (nature && !approvalNatures(req).includes(nature)) return res.status(403).json({ success: false, error: 'You cannot view this accounting entity.' });
   const allowed = approvalNatures(req), inRange = d => (!from || d >= from) && (!to || d <= to);
@@ -4496,7 +4514,7 @@ router.get('/api/expenses/spending-dashboard', (req, res) => {
 
 router.get('/api/expenses/reimbursements', (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ success: false, error: 'Owner/Admin only.' });
-  const s = loadStore();
+  const s = accountingReadStore(req);
   const status = String(req.query.status || '');
   const person = String(req.query.person || '').toLowerCase();
   const todayOnly = String(req.query.today || '') === 'true';
@@ -4552,7 +4570,7 @@ router.post('/api/expenses/receivables', (req, res) => {
 
 router.get('/api/expenses/receivables', (req,res) => {
   if(!isAdmin(req)) return res.status(403).json({success:false,error:'Owner/Admin only.'});
-  const s=loadStore(), nature=req.query.nature?normalizedNature(req.query.nature):'', status=String(req.query.status||''), party=String(req.query.party||'').toLowerCase(),from=String(req.query.from||''),to=String(req.query.to||'');
+  const s=accountingReadStore(req), nature=req.query.nature?normalizedNature(req.query.nature):'', status=String(req.query.status||''), party=String(req.query.party||'').toLowerCase(),from=String(req.query.from||''),to=String(req.query.to||'');
   if(nature&&!approvalNatures(req).includes(nature)) return res.status(403).json({success:false,error:'You cannot view this accounting entity.'});
   const list=Object.values(s.receivables||{}).filter(x=>approvalNatures(req).includes(normalizedNature(x.nature))&&(!nature||normalizedNature(x.nature)===nature)&&(!status||x.status===status)&&(!party||String(x.party).toLowerCase().includes(party))&&(!from||String(x.date||'')>=from)&&(!to||String(x.date||'')<=to)).sort((a,b)=>String(b.date+b.id).localeCompare(String(a.date+a.id)));
   res.json({success:true,receivables:list,totalDue:round0(list.reduce((n,x)=>n+Math.max(0,num(x.amount)-num(x.receivedAmount)),0)),totalReceived:round0(list.reduce((n,x)=>n+num(x.receivedAmount),0))});
@@ -4575,10 +4593,10 @@ router.post('/api/expenses/receivables/:id/receive', (req,res) => {
 // ── Vendor books (accounts payable per vendor) ───────────────────
 router.get('/api/expenses/vendors', (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ success: false, error: 'Owner/Admin only.' });
-  const s = loadStore();
+  const s = accountingReadStore(req);
   const nature = req.query.nature ? normalizedNature(req.query.nature) : '';
   if (nature && !approvalNatures(req).includes(nature)) return res.status(403).json({ success: false, error: 'You cannot view this accounting entity.' });
-  const search=String(req.query.search||'').trim().toLowerCase(), category=String(req.query.category||'').trim().toLowerCase(), source=String(req.query.source||'expense'), from=String(req.query.from||''), to=String(req.query.to||'');
+  const search=String(req.query.search||'').trim().toLowerCase(), category=String(req.query.category||'').trim().toLowerCase(), source=String(req.query.source||'expense'), from=String(req.query.from||''), to=String(req.query.to||''), summaryOnly=String(req.query.summary||'')==='true',detailKey=String(req.query.detailKey||'').trim().slice(0,200);
   if (!['expense', 'sourcing', 'loan'].includes(source)) return res.status(400).json({ success: false, error: 'Choose vendors, sourcing vendors or lenders / loan parties.' });
   if (source === 'loan') {
     const asOf = to || indiaBusinessDate();
@@ -4589,7 +4607,9 @@ router.get('/api/expenses/vendors', (req, res) => {
       totals: { borrowed: sum('borrowed'), repaid: sum('repaid'), outstanding: sum('outstanding') }, totalDue: sum('outstanding'), totalAdvance: 0 });
   }
   const books = {};
-  cardExpenseRecords(s).forEach(e=>registerVendorForNature(s,e.nature,e.vendor,{tags:['Credit-card merchant']}));syncSharedVendorDirectory(s);
+  // These projections are expensive on a large accounting history. Build each
+  // once per request; never mutate or re-normalize the shared read snapshot.
+  const cardExpenses=cardExpenseRecords(s),refundRecords=expenseRefunds.records(s),receivedRefunds=refundRecords.filter(expenseRefunds.received),refundRecordById=new Map(refundRecords.map(record=>[record.id,record])),refundedExternalMovementIds=new Set(receivedRefunds.flatMap(record=>(record.components||[]).map(component=>component.externalMovementId).filter(Boolean))),refundRows=expenseRefunds.vendorLedgerRows(s);
   const grossPaymentBatches=new Map((s.vendorAdvances||[]).filter(x=>!x.accountingExcluded&&x.batchPaymentId&&num(x.grossPaymentAmount)>0).map(x=>[x.batchPaymentId,x]));
   // A descriptive vendor correction may move one paid bill to another ledger,
   // but it must never move the original bank payment or its remaining advance.
@@ -4602,6 +4622,7 @@ router.get('/api/expenses/vendors', (req, res) => {
   const directory=s.vendorDirectory||{};
   const ensureBook=(n,name,metadata)=>{
     const sharedKey=sharedVendorIdentityKey(name),key=n+'|'+sharedKey,shared=directory[sharedKey]||{},saved=metadata||{},existing=books[key];
+    if(detailKey&&sharedKey!==detailKey)return null;
     if(existing){existing.notes=Array.from(new Set([existing.notes,saved.notes,shared.notes].map(x=>String(x||'').trim()).filter(Boolean))).join(' · ');existing.tags=Array.from(new Set([].concat(existing.tags||[],saved.tags||[],shared.tags||[])));return existing;}
     return books[key]={sharedKey,name:shared.name||sharedVendorPreferredName(saved.name||name),nature:n,billed:0,paid:0,outstanding:0,count:0,notes:saved.notes||shared.notes||'',tags:Array.from(new Set([].concat(saved.tags||[],shared.tags||[]))),entries:[],ledgerItems:[]};
   };
@@ -4621,12 +4642,13 @@ router.get('/api/expenses/vendors', (req, res) => {
   const natures=nature?[nature]:approvalNatures(req);
   natures.forEach(n=>{const master=vendorMasterForNature(s,n);Object.values(master).forEach(v=>ensureBook(n,v.name,v));});
   const finalizedBankExpenseRecords=(s.reconciliationExpenses||[]).filter(e=>!e.creditCardStatementId&&!e.accountingExcluded&&num(e.amount)>0&&!expenseClassificationReview.activeReconciliationDraft(s,e)).map(e=>Object.assign({},e,{ledger:e.category,status:'paid',paidAmount:num(e.amount),requestedAmount:num(e.amount),paymentType:'Bank reconciliation',source:'bank_reconciliation_expense',statementBacked:true,readOnly:true,approvedAt:e.createdAt,approvedBy:e.createdBy,claimant:'',payments:[{id:'RECONCILIATION',date:e.date,amount:num(e.amount),account:e.account,paymentType:'Bank reconciliation',bankReference:e.bankTransactionId||e.adjustmentId||e.settlementId||'',proof:e.proof||'',personalFunds:false,unpayBlockedReason:'Correct this transaction through Review Classification or its bank reconciliation history.'}]}));
-  Object.values(s.expenses).concat(cardExpenseRecords(s),finalizedBankExpenseRecords).forEach(e => {
+  Object.values(s.expenses).concat(cardExpenses,finalizedBankExpenseRecords).forEach(e => {
     if(e.balanceSheetOnly)return;
-    if(e.expenseRefundReceiptId||expenseRefunds.records(s).filter(expenseRefunds.received).some(r=>r.components.some(c=>c.externalMovementId===e.id)))return;
+    if(e.expenseRefundReceiptId||refundedExternalMovementIds.has(e.id))return;
     const n=normalizedNature(e.nature);
     if (!canViewExpense(req,e)||!natures.includes(n)||!e.vendor||!['approved','partially_paid','paid'].includes(e.status)) return;
     const b=ensureBook(n,e.vendor);
+    if(!b)return;
     if(category&&!String(e.ledger||'').toLowerCase().includes(category))return;
     addLedgerEntry(b,e,'Expense');
     if(from&&String(e.date||'')<from)return;if(to&&String(e.date||'')>to)return;
@@ -4638,6 +4660,7 @@ router.get('/api/expenses/vendors', (req, res) => {
     if(category&&!String(e.ledger||'Opening payable').toLowerCase().includes(category))return;
     const master=vendorMasterForNature(s,n),saved=Object.values(master).find(v=>vendorIdentityKey(v&&v.name)===vendorIdentityKey(e.vendor));
     const b=ensureBook(n,e.vendor,saved);
+    if(!b)return;
     addLedgerEntry(b,e,'Opening payable');
     if(from&&String(e.date||'')<from)return;if(to&&String(e.date||'')>to)return;
     b.billed+=num(e.amount);b.paid+=num(e.paidAmount);b.count+=1;b.entries.push(e);
@@ -4649,26 +4672,27 @@ router.get('/api/expenses/vendors', (req, res) => {
     if(category&&!String('Vendor advance').toLowerCase().includes(category))return;
     const master=vendorMasterForNature(s,n),saved=Object.values(master).find(v=>vendorIdentityKey(v&&v.name)===vendorIdentityKey(e.vendor)),remaining=Math.max(0,num(e.remainingAmount));
     const b=ensureBook(n,e.vendor,saved);
+    if(!b)return;
     addLedgerEntry(b,e,'Vendor advance');
     if(from&&String(e.date||'')<from)return;if(to&&String(e.date||'')>to)return;
     b.paid+=remaining;b.count+=1;b.entries.push(Object.assign({},e,{source:'vendor_advance_credit',originalAmount:num(e.amount),amount:0,paidAmount:remaining,status:remaining>0?'credit_available':'applied'}));
   });
-  expenseRefunds.vendorLedgerRows(s).forEach(row=>{
+  refundRows.forEach(row=>{
     if(!natures.includes(row.nature)||(category&&!String(row.category||'').toLowerCase().includes(category)))return;
-    const b=ensureBook(row.nature,row.vendor);b.ledgerItems.push(Object.assign({nature:row.nature},row));
+    const b=ensureBook(row.nature,row.vendor);if(!b)return;b.ledgerItems.push(Object.assign({nature:row.nature},row));
     if((from&&row.date<from)||(to&&row.date>to))return;
     if(row.kind==='expense_return')b.billed-=row.in;
     if(row.kind==='expense_refund'){
-      const r=expenseRefunds.records(s).find(r=>r.id===row.reference);
+      const r=refundRecordById.get(row.reference);
       if(r&&row.expenseId)b.paid-=row.out;
     }
   });
-  if(source==='sourcing'){Object.keys(books).forEach(k=>delete books[k]);if((!nature||nature==='SANKI')&&natures.includes('SANKI'))procurementLedgerPayables(s,true).forEach(p=>{const b=ensureBook('SANKI',p.vendor,{notes:'Advanced Purchases mediator'});addLedgerEntry(b,p,'Procurement expense');if(from&&String(p.date||'')<from)return;if(to&&String(p.date||'')>to)return;b.billed+=p.amount;b.paid+=p.paidAmount;b.count+=1;b.entries.push(p);});}
+  if(source==='sourcing'){Object.keys(books).forEach(k=>delete books[k]);if((!nature||nature==='SANKI')&&natures.includes('SANKI'))procurementLedgerPayables(s,true).forEach(p=>{const b=ensureBook('SANKI',p.vendor,{notes:'Advanced Purchases mediator'});if(!b)return;addLedgerEntry(b,p,'Procurement expense');if(from&&String(p.date||'')<from)return;if(to&&String(p.date||'')>to)return;b.billed+=p.amount;b.paid+=p.paidAmount;b.count+=1;b.entries.push(p);});}
   const finalizeBook=b=>{
-    const all=b.ledgerItems.slice().sort((a,c)=>String(a.date).localeCompare(String(c.date))||num(a.order)-num(c.order)||String(a.reference).localeCompare(String(c.reference)));
-    const opening=roundMoney(all.filter(x=>from&&x.date<from).reduce((n,x)=>n+num(x.out)-num(x.in),0));
-    const period=all.filter(x=>(!from||x.date>=from)&&(!to||x.date<=to));let balance=opening;
-    const ledgerRows=period.map(x=>{balance=roundMoney(balance+num(x.out)-num(x.in));return Object.assign({},x,{balance});});
+    const opening=roundMoney(b.ledgerItems.filter(x=>from&&x.date<from).reduce((n,x)=>n+num(x.out)-num(x.in),0)),period=b.ledgerItems.filter(x=>(!from||x.date>=from)&&(!to||x.date<=to));
+    if(summaryOnly){const balance=roundMoney(opening+period.reduce((n,x)=>n+num(x.out)-num(x.in),0));return {sharedKey:b.sharedKey,name:b.name,nature:b.nature,entities:b.entities||[b.nature],entityBalances:b.entityBalances||[],count:b.count,billed:round0(b.billed),paid:round0(b.paid),outstanding:round0(b.billed-b.paid),notes:b.notes,tags:b.tags||[],entries:[],ledgerOpeningBalance:opening,ledgerRows:[],_searchRows:search?period:[],ledgerClosingBalance:balance,ledgerTransactionCount:period.length};}
+    const all=period.slice().sort((a,c)=>String(a.date).localeCompare(String(c.date))||num(a.order)-num(c.order)||String(a.reference).localeCompare(String(c.reference)));let balance=opening;
+    const ledgerRows=all.map(x=>{balance=roundMoney(balance+num(x.out)-num(x.in));return Object.assign({},x,{balance});});
     return {sharedKey:b.sharedKey,name:b.name,nature:b.nature,entities:b.entities||[b.nature],entityBalances:b.entityBalances||[],count:b.count,billed:round0(b.billed),paid:round0(b.paid),outstanding:round0(b.billed-b.paid),notes:b.notes,tags:b.tags||[],entries:b.entries.sort((a,c)=>String(c.date+c.id).localeCompare(String(a.date+a.id))),ledgerOpeningBalance:opening,ledgerRows,ledgerClosingBalance:balance,ledgerTransactionCount:ledgerRows.length};
   };
   let list;
@@ -4680,9 +4704,11 @@ router.get('/api/expenses/vendors', (req, res) => {
     });
     list=Object.values(sharedBooks).map(b=>{b.entities=Array.from(new Set(b.entities)).sort((a,c)=>a.localeCompare(c));b.entityBalances.sort((a,c)=>a.nature.localeCompare(c.nature));return finalizeBook(b);});
   }
-  list=list.filter(b=>(!category||b.ledgerTransactionCount>0)&&Number.isFinite(vendorSearchRank(b,search))).sort((a,b)=>compareVendorSearch(a,b,search));
+  const searchView=book=>summaryOnly&&search?Object.assign({},book,{ledgerRows:book._searchRows||[]}):book;
+  list=list.filter(b=>(!category||b.ledgerTransactionCount>0)&&Number.isFinite(vendorSearchRank(searchView(b),search))).sort((a,b)=>compareVendorSearch(searchView(a),searchView(b),search));
+  list.forEach(book=>delete book._searchRows);
   const totalDue=roundMoney(list.reduce((n,b)=>n+Math.max(0,num(b.ledgerClosingBalance)),0)),totalAdvance=roundMoney(list.reduce((n,b)=>n+Math.max(0,-num(b.ledgerClosingBalance)),0));
-  res.json({ success: true, vendors: list, totalOutstanding: list.reduce((n, b) => n + b.outstanding, 0), totalDue, totalAdvance });
+  res.json({ success: true, summaryOnly, vendors: list, totalOutstanding: list.reduce((n, b) => n + b.outstanding, 0), totalDue, totalAdvance });
 });
 router.post('/api/expenses/vendors', (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ success: false, error: 'Owner/Admin only.' });
@@ -8794,7 +8820,7 @@ router.get('/api/expenses/balance-sheet',(req,res)=>{
   res.json({success:true,asOf,natures,assets:{accounts:accounts.filter(x=>x.balance>0),bankAndCash:roundMoney(bankAndCash),receivables:roundMoney(receivables),employeeRefundRecoveries:roundMoney(employeeRefundRecoveries),refundCredits:roundMoney(refundCredits),total:totalAssets},liabilities:{overdrafts:roundMoney(overdrafts),vendorPayables:roundMoney(vendorPayables),procurementPayables:roundMoney(procurement),reimbursements:roundMoney(reimbursements),loans:loanPrincipal,loanDetails:loanDetails.map(l=>({id:l.id,nature:l.nature,lender:l.source,lenderKind:l.loanTerms&&l.loanTerms.lenderKind,dueDate:l.loanTerms&&l.loanTerms.dueDate,interestMethod:l.loanTerms&&l.loanTerms.interestMethod,annualRate:l.loanTerms&&l.loanTerms.annualRate,borrowed:l.borrowed,repaid:l.repaid,totalPaid:l.totalPaid,interestPaid:l.interestPaid,overdue:l.overdue,nextPayment:l.nextPayment,outstanding:l.outstanding,status:l.status})),total:totalLiabilities},equity:{recordedNetPosition:equity},note:'Recorded-system position only. Inventory, fixed assets, taxes and opening capital must be entered before this becomes a statutory balance sheet.'});
 });
 router.get('/api/expenses/audit-log',(req,res)=>{
-  if(!isAdmin(req))return res.status(403).json({success:false,error:'Owner/Admin only.'});const s=loadStore(),nature=req.query.nature?normalizedNature(req.query.nature):'',action=String(req.query.action||'').toUpperCase(),user=String(req.query.user||'').toLowerCase(),from=String(req.query.from||''),to=String(req.query.to||''),subject=String(req.query.subject||'').toLowerCase();
+  if(!isAdmin(req))return res.status(403).json({success:false,error:'Owner/Admin only.'});const s=accountingReadStore(req),nature=req.query.nature?normalizedNature(req.query.nature):'',action=String(req.query.action||'').toUpperCase(),user=String(req.query.user||'').toLowerCase(),from=String(req.query.from||''),to=String(req.query.to||''),subject=String(req.query.subject||'').toLowerCase();
   if(nature&&!approvalNatures(req).includes(nature))return res.status(403).json({success:false,error:'You cannot view this accounting entity.'});
   const allowed=approvalNatures(req),all=(s.auditLog||[]).filter(x=>allowed.includes(normalizedNature(x.nature))),matches=x=>(!nature||x.nature===nature)&&(!action||x.action===action)&&(!user||String(x.user).toLowerCase().includes(user))&&(!from||String(x.at).slice(0,10)>=from)&&(!to||String(x.at).slice(0,10)<=to)&&(!subject||String(x.subjectId+' '+x.subjectType+' '+x.account+' '+x.paymentId).toLowerCase().includes(subject)),entries=all.filter(matches).slice().reverse().slice(0,1000),expenseIds=Array.from(new Set(entries.filter(x=>x.subjectType==='expense').map(x=>x.subjectId)));
   const records=expenseIds.map(id=>{const timeline=all.filter(x=>x.subjectType==='expense'&&x.subjectId===id).sort((a,b)=>String(a.at).localeCompare(String(b.at))),current=(s.expenses||{})[id],created=timeline.find(x=>x.action==='CREATED'),deleted=timeline.find(x=>x.action==='DELETED'),snapshot=current||(created&&created.after)||(deleted&&deleted.before)||{};if(!created){timeline.unshift({id:'ORIGIN-'+id,at:snapshot.createdAt||((snapshot.date||'')+'T00:00:00.000Z'),user:snapshot.createdBy||snapshot.claimant||'unknown',action:'CREATED',subjectType:'expense',subjectId:id,nature:normalizedNature(snapshot.nature),account:'',paymentId:'',ip:'',device:'Unknown',userAgent:'',before:null,after:{nature:snapshot.nature,date:snapshot.date,vendor:snapshot.vendor,particulars:snapshot.particulars,amount:snapshot.amount,paymentType:snapshot.paymentType},note:'Original submission reconstructed from the expense record'});}return{id,nature:normalizedNature(snapshot.nature||timeline.at(-1)&&timeline.at(-1).nature),date:snapshot.date||'',vendor:snapshot.vendor||'',particulars:snapshot.particulars||'',amount:num(snapshot.amount),status:deleted?'deleted':(snapshot.status||''),claimant:snapshot.claimant||snapshot.createdBy||'',latestAt:timeline.at(-1)&&timeline.at(-1).at||'',timeline};}).sort((a,b)=>String(b.latestAt).localeCompare(String(a.latestAt))).slice(0,500);

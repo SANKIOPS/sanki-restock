@@ -193,6 +193,16 @@ test('spending dashboard exposes the same expense editor for ordinary payments, 
   assert.doesNotMatch(h.s.spendingPaymentCard({id:'RC-1',kind:'Bank-reconciled expense'},1),/data-expense-edit/);
 });
 
+test('vendor list is compact and expands one ledger inline without a popup',()=>{
+  assert.match(html,/vendorRequestQuery\(\{summary:'true'\}\)/);
+  assert.match(html,/data-vendor-detail-key=/);
+  assert.match(html,/if\(this\.open\)loadVendorDetail\(this,token\)/);
+  assert.match(html,/vendorRequestQuery\(\{detailKey:key\}\)/);
+  assert.match(html,/Expand to load transaction details/);
+  const lazySection=section('    function loadVendorDetail(','    function openVendorManager(');
+  assert.doesNotMatch(lazySection,/showModal\(|window\.open\(/);
+});
+
 test('all inline scripts parse after ledger action changes',()=>{
   for(const script of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))assert.doesNotThrow(()=>new vm.Script(script[1]));
 });

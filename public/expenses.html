@@ -2205,9 +2205,27 @@
       loadVendors();
     }
     var vendorLoadGeneration=0;
+    function vendorRequestQuery(extra){
+      var values={nature:el('vf_nature').value,from:el('vf_from').value,to:el('vf_to').value,search:el('vf_search').value,category:el('vf_category').value,source:el('panel').dataset.vsource||'expense'};
+      Object.keys(extra||{}).forEach(function(key){values[key]=extra[key];});
+      return '?'+Object.keys(values).map(function(key){return encodeURIComponent(key)+'='+encodeURIComponent(values[key]==null?'':values[key]);}).join('&');
+    }
+    function loadVendorDetail(card,summaryToken){
+      if(!card||card.dataset.vendorDetailState==='loaded'||card.dataset.vendorDetailState==='loading')return;
+      var detail=card.querySelector('[data-vendor-detail-host]'),key=card.dataset.vendorDetailKey,source=el('panel').dataset.vsource||'expense';
+      if(!detail||!key)return;
+      card.dataset.vendorDetailState='loading';detail.innerHTML='<div class="muted">Loading this vendor ledger…</div>';
+      api('/api/expenses/vendors'+vendorRequestQuery({detailKey:key})).then(function(d){
+        if(summaryToken!==vendorLoadGeneration||!card.isConnected)return;
+        if(!d.success||!d.vendors||!d.vendors.length){card.dataset.vendorDetailState='error';detail.innerHTML='<div class="neg">'+esc(d.error||'This vendor ledger could not be loaded.')+'</div><button class="btn mini ghost" type="button" data-vendor-detail-retry>Retry</button>';var retry=detail.querySelector('[data-vendor-detail-retry]');if(retry)retry.onclick=function(){card.dataset.vendorDetailState='';loadVendorDetail(card,summaryToken);};return;}
+        var v=d.vendors[0];(v.entries||[]).forEach(function(e){expensesById[e.id]=e;});
+        var selectedEntity=el('vf_nature').value,manage=vendorManagementActions(v,selectedEntity,source),breakdown=(v.entityBalances||[]).length>1?'<div class="muted" style="margin:7px 0">'+v.entityBalances.map(function(x){return '<b>'+esc(x.nature)+'</b> '+vendorBalanceHtml(x.ledgerClosingBalance);}).join(' · ')+'</div>':'';
+        detail.innerHTML=breakdown+manage+vendorLedgerTable(v);card.dataset.vendorDetailState='loaded';bindExpenseLedgerActions(detail);
+      }).catch(function(error){if(summaryToken!==vendorLoadGeneration||!card.isConnected)return;card.dataset.vendorDetailState='error';detail.innerHTML='<div class="neg">'+esc(error.message||'Could not load this vendor ledger.')+'</div><button class="btn mini ghost" type="button" data-vendor-detail-retry>Retry</button>';var retry=detail.querySelector('[data-vendor-detail-retry]');if(retry)retry.onclick=function(){card.dataset.vendorDetailState='';loadVendorDetail(card,summaryToken);};});
+    }
     function loadVendors(){
       var host=el('vtable'),token=++vendorLoadGeneration,source=el('panel').dataset.vsource||'expense';host.textContent='Loading…';
-      api('/api/expenses/vendors?nature='+encodeURIComponent(el('vf_nature').value)+'&from='+el('vf_from').value+'&to='+el('vf_to').value+'&search='+encodeURIComponent(el('vf_search').value)+'&category='+encodeURIComponent(el('vf_category').value)+'&source='+encodeURIComponent(el('panel').dataset.vsource||'expense')).then(function(d){
+      api('/api/expenses/vendors'+vendorRequestQuery({summary:'true'})).then(function(d){
         if(token!==vendorLoadGeneration||host!==el('vtable'))return;
         if(!d.success){host.textContent=d.error||'Could not load party ledgers.';return;}
         if(source==='loan'){host.innerHTML='<div class="stats"><div class="stat"><div class="k">Principal received</div><div class="v">'+fmt(d.totals.borrowed)+'</div></div><div class="stat"><div class="k">Principal repaid</div><div class="v">'+fmt(d.totals.repaid)+'</div></div><div class="stat"><div class="k">Outstanding loan liability</div><div class="v neg">'+fmt(d.totals.outstanding)+'</div></div></div>'+ExpenseLoans.renderParties(d,el('vf_sort').value);ExpenseLoans.bindParties(host,d,loanPartyUiOptions());return;}
@@ -2216,13 +2234,11 @@
         var vendors=d.vendors.slice(),sort=el('vf_sort').value;if(sort==='amount_asc')vendors.sort(function(a,b){return Number(a.outstanding||0)-Number(b.outstanding||0)||String(a.name).localeCompare(String(b.name));});if(sort==='amount_desc')vendors.sort(function(a,b){return Number(b.outstanding||0)-Number(a.outstanding||0)||String(a.name).localeCompare(String(b.name));});
         vendorPaymentProofRows={};vendorPaymentProofSequence=0;
         var rows = vendors.map(function(v,vi){
-          (v.entries||[]).forEach(function(e){expensesById[e.id]=e;});
-          var entities=v.entities&&v.entities.length?v.entities:[v.nature],selectedEntity=el('vf_nature').value,manage=vendorManagementActions(v,selectedEntity,source);
-          var breakdown=(v.entityBalances||[]).length>1?'<div class="muted" style="margin:7px 0">'+v.entityBalances.map(function(x){return '<b>'+esc(x.nature)+'</b> '+vendorBalanceHtml(x.ledgerClosingBalance);}).join(' · ')+'</div>':'';
-          return '<details class="claim-card"><summary><div class="claim-head"><div class="claim-date"><b>#'+(vi+1)+'</b> · '+entities.map(esc).join(' + ')+(v.tags||[]).map(function(tag){return ' · '+esc(tag);}).join('')+'</div><span class="tag">'+Number(v.ledgerTransactionCount||0)+' transactions</span></div><div class="claim-main"><div class="claim-desc">'+esc(v.name)+'</div><div class="claim-amount">'+vendorBalanceHtml(v.ledgerClosingBalance)+'</div></div></summary><div class="claim-detail">'+breakdown+manage+vendorLedgerTable(v)+'</div></details>';
+          var entities=v.entities&&v.entities.length?v.entities:[v.nature];
+          return '<details class="claim-card" data-vendor-detail-key="'+esc(v.sharedKey||'')+'"><summary><div class="claim-head"><div class="claim-date"><b>#'+(vi+1)+'</b> · '+entities.map(esc).join(' + ')+(v.tags||[]).map(function(tag){return ' · '+esc(tag);}).join('')+'</div><span class="tag">'+Number(v.ledgerTransactionCount||0)+' transactions</span></div><div class="claim-main"><div class="claim-desc">'+esc(v.name)+'</div><div class="claim-amount">'+vendorBalanceHtml(v.ledgerClosingBalance)+'</div></div></summary><div class="claim-detail" data-vendor-detail-host><div class="muted">Expand to load transaction details.</div></div></details>';
         }).join('');
         el('vtable').innerHTML = vendorTotals+'<div class="claim-list">'+rows+'</div>';
-        bindExpenseLedgerActions(host);
+        Array.prototype.forEach.call(host.querySelectorAll('[data-vendor-detail-key]'),function(card){card.addEventListener('toggle',function(){if(this.open)loadVendorDetail(this,token);});});
       }).catch(function(error){if(token===vendorLoadGeneration&&host===el('vtable'))host.textContent=error.message||'Could not load party ledgers.';});
     }
     function openVendorManager(mode,nature,name){

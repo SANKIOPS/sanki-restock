@@ -40,6 +40,27 @@ test('ledger rows expose exact regular expense/payment identity and payment-spec
   assert.equal(payment.paymentProofAvailable, true);
 });
 
+test('compact vendor summaries preserve balances and load only the expanded ledger on demand', () => {
+  const first = expense('EX-SUMMARY-1', 'Vendor One'), second = expense('EX-SUMMARY-2', 'Vendor Two');
+  second.amount = 250; second.paidAmount = 100; second.payments[0].amount = 100;
+  seed({ expenses: { [first.id]: first, [second.id]: second }, vendors: { 'vendor one': { name: 'Vendor One' }, 'vendor two': { name: 'Vendor Two' } } });
+  const full = invoke('GET', '/api/expenses/vendors', { query: { nature: 'SANKI' } }).body;
+  const compact = invoke('GET', '/api/expenses/vendors', { query: { nature: 'SANKI', summary: 'true' } }).body;
+  assert.equal(compact.summaryOnly, true);
+  assert.equal(compact.totalDue, full.totalDue); assert.equal(compact.totalAdvance, full.totalAdvance);
+  for (const summary of compact.vendors) {
+    const original = full.vendors.find(row => row.sharedKey === summary.sharedKey);
+    assert.ok(original); assert.equal(summary.ledgerClosingBalance, original.ledgerClosingBalance);
+    assert.equal(summary.ledgerTransactionCount, original.ledgerTransactionCount);
+    assert.deepEqual(summary.entries, []); assert.deepEqual(summary.ledgerRows, []);
+  }
+  const target = compact.vendors.find(row => row.name === 'Vendor Two');
+  const detail = invoke('GET', '/api/expenses/vendors', { query: { nature: 'SANKI', detailKey: target.sharedKey } }).body;
+  assert.equal(detail.vendors.length, 1); assert.equal(detail.vendors[0].name, 'Vendor Two');
+  assert.equal(detail.vendors[0].ledgerClosingBalance, full.vendors.find(row => row.name === 'Vendor Two').ledgerClosingBalance);
+  assert.ok(detail.vendors[0].ledgerRows.length > 0); assert.ok(detail.vendors[0].entries.length > 0);
+});
+
 test('opening, advance and credit-card statement rows retain provenance and cannot edit a regular expense', () => {
   seed({ vendors: { uj: { name: 'UJ' } }, vendorOpeningPayables: [{ ...expense('VOP-1', 'UJ'), source: 'opening_vendor_payable' }], vendorAdvances: [{ id: 'VADV-1', nature: 'SANKI', vendor: 'UJ', date: '2097-02-03', amount: 30, remainingAmount: 30, proof: '/api/expenses/photo/advance-only.jpg' }], reconciliationExpenses: [{ id: 'CCE-ST-ROW', nature: 'SANKI', vendor: 'UJ', date: '2097-02-01', amount: 40, category: 'Flowers', account: 'Card 1234', creditCardStatementId: 'ST-1', creditCardRowId: 'ROW-1' }] });
   const rows = invoke('GET', '/api/expenses/vendors', { query: { nature: 'SANKI', search: 'UJ' } }).body.vendors[0].ledgerRows;
