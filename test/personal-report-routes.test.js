@@ -23,7 +23,7 @@ test('personal report settings are owner-only and never edit financial movements
 test('compact PERSONAL response exposes the simple personal workbook',async()=>{
  const response=await invoke('GET','/api/expenses/compact-report',{query:{entity:'PERSONAL',from:'2026-10-01',to:'2026-10-31'}});assert.equal(response.status,200,JSON.stringify(response.body));
  assert.equal(response.body.personal.spending.total,50000);assert.equal(response.body.personal.moneyTaken.receivedTotal,10000);assert.equal(response.body.personal.moneyTaken.permanentTotal,0);assert.equal(response.body.personal.moneyTaken.personalUseBySource.SANKI,undefined,'a Personal-bank expense is not relabelled as SANKI from an old verbal setting');assert.equal(response.body.personal.spending.budgets[0].budget,25000);assert.equal(response.body.personal.review.rows.length,0);
- assert.equal(response.body.personal.loanUsage[0].businessUse,40000);assert.equal(response.body.personal.loanUsage[0].personalPortion,60000);assert.equal(response.body.personal.loanPools[0].calculationProven,false);assert.equal(response.body.personal.settlements.youOweBusinessTotal,10000);assert.equal(response.body.personal.review.loanRows.length,1);
+ assert.equal(response.body.personal.loanUsage[0].businessUse,40000);assert.equal(response.body.personal.loanUsage[0].verifiedPersonalUse,0);assert.equal(response.body.personal.loanUsage[0].unallocatedPrincipal,60000);assert.equal(response.body.personal.loanPools[0].calculationProven,false);assert.equal(response.body.personal.settlements.youOweBusinessTotal,10000);assert.equal(response.body.personal.review.loanRows.length,1);
  assert.match(response.body.personal.basis,/counted once/i);
 });
 

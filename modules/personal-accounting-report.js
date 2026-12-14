@@ -78,10 +78,11 @@ function receiptOrder(loan){
   return matched?Number(matched[1]):Number.MAX_SAFE_INTEGER;
 }
 function allocateLoanUsage(store,{from,to,accountChecks={},accountOwners={}}){
-  // The management split is deliberately simple: principal sent from the
-  // receiving Personal account to the borrowing business is business
-  // allocation. Principal repaid to the lender is separate. The remainder is
-  // the Personal portion. Individual expenses are not assigned to a loan.
+  // Loan use is evidence-based. Principal sent from the receiving Personal
+  // account to the borrowing business is verified business use. Principal
+  // repaid to the lender is separate. A residual is unallocated principal;
+  // it is never assumed to be personal use merely because it has not yet been
+  // tied to a transfer, repayment or other verified transaction.
   // A staged reconciliation entry is not accounting evidence yet. Build the
   // loan position from finalized receipts and repayments only.
   const finalizedStore={...store,
@@ -94,7 +95,7 @@ function allocateLoanUsage(store,{from,to,accountChecks={},accountOwners={}}){
   // business loan register and can never create a Personal settlement.
   const catalog=loans.catalog(finalizedStore,to).filter(loan=>nature(loan.nature)==='PERSONAL'||nature(accountOwners[loan.account])==='PERSONAL'||KNOWN_SANKI_LOANS.has(loan.id)).sort((a,b)=>String(a.date).localeCompare(String(b.date))||receiptOrder(a)-receiptOrder(b)||String(a.createdAt||'').localeCompare(String(b.createdAt||''))||String(a.id).localeCompare(String(b.id)));
   for(const loan of catalog)if(!['SANKI','SAMAST','PERSONAL'].includes(loanOwner(store,loan)))throw Object.assign(Error('Loan '+loan.id+' has no valid borrower entity. Personal settlement was not calculated.'),{status:409});
-  const reports=new Map(catalog.map(loan=>[loan.id,{id:loan.id,date:loan.date,lender:loan.source||'Lender',reference:loan.bankReference||loan.bankReconciliationEvidence&&loan.bankReconciliationEvidence.reference||loan.id,account:loan.account,owner:loanOwner(store,loan),borrowed:money(loan.borrowed),repaid:money(loan.repaid),outstanding:money(loan.outstanding),businessUse:0,personalUse:0,personalPortion:0,personalPrincipalRepaid:0,businessPrincipalRepaid:0,unresolvedPrincipalRepaid:0,personalPrincipalApplied:0,personalPaidForBusiness:0,periodBusinessUse:0,events:[],accountCheck:accountChecks[loan.id]||accountChecks[loan.account]||null} ]));
+  const reports=new Map(catalog.map(loan=>{const borrowed=money(loan.borrowed),reference=loan.bankReference||loan.bankReconciliationEvidence&&loan.bankReconciliationEvidence.reference||loan.id;return[loan.id,{id:loan.id,date:loan.date,lender:loan.source||'Lender',reference,account:loan.account,owner:loanOwner(store,loan),borrowed,repaid:money(loan.repaid),outstanding:money(loan.outstanding),businessUse:0,verifiedPersonalUse:0,unallocatedPrincipal:0,personalUse:0,personalPortion:0,personalPrincipalRepaid:0,businessPrincipalRepaid:0,unresolvedPrincipalRepaid:0,personalPrincipalApplied:0,personalPaidForBusiness:0,periodBusinessUse:0,events:[{id:loan.id,date:loan.date,kind:'loan_received',description:'Loan principal received from '+(loan.source||'lender'),account:loan.account,amount:borrowed,use:'Loan received',reference}],accountCheck:accountChecks[loan.id]||accountChecks[loan.account]||null}];}));
   // A transfer from the receiving Personal account to the borrowing business
   // is the strongest evidence of business allocation. Do not reduce that
   // capacity using a later principal repayment before matching the transfer.
@@ -128,22 +129,22 @@ function allocateLoanUsage(store,{from,to,accountChecks={},accountOwners={}}){
     const room=money(Math.max(0,report.borrowed-report.businessUse));
     report.personalPrincipalApplied=money(Math.min(room,report.personalPrincipalRepaid));
     report.personalPaidForBusiness=money(Math.max(0,report.personalPrincipalRepaid-report.personalPrincipalApplied));
-    report.personalPortion=money(Math.max(0,room-report.personalPrincipalApplied));report.personalUse=report.personalPortion;report.remaining=report.personalPortion;report.allocationStatus=report.accountCheck&&report.accountCheck.matched?'Account matched':'Calculated from account transfers';report.allocationReason='Loan received minus transfers from '+report.account+' to '+report.owner+' minus principal actually repaid from Personal. Principal repaid by the business does not reduce the Personal portion.';
-    if(report.personalPortion)report.events.push({id:report.id+'/PERSONAL',date:'',kind:'personal_portion',description:'Business-owned loan principal remaining with Personal',account:report.account,amount:report.personalPortion,use:'Personal portion'});
+    report.unallocatedPrincipal=money(Math.max(0,room-report.personalPrincipalApplied-report.verifiedPersonalUse));report.personalUse=report.verifiedPersonalUse;report.personalPortion=report.verifiedPersonalUse;report.remaining=report.unallocatedPrincipal;report.allocationComplete=!report.unallocatedPrincipal;report.allocationStatus=report.unallocatedPrincipal?'Use still to trace':report.accountCheck&&report.accountCheck.matched?'Fully traced; account matched':'Fully traced; account check pending';report.allocationReason='Loan received minus verified transfers to '+report.owner+' minus principal actually repaid from Personal. Any remainder stays unallocated until transaction evidence proves where it was used; it is not assumed to be personal.';
+    if(report.unallocatedPrincipal)report.events.push({id:report.id+'/UNALLOCATED',date:'',kind:'unallocated_principal',description:'Principal not yet tied to a verified use or repayment',account:report.account,amount:report.unallocatedPrincipal,use:'Still to trace — not treated as personal'});
     if(report.personalPaidForBusiness)report.events.push({id:report.id+'/PERSONAL-EXCESS-REPAYMENT',date:'',kind:'personal_paid_for_business',description:'Personal principal repayment exceeded the loan principal remaining with Personal',account:report.account,amount:report.personalPaidForBusiness,use:report.owner+' must return this to Personal'});
   }
   const poolMap=new Map();
   for(const report of reports.values()){
-    const key=report.owner+'\u0000'+report.account,pool=poolMap.get(key)||{id:'POOL-'+report.owner+'-'+report.account,owner:report.owner,account:report.account,lenders:[],loanIds:[],borrowed:0,repaid:0,outstanding:0,businessUse:0,personalPortion:0,personalPrincipalRepaid:0,businessPrincipalRepaid:0,unresolvedPrincipalRepaid:0,personalPrincipalApplied:0,personalPaidForBusiness:0,events:[],accountCheck:report.accountCheck||null};
-    pool.lenders.push(report.lender);pool.loanIds.push(report.id);for(const field of ['borrowed','repaid','outstanding','businessUse','personalPrincipalRepaid','businessPrincipalRepaid','unresolvedPrincipalRepaid'])pool[field]=money(pool[field]+Number(report[field]||0));
-    for(const event of report.events.filter(row=>!['personal_portion','personal_paid_for_business'].includes(row.kind))){const existing=pool.events.find(row=>row.id===event.id&&row.kind===event.kind);if(existing)existing.amount=money(existing.amount+Number(event.amount||0));else pool.events.push({...event});}
+    const key=report.owner+'\u0000'+report.account,pool=poolMap.get(key)||{id:'POOL-'+report.owner+'-'+report.account,owner:report.owner,account:report.account,lenders:[],loanIds:[],borrowed:0,repaid:0,outstanding:0,businessUse:0,verifiedPersonalUse:0,unallocatedPrincipal:0,personalPortion:0,personalPrincipalRepaid:0,businessPrincipalRepaid:0,unresolvedPrincipalRepaid:0,personalPrincipalApplied:0,personalPaidForBusiness:0,events:[],accountCheck:report.accountCheck||null};
+    pool.lenders.push(report.lender);pool.loanIds.push(report.id);for(const field of ['borrowed','repaid','outstanding','businessUse','verifiedPersonalUse','personalPrincipalRepaid','businessPrincipalRepaid','unresolvedPrincipalRepaid'])pool[field]=money(pool[field]+Number(report[field]||0));
+    for(const event of report.events.filter(row=>!['unallocated_principal','personal_paid_for_business'].includes(row.kind))){const existing=pool.events.find(row=>row.id===event.id&&row.kind===event.kind);if(existing)existing.amount=money(existing.amount+Number(event.amount||0));else pool.events.push({...event});}
     poolMap.set(key,pool);
   }
   const accountChecksConfigured=Object.keys(accountChecks||{}).length>0,pools=[...poolMap.values()].map(pool=>{
-    const room=money(Math.max(0,pool.borrowed-pool.businessUse));pool.personalPrincipalApplied=money(Math.min(room,pool.personalPrincipalRepaid));pool.personalPaidForBusiness=money(Math.max(0,pool.personalPrincipalRepaid-pool.personalPrincipalApplied));pool.personalPortion=money(Math.max(0,room-pool.personalPrincipalApplied));
-    if(pool.personalPortion)pool.events.push({id:pool.id+'/PERSONAL',date:'',kind:'personal_portion',description:'Business-owned loan principal remaining with Personal',account:pool.account,amount:pool.personalPortion,use:'Personal portion'});
+    const room=money(Math.max(0,pool.borrowed-pool.businessUse));pool.personalPrincipalApplied=money(Math.min(room,pool.personalPrincipalRepaid));pool.personalPaidForBusiness=money(Math.max(0,pool.personalPrincipalRepaid-pool.personalPrincipalApplied));pool.unallocatedPrincipal=money(Math.max(0,room-pool.personalPrincipalApplied-pool.verifiedPersonalUse));pool.personalPortion=pool.verifiedPersonalUse;pool.allocationComplete=!pool.unallocatedPrincipal;
+    if(pool.unallocatedPrincipal)pool.events.push({id:pool.id+'/UNALLOCATED',date:'',kind:'unallocated_principal',description:'Principal not yet tied to a verified use or repayment',account:pool.account,amount:pool.unallocatedPrincipal,use:'Still to trace — not treated as personal'});
     if(pool.personalPaidForBusiness)pool.events.push({id:pool.id+'/PERSONAL-EXCESS-REPAYMENT',date:'',kind:'personal_paid_for_business',description:'Personal principal repayment exceeded the loan principal remaining with Personal',account:pool.account,amount:pool.personalPaidForBusiness,use:pool.owner+' must return this to Personal'});
-    pool.lender=[...new Set(pool.lenders)].join(' + ');pool.reference=pool.loanIds.join(' + ');pool.loanSpecificAllocationProven=pool.loanIds.length===1;const accountMatched=!accountChecksConfigured||pool.accountCheck?.matched===true;pool.calculationProven=accountMatched&&!pool.unresolvedPrincipalRepaid;pool.blockers=[];if(!accountMatched)pool.blockers.push('The receiving account is not bank-verified through '+to+' without reconciliation warnings. The calculated split is visible, but no amount is added to Money to Settle.');if(pool.unresolvedPrincipalRepaid)pool.blockers.push('₹'+pool.unresolvedPrincipalRepaid.toFixed(2)+' of principal repayment uses an account whose owner is not proven. It was not used to reduce the Personal portion.');pool.allocationStatus=pool.calculationProven?'Account matched':pool.loanIds.length>1?'Account pool calculated; verification pending':'Calculated split; verification pending';pool.allocationReason='All business-owned loans received in '+pool.account+' for '+pool.owner+' are pooled. Actual transfers to the borrower are business allocation. Only principal repaid from a proven Personal account reduces the Personal portion; business-paid principal does not. No arbitrary lender-by-lender split is presented.';return pool;
+    pool.lender=[...new Set(pool.lenders)].join(' + ');pool.reference=pool.loanIds.join(' + ');pool.loanSpecificAllocationProven=pool.loanIds.length===1;const accountMatched=!accountChecksConfigured||pool.accountCheck?.matched===true;pool.calculationProven=accountMatched&&!pool.unresolvedPrincipalRepaid;pool.blockers=[];if(!accountMatched)pool.blockers.push('The receiving account is not bank-verified through '+to+' without reconciliation warnings. The evidence split is visible, but no unverified amount is added to Money to Settle.');if(pool.unresolvedPrincipalRepaid)pool.blockers.push('₹'+pool.unresolvedPrincipalRepaid.toFixed(2)+' of principal repayment uses an account whose owner is not proven. It was not used in the allocation.');if(pool.unallocatedPrincipal)pool.blockers.push('₹'+pool.unallocatedPrincipal.toFixed(2)+' of principal is still unallocated. It is not tied to a verified business transfer, explicit personal-use transaction or principal repayment, so it is not treated as personal use.');pool.allocationStatus=pool.unallocatedPrincipal?'Use still to trace':pool.calculationProven?'Fully traced; account matched':'Fully traced; account check pending';pool.allocationReason='All business-owned loans received in '+pool.account+' for '+pool.owner+' are pooled. Actual transfers to the borrower are verified business use. Only explicit transaction evidence may establish personal use. Any residual stays unallocated, and no arbitrary lender-by-lender split is presented.';return pool;
   });
   return{loans:[...reports.values()],pools,businessTransferAllocations};
 }
@@ -230,14 +231,14 @@ function build(store,{from,to,viewer='',spendingRows=[],monthSpendingRows=spendi
   for(const [entity,amount] of Object.entries(transferDueFromBusiness))if(amount>0)owesYou.push({id:'TRANSFER-DUE-'+entity,date:'',entity,category:'Temporary transfer',description:'Temporary personal money sent to business',amount});
   for(const loan of loanUsage.pools.filter(row=>row.calculationProven&&row.owner!=='PERSONAL'&&row.personalPaidForBusiness>0))owesYou.push({id:loan.id+'/PERSONAL-PRINCIPAL',date:'',entity:loan.owner,category:'Loan principal',description:'Principal paid personally beyond the business-loan amount remaining with Personal',amount:money(loan.personalPaidForBusiness)});
   const oweRows=Object.entries(transferDueToBusiness).filter(([,amount])=>amount>0).map(([entity,amount])=>({entity,reason:'Temporary business money received',amount:money(amount)}));
-  const loanPersonalByOwner={};for(const loan of loanUsage.pools.filter(row=>row.calculationProven&&row.owner!=='PERSONAL'))loanPersonalByOwner[loan.owner]=money((loanPersonalByOwner[loan.owner]||0)+Number(loan.personalPortion||0));
-  for(const [entity,amount] of Object.entries(loanPersonalByOwner))if(amount>0)oweRows.push({entity,reason:'Business loan personal portion',amount});
+  const loanPersonalByOwner={};for(const loan of loanUsage.pools.filter(row=>row.calculationProven&&row.owner!=='PERSONAL'))loanPersonalByOwner[loan.owner]=money((loanPersonalByOwner[loan.owner]||0)+Number(loan.verifiedPersonalUse||0));
+  for(const [entity,amount] of Object.entries(loanPersonalByOwner))if(amount>0)oweRows.push({entity,reason:'Verified personal use of business loan principal',amount});
   for(const position of provenAccountPositions)if(position.personalDeficitClosing>0)oweRows.push({entity:'SAMAST',reason:'Personal deficit in shared account '+position.account,amount:money(position.personalDeficitClosing),account:position.account,basis:position.basis});
 
   const total=array=>money(array.reduce((sum,row)=>sum+Number(row.amount||0),0));
   const integrityBlockers=[
     ...pendingAccountPositions.flatMap(row=>(row.blockers||[]).map(message=>row.account+': '+message)),
-    ...loanUsage.pools.filter(row=>!row.calculationProven).flatMap(row=>row.blockers.map(message=>row.account+': '+message)),
+    ...loanUsage.pools.filter(row=>!row.calculationProven||!row.allocationComplete).flatMap(row=>row.blockers.map(message=>row.account+': '+message)),
     ...(transferReview.length?[transferReview.length+' cross-entity transfer purpose(s) still need accounting treatment.']:[]),
     ...(unlinkedRows.length?[unlinkedRows.length+' potential Sewak Park funding payment(s) still need transaction evidence.']:[])
   ];
@@ -249,7 +250,7 @@ function build(store,{from,to,viewer='',spendingRows=[],monthSpendingRows=spendi
   ].map(row=>({...row,matched:Math.abs(row.amount-row.expected)<.005}));
   if(integrityChecks.some(row=>!row.matched))throw Object.assign(Error('Personal report arithmetic did not reconcile. No totals were returned.'),{status:409});
   return{
-    basis:'Personal spending is counted once. For a business loan received in a Personal account: amount transferred from that receiving account to the borrowing business is the business allocation; principal repaid is separate; the remainder is the Personal portion. The account closing check shows whether the bank ledger matches.',
+    basis:'Personal spending is counted once. For a business loan received in a Personal account: verified transfers to the borrower are business use, explicit personal-use evidence is personal use, and principal repayments are separate. Any unexplained remainder stays unallocated and is never assumed to be personal use. The account closing check shows whether the bank ledger matches.',
     spending:{total:money(spending.reduce((sum,row)=>sum+Number(row.amount||0),0)),entries:spending,budgetMonth,budgetFrom:monthFrom,budgetTo:to,budgets,budgetTotal:money(budgets.reduce((sum,row)=>sum+Number(row.budget||0),0)),budgetActual:money(budgets.reduce((sum,row)=>sum+Number(row.actual||0),0)),overBudget:money(budgets.reduce((sum,row)=>sum+Math.max(0,-Number(row.remaining||0)),0))},
     moneyTaken:{
       sourceReceiptRows,sourceReceiptsBySource,sourceReceiptTotal:total(sourceReceiptRows),
@@ -261,14 +262,15 @@ function build(store,{from,to,viewer='',spendingRows=[],monthSpendingRows=spendi
       // expenses are deliberately separate so the two figures cannot be
       // accidentally added together or presented as the same thing.
       permanentRows,bySource:bySource(permanentRows),permanentTotal:total(permanentRows),
-      loanPersonalTotal:money(loanUsage.pools.reduce((sum,row)=>sum+Number(row.personalPortion||0),0)),
-      loanPersonalProvenTotal:money(loanUsage.pools.filter(row=>row.calculationProven).reduce((sum,row)=>sum+Number(row.personalPortion||0),0))
+      loanPersonalTotal:money(loanUsage.pools.reduce((sum,row)=>sum+Number(row.verifiedPersonalUse||0),0)),
+      loanPersonalProvenTotal:money(loanUsage.pools.filter(row=>row.calculationProven).reduce((sum,row)=>sum+Number(row.verifiedPersonalUse||0),0)),
+      loanUnallocatedTotal:money(loanUsage.pools.reduce((sum,row)=>sum+Number(row.unallocatedPrincipal||0),0))
     },
     settlements:{businessOwesYou:owesYou,businessOwesYouTotal:total(owesYou),youOweBusiness:oweRows,youOweBusinessTotal:total(oweRows),recordedSettlements:transferSettlements,unappliedSettlements:transferSettlements.filter(row=>row.unapplied>0),unappliedSettlementTotal:money(transferSettlements.reduce((sum,row)=>sum+Number(row.unapplied||0),0))},
     loanUsage:loanUsage.loans,loanPools:loanUsage.pools,
     accounts,transfers,
     integrity:{status:integrityBlockers.length?'needs_review':'ready',blockers:integrityBlockers,checks:integrityChecks},
-    review:{rows:review,sources:[],total:0,transferRows:transferReview,loanRows:loanUsage.pools.filter(row=>!row.calculationProven)}
+    review:{rows:review,sources:[],total:0,transferRows:transferReview,loanRows:loanUsage.pools.filter(row=>!row.calculationProven||!row.allocationComplete)}
   };
 }
 

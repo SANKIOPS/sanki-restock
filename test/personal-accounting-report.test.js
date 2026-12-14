@@ -37,19 +37,34 @@ const transfers=s=>s.transfers.map(row=>({id:row.id,date:row.date,from:row.fromA
 test('SANKI loans use actual transfers from the receiving account',()=>{
   const store=fixture(),result=report.build(store,{from:'2026-10-01',to:'2026-10-31',viewer:'owner',spendingRows:spending(),transfers:transfers(store),loanAccountChecks:{'ICICI Bank 0993':{matched:true,reconciledThrough:'2026-10-31'}}});
   assert.deepEqual(result.loanUsage.map(row=>row.owner),['SANKI','SANKI']);
-  assert.deepEqual(result.loanUsage.map(row=>[row.id,row.businessUse,row.personalPortion,row.allocationStatus]),[
-    ['REC-00200',500000,500000,'Account matched'],['REC-00201',0,1000000,'Account matched']
+  assert.deepEqual(result.loanUsage.map(row=>[row.id,row.businessUse,row.verifiedPersonalUse,row.unallocatedPrincipal,row.allocationStatus]),[
+    ['REC-00200',500000,0,500000,'Use still to trace'],['REC-00201',0,0,1000000,'Use still to trace']
   ]);
   assert.deepEqual(result.loanUsage[0].events.map(row=>[row.id,row.amount,row.use]),[
-    ['TR-BUSINESS',500000,'Allocated to SANKI'],['REC-00200/PERSONAL',500000,'Personal portion']
+    ['REC-00200',1000000,'Loan received'],['TR-BUSINESS',500000,'Allocated to SANKI'],['REC-00200/UNALLOCATED',500000,'Still to trace — not treated as personal']
   ]);
-  assert.deepEqual(result.loanPools.map(row=>[row.owner,row.account,row.borrowed,row.businessUse,row.personalPortion,row.loanSpecificAllocationProven]),[['SANKI','ICICI Bank 0993',2000000,500000,1500000,false]]);
+  assert.deepEqual(result.loanPools.map(row=>[row.owner,row.account,row.borrowed,row.businessUse,row.verifiedPersonalUse,row.unallocatedPrincipal,row.loanSpecificAllocationProven]),[['SANKI','ICICI Bank 0993',2000000,500000,0,1500000,false]]);
   assert.equal(result.spending.total,160000,'spending is counted once, not again as loan use');
   assert.equal(result.spending.budgets.find(row=>row.category==='Food').group,'Living & Lifestyle');
   assert.deepEqual(result.spending.budgets.map(row=>row.category),['Food','Food & Drinks'],'categories are highest-spending first inside the group');
   assert.deepEqual(result.spending.entries.map(row=>row.id),['P3/PAY-001','P2/PAY-001','P1/PAY-001'],'individual entries are newest-date first');
-  assert.equal(result.settlements.youOweBusinessTotal,1500000);
-  assert.deepEqual(result.settlements.youOweBusiness,[{entity:'SANKI',reason:'Business loan personal portion',amount:1500000}]);
+  assert.equal(result.settlements.youOweBusinessTotal,0,'unallocated principal is never treated as a Personal debt');
+  assert.deepEqual(result.settlements.youOweBusiness,[]);
+});
+
+test('the live 20 lakh loan pool shows 16 lakh verified business use and 4 lakh unallocated, never personal',()=>{
+  const store={receipts:[
+    {id:'REC-00200',date:'2026-10-15',nature:'PERSONAL',account:'ICICI Bank 0993',amount:1000000,source:'Amit Buch',receiptType:'loan_received',loanTerms:{borrowerNature:'SANKI'}},
+    {id:'REC-00201',date:'2026-10-15',nature:'PERSONAL',account:'ICICI Bank 0993',amount:1000000,source:'Second loan',receiptType:'loan_received',loanTerms:{borrowerNature:'SANKI'}}
+  ],loanRepayments:[],expenses:{},transfers:[
+    {id:'TR-00175',date:'2026-10-17',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:'ICICI Bank 0993',toAccount:'Axis Bank 3448',amount:500000},
+    {id:'TR-00244',date:'2026-10-20',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:'ICICI Bank 0993',toAccount:'Axis Bank 3448',amount:250000},
+    {id:'TR-00263',date:'2026-10-24',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:'ICICI Bank 0993',toAccount:'Axis Bank 3448',amount:850000}
+  ],personalReporting:{}};
+  const result=report.build(store,{from:'2026-10-01',to:'2026-12-14',spendingRows:[],transfers:[],loanAccountChecks:{'ICICI Bank 0993':{matched:true,reconciledThrough:'2026-12-07'}},accountOwners:{'ICICI Bank 0993':'PERSONAL','Axis Bank 3448':'SANKI'}}),pool=result.loanPools[0];
+  assert.equal(pool.borrowed,2000000);assert.equal(pool.businessUse,1600000);assert.equal(pool.verifiedPersonalUse,0);assert.equal(pool.unallocatedPrincipal,400000);
+  assert.equal(pool.events.filter(row=>row.kind==='business_transfer').reduce((sum,row)=>sum+row.amount,0),1600000);
+  assert.equal(result.settlements.youOweBusinessTotal,0);assert.match(pool.blockers.join(' '),/not treated as personal use/);
 });
 
 test('owner withdrawal label alone is not proof that a transfer is permanent',()=>{
@@ -169,26 +184,26 @@ test('unfinished reconciliation loans and transfers never enter personal totals'
 
 test('an unverified loan receiving account stays visible but creates no amount to settle',()=>{
   const store=fixture(),result=report.build(store,{from:'2026-10-01',to:'2026-10-31',spendingRows:[],transfers:transfers(store),loanAccountChecks:{'ICICI Bank 0993':{matched:false,reconciledThrough:'2026-10-24',warnings:['Bank check pending']}}});
-  assert.equal(result.loanPools[0].personalPortion,1500000);assert.equal(result.loanPools[0].calculationProven,false);
+  assert.equal(result.loanPools[0].verifiedPersonalUse,0);assert.equal(result.loanPools[0].unallocatedPrincipal,1500000);assert.equal(result.loanPools[0].calculationProven,false);
   assert.equal(result.settlements.youOweBusinessTotal,0);assert.equal(result.review.loanRows.length,1);assert.equal(result.integrity.status,'needs_review');
 });
 
 test('a future Personal-account loan uses its saved borrower entity instead of a hard-coded receipt id',()=>{
   const store={receipts:[{id:'REC-FUTURE',date:'2026-10-01',nature:'PERSONAL',account:'ICICI Bank 0993',amount:100000,source:'Future lender',receiptType:'loan_received',loanTerms:{borrowerNature:'SAMAST'}}],loanRepayments:[],expenses:{},transfers:[{id:'TR-FUTURE',date:'2026-10-02',fromNature:'PERSONAL',toNature:'SAMAST',fromAccount:'ICICI Bank 0993',toAccount:'IndusInd Bank 7883',amount:40000}],personalReporting:{}};
   const result=report.build(store,{from:'2026-10-01',to:'2026-10-31',spendingRows:[],transfers:[],loanAccountChecks:{'ICICI Bank 0993':{matched:true,reconciledThrough:'2026-10-31'}}});
-  assert.equal(result.loanPools[0].owner,'SAMAST');assert.equal(result.loanPools[0].businessUse,40000);assert.equal(result.loanPools[0].personalPortion,60000);assert.deepEqual(result.settlements.youOweBusiness,[{entity:'SAMAST',reason:'Business loan personal portion',amount:60000}]);
+  assert.equal(result.loanPools[0].owner,'SAMAST');assert.equal(result.loanPools[0].businessUse,40000);assert.equal(result.loanPools[0].verifiedPersonalUse,0);assert.equal(result.loanPools[0].unallocatedPrincipal,60000);assert.deepEqual(result.settlements.youOweBusiness,[]);
 });
 
 test('business-paid principal never reduces the business-loan amount still with Personal',()=>{
   const store={receipts:[{id:'REC-BUSINESS-LOAN',date:'2026-10-01',nature:'PERSONAL',account:'ICICI Bank 0993',amount:100000,source:'Lender',receiptType:'loan_received',loanTerms:{borrowerNature:'SANKI'}}],loanRepayments:[{id:'LOANPAY-BUSINESS',loanId:'REC-BUSINESS-LOAN',date:'2026-10-10',nature:'PERSONAL',account:'Axis Bank 3448',amount:50000,principalAmount:50000}],expenses:{},transfers:[{id:'TR-LOAN-BUSINESS',date:'2026-10-02',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:'ICICI Bank 0993',toAccount:'Axis Bank 3448',amount:60000}],personalReporting:{}};
   const result=report.build(store,{from:'2026-10-01',to:'2026-10-31',spendingRows:[],transfers:[],loanAccountChecks:{'ICICI Bank 0993':{matched:true,reconciledThrough:'2026-10-31'}},accountOwners:{'ICICI Bank 0993':'PERSONAL','Axis Bank 3448':'SANKI'}}),pool=result.loanPools[0];
-  assert.equal(pool.repaid,50000);assert.equal(pool.businessPrincipalRepaid,50000);assert.equal(pool.personalPrincipalRepaid,0);assert.equal(pool.businessUse,60000);assert.equal(pool.personalPortion,40000);assert.equal(result.settlements.youOweBusinessTotal,40000);
+  assert.equal(pool.repaid,50000);assert.equal(pool.businessPrincipalRepaid,50000);assert.equal(pool.personalPrincipalRepaid,0);assert.equal(pool.businessUse,60000);assert.equal(pool.verifiedPersonalUse,0);assert.equal(pool.unallocatedPrincipal,40000);assert.equal(result.settlements.youOweBusinessTotal,0);
 });
 
-test('Personal-paid principal reduces the Personal portion and any excess becomes business money owed back',()=>{
+test('Personal-paid principal reduces unallocated principal and any excess becomes business money owed back',()=>{
   const store={receipts:[{id:'REC-BUSINESS-LOAN',date:'2026-10-01',nature:'PERSONAL',account:'ICICI Bank 0993',amount:100000,source:'Lender',receiptType:'loan_received',loanTerms:{borrowerNature:'SANKI'}}],loanRepayments:[{id:'LOANPAY-PERSONAL',loanId:'REC-BUSINESS-LOAN',date:'2026-10-10',nature:'PERSONAL',account:'ICICI Bank 0993',amount:50000,principalAmount:50000}],expenses:{},transfers:[{id:'TR-LOAN-BUSINESS',date:'2026-10-02',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:'ICICI Bank 0993',toAccount:'Axis Bank 3448',amount:60000}],personalReporting:{}};
   const result=report.build(store,{from:'2026-10-01',to:'2026-10-31',spendingRows:[],transfers:[],loanAccountChecks:{'ICICI Bank 0993':{matched:true,reconciledThrough:'2026-10-31'}},accountOwners:{'ICICI Bank 0993':'PERSONAL','Axis Bank 3448':'SANKI'}}),pool=result.loanPools[0];
-  assert.equal(pool.personalPrincipalApplied,40000);assert.equal(pool.personalPaidForBusiness,10000);assert.equal(pool.personalPortion,0);assert.equal(result.settlements.youOweBusinessTotal,0);assert.equal(result.settlements.businessOwesYouTotal,10000);
+  assert.equal(pool.personalPrincipalApplied,40000);assert.equal(pool.personalPaidForBusiness,10000);assert.equal(pool.verifiedPersonalUse,0);assert.equal(pool.unallocatedPrincipal,0);assert.equal(result.settlements.youOweBusinessTotal,0);assert.equal(result.settlements.businessOwesYouTotal,10000);
 });
 
 test('loan allocation equations stay balanced across transfer and repayment combinations',()=>{
@@ -198,10 +213,10 @@ test('loan allocation equations stay balanced across transfer and repayment comb
     const transferRows=businessUse?[{id:'TO-BUSINESS',date:'2026-10-02',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:'ICICI Bank 0993',toAccount:'Axis Bank 3448',amount:businessUse}]:[];
     const store={receipts:[{id:'LOAN',date:'2026-10-01',nature:'PERSONAL',account:'ICICI Bank 0993',amount:100000,source:'Lender',receiptType:'loan_received',loanTerms:{borrowerNature:'SANKI'}}],loanRepayments:repayments,expenses:{},transfers:transferRows,personalReporting:{}};
     const result=report.build(store,{from:'2026-10-01',to:'2026-10-31',spendingRows:[],transfers:[],loanAccountChecks:{'ICICI Bank 0993':{matched:true,reconciledThrough:'2026-10-31'}},accountOwners:{'ICICI Bank 0993':'PERSONAL','Axis Bank 3448':'SANKI'}}),pool=result.loanPools[0];
-    assert.equal(pool.borrowed,pool.businessUse+pool.personalPrincipalApplied+pool.personalPortion,`borrowed split ${businessUse}/${personalPaid}/${businessPaid}`);
+    assert.equal(pool.borrowed,pool.businessUse+pool.verifiedPersonalUse+pool.personalPrincipalApplied+pool.unallocatedPrincipal,`borrowed split ${businessUse}/${personalPaid}/${businessPaid}`);
     assert.equal(pool.personalPrincipalRepaid,pool.personalPrincipalApplied+pool.personalPaidForBusiness,`personal repayment split ${businessUse}/${personalPaid}/${businessPaid}`);
-    assert.ok(pool.personalPortion>=0);assert.ok(pool.personalPaidForBusiness>=0);
-    assert.equal(result.settlements.youOweBusinessTotal,pool.personalPortion);
+    assert.ok(pool.unallocatedPrincipal>=0);assert.ok(pool.personalPaidForBusiness>=0);
+    assert.equal(result.settlements.youOweBusinessTotal,0);
     assert.equal(result.settlements.businessOwesYouTotal,pool.personalPaidForBusiness);
   }
 });
@@ -226,7 +241,7 @@ test('an invalid borrower on the loan record blocks the Personal settlement inst
 test('a stale Personal-report loan-owner override cannot replace the borrower stored on the loan',()=>{
   const store={receipts:[{id:'REC-RECORDED-OWNER',date:'2026-10-01',nature:'PERSONAL',account:'ICICI Bank 0993',amount:100000,source:'Lender',receiptType:'loan_received',loanTerms:{borrowerNature:'SANKI'}}],loanRepayments:[],expenses:{},transfers:[],personalReporting:{loanOwners:{'REC-RECORDED-OWNER':'SAMAST'}}};
   const result=report.build(store,{from:'2026-10-01',to:'2026-10-31',spendingRows:[],transfers:[],loanAccountChecks:{'ICICI Bank 0993':{matched:true,reconciledThrough:'2026-10-31'}},accountOwners:{'ICICI Bank 0993':'PERSONAL'}});
-  assert.equal(result.loanPools[0].owner,'SANKI');assert.equal(result.settlements.youOweBusiness[0].entity,'SANKI');
+  assert.equal(result.loanPools[0].owner,'SANKI');assert.equal(result.loanPools[0].unallocatedPrincipal,100000);assert.deepEqual(result.settlements.youOweBusiness,[]);
 });
 
 test('rejected, cancelled and unfinished movements are never treated as accounting evidence',()=>{
@@ -288,13 +303,13 @@ test('Personal report UI keeps the agreed simple labels and inline corrections',
   const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8'),html=read('public/compact-reports.html'),js=read('public/compact-reports.js'),css=read('public/compact-reports.css');
   for(const label of ['Spending &amp; Budget','Money Taken from Entities','Money to Settle','Loans and Their Use','Personal Accounts and Transfers','Review Decisions','Business has to return to you','You have to return to business'])assert.match(html,new RegExp(label.replace(/[&]/g,'&')));
   assert.match(js,/Personal Overview/);assert.match(js,/personal-settle/);assert.match(js,/personal-accounts/);
-  assert.match(js,/personal-report\/budget/);assert.doesNotMatch(js,/personal-report\/source/);assert.doesNotMatch(js,/personal-report\/loan-allocation/);assert.match(js,/personal-report\/transfer-treatment/);assert.match(js,/Personal portion/);assert.match(js,/Sent to business/);assert.match(js,/Principal repaid \(who paid\)/);
-  assert.doesNotMatch(js,/\['Business-loan personal portion'/,'the loan personal portion must not be shown twice in the overview');assert.match(js,/\['You have to return to business'.*View breakdown/);
+  assert.match(js,/personal-report\/budget/);assert.doesNotMatch(js,/personal-report\/source/);assert.doesNotMatch(js,/personal-report\/loan-allocation/);assert.match(js,/personal-report\/transfer-treatment/);assert.match(js,/Verified personal use/);assert.match(js,/Unallocated \/ still to trace/);assert.match(js,/Sent to business/);assert.match(js,/Principal repaid \(who paid\)/);
+  assert.doesNotMatch(js,/\['Business-loan personal portion'/,'an unallocated loan remainder must not be shown as a Personal settlement');assert.match(js,/\['You have to return to business'.*View breakdown/);
   assert.match(js,/\['Expense group','Selected-period spending','This month'/);assert.match(js,/\['Category','Selected-period spending','This month'/);assert.match(js,/showGroup:true/);
   assert.match(html,/Spending by group and category/);assert.match(html,/Individual spending entries/);
   assert.match(js,/newest date first/);assert.match(js,/renderPersonalBudgetGroups/);assert.match(js,/View categories ↓/);assert.match(js,/personal-group-categories/);assert.match(js,/personal-category-expenses/);assert.match(js,/View expenses ↓/);assert.doesNotMatch(js,/function personalSpendingDetails/);
   assert.match(js,/Bill \/ invoice and saved notes/);assert.match(js,/Expense-level payment proofs/);assert.match(js,/Bank \/ payment reference/);assert.match(css,/\.app-entry-table td:last-child/);assert.match(css,/white-space:nowrap/);
   assert.match(html,/Entity receipts, movement and personal use/);assert.match(html,/Moved to Personal/);assert.match(html,/No verbal funding-source choice/);assert.match(html,/sub-ledgers reconcile exactly/);assert.match(js,/Actual source receipts/);assert.match(js,/Needs account evidence/);assert.match(js,/accountProvenUseBySource/);assert.match(js,/Shared-account equation/);assert.match(js,/for\(const sourceMap of/);assert.match(js,/renderPersonalMoneyTaken/);for(const source of ['SANKI','SAMAST','Sewak Park'])assert.match(js,new RegExp(source));assert.match(js,/personal-money-source-detail-row/);assert.match(js,/Business money used personally/);
-  assert.match(html,/Sent to business is calculated only from actual transfers/);assert.match(html,/pooled so the total is correct/);assert.match(html,/earlier temporary balance/);assert.doesNotMatch(html,/Oldest available loan money|Unallocated/);
+  assert.match(html,/Sent to business is calculated only from actual transfers/);assert.match(html,/pooled so the total stays correct/);assert.match(html,/earlier temporary balance/);assert.match(html,/Unallocated \/ still to trace/);assert.match(js,/personal-loan-evidence/);assert.doesNotMatch(html,/Oldest available loan money/);
   assert.match(css,/--ivory:#faf7ee/);assert.match(css,/\.personal-source-edit/);
 });
