@@ -36,7 +36,7 @@ function attach(register,receipt,components,actor,now,groupId=''){
 }
 function gstAllocations(store,rows,total,photo){
  if(!proof(photo)||!Array.isArray(rows)||!rows.length||rows.length>60)fail('Allocate the GST payment to tenants and months and attach its proof.');
- const mapped=rows.map(r=>{if(!list(store.rentals?.tenancies).some(t=>active(t)&&t.id===r.tenancyId)&&!list(store.rentals?.historicalRentRegister).some(t=>t.tenancyId===r.tenancyId&&t.month===r.month)||!month(r.month))fail('Choose a tenant and tax month for every GST portion.');const value=amount(r.amount);if(value<=0)fail('GST allocations must be positive.');return {tenancyId:r.tenancyId,month:r.month,amount:value};});
+ const mapped=rows.map(r=>{const kind=String(r.kind||'liability');if(!['liability','late_fee','interest'].includes(kind))fail('Choose GST liability, late fee or interest for every portion.');if(!list(store.rentals?.tenancies).some(t=>active(t)&&t.id===r.tenancyId)&&!list(store.rentals?.historicalRentRegister).some(t=>t.tenancyId===r.tenancyId&&t.month===r.month)||!month(r.month))fail('Choose a tenant and tax month for every GST portion.');const value=amount(r.amount);if(value<=0)fail('GST allocations must be positive.');return {...(r.kind!=null||kind!=='liability'?{kind}:{}),tenancyId:r.tenancyId,month:r.month,amount:value};});
  if(money(mapped.reduce((n,r)=>n+r.amount,0))!==money(total))fail('Tenant-wise GST portions must total the original bank payment exactly.');return mapped;
 }
 module.exports={expected,proposal,attach,gstAllocations,amount,proof,month,active,list,money};

@@ -116,6 +116,27 @@ function applyHistoricalRentRegisterMigration(s,now){
   r.activity.push({at:now,by:'gaganlambasanki',action:'historical_rent_register_imported',detail:'Added five proof-backed August 2026 rent rows and the missing Only Supplements October 2026 row. This reporting register does not create or alter bank movements.'});
   r.revision++;s.rentals=r;s.oneTimeMigrations[historicalRentRegisterMigrationKey]={appliedAt:now,result:'six_historical_rows_imported',rowIds:rows.map(row=>row.id),bankMovementsChanged:false,currentTenanciesChanged:false};return true;
 }
+const lujOFabCanonicalMigrationKey='canonical-luj-o-fab-and-kotak-alias-v1';
+function applyLujOFabCanonicalMigration(s,now){
+  s.oneTimeMigrations=s.oneTimeMigrations||{};if(s.oneTimeMigrations[lujOFabCanonicalMigrationKey])return false;
+  const r=state(s),renamed=[];
+  for(const t of r.tenancies)if(rentalIdentity(t.tenant)==='lujofab'&&t.tenant!=='Luj O Fab'){
+    t.tenantNameHistory=t.tenantNameHistory||[];t.tenantNameHistory.push({name:t.tenant,changedAt:now,changedBy:'owner instruction',reason:'Canonicalized Lujo Fab and Kotak narration alias to Luj O Fab.'});renamed.push({id:t.id,from:t.tenant});t.tenant='Luj O Fab';if(t.source)t.source.tenant='Luj O Fab';
+  }
+  r.activity.push({at:now,by:'owner instruction',action:'canonical_tenant_name',detail:'Unified Lujo Fab and N/KKBKH2625586996 2/KKBK0000958/LUJO FAB under the final name Luj O Fab. Bank evidence and tenancy IDs were preserved.'});if(renamed.length)r.revision++;s.rentals=r;s.oneTimeMigrations[lujOFabCanonicalMigrationKey]={appliedAt:now,canonicalName:'Luj O Fab',bankAlias:'N/KKBKH2625586996 2/KKBK0000958/LUJO FAB',renamed};return true;
+}
+const ajaybirAgreementRepairKey='repair-ajaybir-oct-nov-agreed-rent-v1';
+function applyAjaybirAgreementRepair(s,now){
+  s.oneTimeMigrations=s.oneTimeMigrations||{};if(s.oneTimeMigrations[ajaybirAgreementRepairKey])return false;
+  const r=state(s),tenant=r.tenancies.find(t=>t.id==='sheet-top'),repaired=[];
+  if(tenant)for(const invoice of active(r.invoices).filter(i=>i.tenancyId===tenant.id&&['2026-10','2026-11'].includes(i.month))){
+    const terms=termsAt(tenant,invoice.month),baseRent=money(terms.baseRent),bankDue=money(baseRent*1.08);if(Math.abs(Number(invoice.baseRent||0)-baseRent)<=.01)continue;
+    const before={baseRent:invoice.baseRent,cgst:invoice.cgst,sgst:invoice.sgst,tds:invoice.tds,gross:invoice.gross,bankDue:invoice.bankDue},allocations=active(r.allocations).filter(a=>a.invoiceId===invoice.id).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))),allocationTotal=sum(allocations),surplus=money(Math.max(0,allocationTotal-bankDue));
+    let left=surplus;for(const allocation of allocations){if(left<=0)break;const reduction=money(Math.min(left,Number(allocation.amount||0)));allocation.amount=money(allocation.amount-reduction);allocation.correctionHistory=allocation.correctionHistory||[];allocation.correctionHistory.push({at:now,by:'owner instruction',reason:'Restored Ajaybir agreed rent; surplus is not base rent.',amountRemoved:reduction});if(allocation.kind==='receipt'&&allocation.receiptId&&reduction>0)r.credits.push({id:id('CREDIT'),tenancyId:tenant.id,receiptId:allocation.receiptId,amount:reduction,date:allocation.date,reason:'Excess over Ajaybir agreed rent; retained as tenant advance pending Owner treatment.',createdAt:now,createdBy:'owner instruction',source:'ajaybir_agreed_rent_repair'});left=money(left-reduction);}
+    invoice.correctionHistory=invoice.correctionHistory||[];invoice.correctionHistory.push({at:now,by:'owner instruction',reason:'Corrected receipt-derived base rent to registered agreement.',before});Object.assign(invoice,{baseRent,cgst:money(baseRent*.09),sgst:money(baseRent*.09),tds:money(baseRent*.10),gross:money(baseRent*1.18),bankDue,agreementRepairAt:now});repaired.push({invoiceId:invoice.id,month:invoice.month,before,after:{baseRent,bankDue},surplusMovedToAdvance:surplus});
+  }
+  r.activity.push({at:now,by:'owner instruction',action:'ajaybir_agreed_rent_repair',tenancyId:'sheet-top',detail:'Kept Ajaybir base rent at the registered ₹58,000 for October/November; bank receipt surplus remains separately traceable and does not inflate rent.'});if(repaired.length)r.revision++;s.rentals=r;s.oneTimeMigrations[ajaybirAgreementRepairKey]={appliedAt:now,repaired,bankRecordsChanged:false,receiptsChanged:false};return true;
+}
 function depositBalance(r,tid){return money(Number((r.tenancies.find(t=>t.id===tid)||{}).securityOpening||0)+sum(active(r.deposits).filter(x=>x.tenancyId===tid))-sum(active(r.allocations).filter(x=>x.tenancyId===tid&&x.kind==='security')));}
 function outstanding(r,i){return i.voidedAt?0:money(i.bankDue-sum(active(r.allocations).filter(x=>x.invoiceId===i.id)));}
 function creditBalance(r,c){return c.reversedAt?0:money(c.amount-sum(active(r.allocations).filter(x=>x.creditId===c.id)));}
@@ -212,7 +233,7 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
   require('./samast-tenant-report').register(router,{loadStore,saveStore,isOwner,audit,clock});
   const deny=(res,error,status=400)=>res.status(status).json({success:false,error});
   const canManageRentals=req=>isOwner(req)||String(req.user&&req.user.username||'').trim().toLowerCase()==='prashant';
-  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),migrated=applyMonthlyControlMigration(s,now),duplicateRepaired=applyOnlySupplementsDuplicateRepair(s,now),historicalImported=applyHistoricalRentRegisterMigration(s,now),r=state(s),count=generate(r,today,now);if(imported||migrated||duplicateRepaired||historicalImported||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
+  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),migrated=applyMonthlyControlMigration(s,now),duplicateRepaired=applyOnlySupplementsDuplicateRepair(s,now),historicalImported=applyHistoricalRentRegisterMigration(s,now),canonicalized=applyLujOFabCanonicalMigration(s,now),ajaybirRepaired=applyAjaybirAgreementRepair(s,now),r=state(s),count=generate(r,today,now);if(imported||migrated||duplicateRepaired||historicalImported||canonicalized||ajaybirRepaired||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
   let timer;
   function start(){if(timer)return;const run=()=>{try{tick();}catch(e){console.error('[rentals] scheduler failed:',e.message);try{const s=loadStore(),r=state(s);r.automation.error='Automatic dues could not be saved. Retry from Rental income.';s.rentals=r;saveStore(s);}catch{}}};run();timer=setInterval(run,15*60*1000);timer.unref();}
   router.get('/api/expenses/rentals',(req,res)=>{if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);res.json(snapshot(loadStore(),indiaDate(clock())));});
@@ -378,4 +399,4 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     r.activity.push({at:now,by:actor,action:b.action,tenancyId:t&&t.id,detail:reason||'Updated rental register.'});r.revision++;s.rentals=r;audit(s,req,'RENTAL_'+String(b.action).toUpperCase(),'rental',t?t.id:'register',openingCorrection?{before:openingCorrection.before,after:openingCorrection.after,note:reason,correctionId:openingCorrection.id}:{after:b});saveStore(s);res.json(openingCorrection?{...snapshot(s,today),tenancyId:t.id}:{success:true,tenancyId:t&&t.id,revision:r.revision});
   });return {tick,start};
 }
-module.exports={register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,securityTimelineValid,snapshot,generate,termsAt,indiaDate,applySourceOverride,applyMonthlyControlMigration,applyOnlySupplementsDuplicateRepair,applyHistoricalRentRegisterMigration};
+module.exports={register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,securityTimelineValid,snapshot,generate,termsAt,indiaDate,applySourceOverride,applyMonthlyControlMigration,applyOnlySupplementsDuplicateRepair,applyHistoricalRentRegisterMigration,applyLujOFabCanonicalMigration,applyAjaybirAgreementRepair};
