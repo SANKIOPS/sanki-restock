@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Reports · SANKI</title>
 <link rel="stylesheet" href="/pnl.css">
-<link rel="stylesheet" href="/compact-reports.css?v=20261210-samast-allocations-v1">
+<link rel="stylesheet" href="/compact-reports.css?v=20261214-simple-samast-v1">
 </head>
 <body>
 <main class="wrap">
@@ -76,24 +76,21 @@
 </p>
 </section>
 <section id="view-samast" role="tabpanel" aria-labelledby="tab-samast" hidden>
-<div class="section-heading">
-<h2>Samast monthly profit</h2>
+<div class="section-heading"><div><h2>Samast</h2><p id="samastPeriod" class="muted"></p></div><button id="refreshSamast" type="button">Refresh</button></div>
+<div class="samast-simple-nav" aria-label="Samast sections"><button type="button" data-samast-panel="summary" aria-pressed="true">Summary</button><button type="button" data-samast-panel="taxes" aria-pressed="false">Taxes</button><button type="button" data-samast-panel="manage" aria-pressed="false">Manage entries</button></div>
+<div id="samast-summary">
+<div id="samastSummary" class="panel"></div><p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p>
+<div id="samastMoney" class="panel"></div>
+<details class="samast-more"><summary>Monthly comparison</summary><div id="samastMonths" class="panel"></div></details>
 <button id="samastAugust" type="button">Aug 2026 · full month</button>
-<button id="refreshSamast" type="button">Refresh report &amp; live Payroll</button>
 </div>
-<p id="samastBasis" class="muted">
-</p>
-<div id="samastMonths" class="panel scroll">
+<div id="samast-taxes" hidden><h3>Taxes</h3><div id="samastTaxSummary" class="panel"></div><p class="muted">GST money spent is still owed. Paying GST later reduces the bank balance, not profit again. TDS is shown separately from money received.</p>
+<details class="samast-more"><summary id="samastGstHeading">GST payments and month assignment</summary><div id="samastGstLedger" class="panel"></div></details>
+<details class="samast-more"><summary id="samastTdsHeading">TDS records and proof</summary><div id="samastTdsLedger" class="panel"></div></details>
 </div>
-<h3>Manage rent receipts and GST payment months</h3>
-<div id="samastReceiptManagement" class="panel scroll"></div>
-<h3>Month-wise rented floors</h3>
-<p class="muted section-note">Set each floor as leased, partial or unleased for a month. An unleased floor creates no rent, GST liability or TDS receipt for that month. Security movements remain visible separately.</p>
-<div id="samastFloorMonths" class="panel scroll"></div>
-<h3 id="samastGstHeading">Live GST ledger</h3>
-<div id="samastGstLedger" class="panel"></div>
-<h3 id="samastTdsHeading">Live TDS ledger</h3>
-<div id="samastTdsLedger" class="panel"></div>
+<div id="samast-manage" hidden><h3>Manage entries</h3><div id="samastReceiptManagement" class="panel scroll"></div>
+<details class="samast-more"><summary>Floor and rent setup</summary><div id="samastFloorMonths" class="panel scroll"></div></details>
+</div>
 </section>
 <section id="view-personal-spending" role="tabpanel" aria-labelledby="tab-personal-spending" hidden>
 <div class="section-heading"><div><h2>Personal spending &amp; budget</h2><p id="personalBudgetPeriod" class="muted"></p></div></div>
@@ -237,7 +234,7 @@
 <script src="/report-expense-groups.js?v=20261118-expense-groups-v1">
 </script>
 <script src="/samast-receipt-management.js?v=20261210-corrections-v2"></script>
-<script src="/compact-reports.js?v=20261212-historical-rent-v2">
+<script src="/compact-reports.js?v=20261214-simple-samast-v1">
 </script>
 <script src="/sidebar.js">
 </script>

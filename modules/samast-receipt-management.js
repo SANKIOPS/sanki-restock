@@ -22,7 +22,7 @@ function rentPortions(store,receipt,asOf){
  if(!p.explicit)return receipt.receiptType==='rental_income'?[receipt]:[];
  const result=p.rows.map((a,i)=>({...receipt,id:receipt.id+'/RENT/'+i,sourceReceiptId:receipt.id,tenancyId:a.tenancyId,rentMonth:a.month,amount:a.amount}));
  const remainder=money(receipt.amount-p.used);
- if(remainder>0)result.push({...receipt,id:receipt.id+'/UNASSIGNED',sourceReceiptId:receipt.id,tenancyId:'',amount:remainder});
+ if(remainder>0)result.push({...receipt,id:receipt.id+'/UNASSIGNED',sourceReceiptId:receipt.id,tenancyId:'',amount:remainder,requiresClassification:true});
  return result;
 }
 module.exports={eligible,catalog,portions,rentPortions};

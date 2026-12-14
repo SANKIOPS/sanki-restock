@@ -10,14 +10,14 @@ test('Samast monthly profit splits confirmed rent rates, excludes personal spend
  const src=sources(),s=src.expenses;s.receipts=[{id:'R1',nature:'SAMAST',receiptType:'rental_income',tenancyId:'TEN-A',date:'2026-09-05',amount:108000},{id:'R2',nature:'SAMAST',receiptType:'rental_income',tenancyId:'TEN-A',date:'2026-10-05',amount:54000},...['rental_security_deposit','loan_received','other_income'].map((receiptType,i)=>({id:'X'+i,nature:'SAMAST',receiptType,date:'2026-09-05',amount:10000}))];
  s.expenses.E=cost('E','SAMAST',20000,'Repairs');s.expenses.P=cost('P','PERSONAL',9000,'Food');s.expenses.S=cost('S','SAMAST',5000,'Salary');s.expenses.G=cost('G','SAMAST',18000,'GST payment');s.expenses.U={...cost('U','SAMAST',500,'Repairs'),status:'pending',payments:[]};livePayroll(src);
  const before=JSON.stringify(src),r=build(src,options).samastProfit;
- assert.deepEqual(r.months.map(m=>[m.month,m.baseRent,m.expense,m.salary,m.profit,m.gst,m.tds,m.received]),[['2026-09',100000,20000,5000,75000,18000,10000,108000],['2026-10',50000,0,0,50000,9000,5000,54000]]);
+ assert.deepEqual(r.months.map(m=>[m.month,m.baseRent,m.expense,m.salary,m.profit,m.gst,m.tds,m.received]),[['2026-09',100000,20000,5000,75000,18000,10000,108000],['2026-10',50000,0,15000,35000,9000,5000,54000]]);
  assert.deepEqual(r.months.map(m=>[m.baseDue,m.gstExpected,m.tdsExpected,m.desiredNet]),[[100000,18000,10000,108000],[100000,18000,10000,108000]]);
- assert.equal(r.months[1].partial,true);assert.equal(r.totals.profit,125000);assert.equal(JSON.stringify(src),before);
+ assert.equal(r.months[1].partial,true);assert.equal(r.totals.profit,110000);assert.equal(JSON.stringify(src),before);
 });
 test('live attendance Payroll earnings replace salary payments and update with an adjustment',()=>{
  const src=sources();src.expenses.expenses.S=cost('S','SAMAST',5000,'Staff costs');livePayroll(src,{'2026-09':{paidDays:5},'2026-10':{paidDays:6,salaryAdjustment:500}});src.samastSalary.salaryPayments=[{id:'SAL1',date:'2026-09-10',amount:99999,linkedLedgerEntryId:'S/P1'}];
- let r=build(src,options).samastProfit;assert.equal(r.totals.salary,11500);assert.equal(r.totals.expense,0);assert.equal(r.entries.filter(e=>e.profitKind==='salary').length,2);assert.ok(r.entries.every(e=>e.profitKind!=='salary'||e.calculationSource==='Attendance-based Payroll'));
- src.samastSalary.months['2026-10'].rows.E1.salaryAdjustment=1500;r=build(src,options).samastProfit;assert.equal(r.totals.salary,12500);
+ let r=build(src,options).samastProfit;assert.equal(r.totals.salary,8145.16);assert.equal(r.totals.expense,0);assert.equal(r.entries.filter(e=>e.profitKind==='salary').length,2);assert.ok(r.entries.every(e=>e.profitKind!=='salary'||typeof e.calculationSource==='string'&&/Payroll|payroll/.test(e.calculationSource)));
+ src.samastSalary.months['2026-10'].rows.E1.salaryAdjustment=1500;r=build(src,options).samastProfit;assert.equal(r.totals.salary,8629.03);
 });
 test('draft rental receipts excluded and rounded component split preserves bank amount exactly; empty months retained',()=>{
  const src=sources();src.expenses.bankReconciliationDrafts={D:{}};src.expenses.receipts=[{id:'P',nature:'SAMAST',receiptType:'rental_income',tenancyId:'TEN-A',amount:108000,date:'2026-09-01',bankReconciliationEvidence:{draftId:'D'}},{id:'R',nature:'SAMAST',receiptType:'rental_income',tenancyId:'TEN-A',amount:100,date:'2026-10-02'}];
@@ -63,11 +63,11 @@ test('tenant setup automatically supplies desired rent and prorates the first ac
  assert.equal(m.baseRent,20000);assert.equal(m.gst,3600);assert.equal(m.tds,2000);assert.equal(m.profit,20000);
  assert.match(r.entries.find(x=>x.profitKind==='rent_due').description,/automatic 20\/30 day proration/);
 });
-test('an unassigned bank rent receipt remains visible without inventing its tax split or profit',()=>{
+test('a confirmed rent receipt uses the uniform 18 percent GST and 10 percent TDS rule even before selecting its tenant',()=>{
  const src=sources();src.expenses.receipts=[{id:'UNASSIGNED',nature:'SAMAST',receiptType:'rental_income',date:'2026-09-07',amount:108000}];
  const r=build(src,{...options,to:'2026-09-30'}).samastProfit,m=r.months[0];
- assert.equal(m.desiredNet,108000);assert.equal(m.received,108000);assert.equal(m.rentDifference,108000);assert.equal(m.unassignedRent,108000);
- assert.equal(m.baseRent,null);assert.equal(m.gst,null);assert.equal(m.tds,null);assert.equal(m.profit,null);assert.equal(m.taxSplitComplete,false);
+ assert.equal(m.desiredNet,108000);assert.equal(m.received,108000);assert.equal(m.rentDifference,108000);assert.equal(m.unassignedRent,0);
+ assert.equal(m.baseRent,100000);assert.equal(m.gst,18000);assert.equal(m.tds,10000);assert.equal(m.profit,100000);assert.equal(m.taxSplitComplete,true);
 });
 test('TDS status becomes submitted only from saved tenant-month evidence',()=>{
  const src=sources();src.expenses.rentals.tdsEvidence=[{id:'TDS-1',tenancyId:'TEN-A',month:'2026-09',status:'verified',reference:'26AS-REF'}];
@@ -90,20 +90,16 @@ test('reviewed floor months override automatic proration, stop unleased tax, and
  assert.equal(r.totals.gstAccrued,13580);assert.equal(r.totals.gstPaid,5000);assert.equal(r.totals.gstLiability,8580);
  assert.equal(r.totals.tdsRecorded,8100);assert.equal(r.totals.tdsUtilized,1000);assert.equal(r.totals.tdsAvailable,7100);assert.equal(r.totals.tdsPending,0);
 });
-test('Samast monthly UI follows the simple rent formula and expands floor receipts inline',()=>{
- const js=require('node:fs').readFileSync(require('node:path').join(__dirname,'../public/compact-reports.js'),'utf8');
- assert.match(js,/headers=\['Month','Agreed base rent','GST \(18%\)','TDS \(10%\)','Rent to collect','Actual rent received · base \/ GST \/ TDS','Difference','Expenses','Live Payroll salary','Profit before tax','5% of net income'\]/);
- assert.match(js,/samastMonthBreakdown\(expandedSamastMonth\)/);assert.match(js,/className='rent-receipt-evidence'/);
- assert.match(js,/\['Actual rent received',actualRentCell/);assert.match(js,/\['GST liability'/);assert.match(js,/\['TDS reconciliation'/);assert.match(js,/\['Self-assessed income tax'/);assert.match(js,/renderSamastFloorMonths\(data\)/);assert.match(js,/renderSamastTaxLedger\('gst',data\)/);
- assert.match(js,/reportStart=.*SAMAST.*2026-08-01/);assert.match(js,/\$\('from'\)\.value='2026-08-01'/);assert.match(js,/Historical proof-backed register/);
- assert.doesNotMatch(js,/Search profit months/);
+test('Samast main layout has a four-row summary and separate taxes and management',()=>{
+ const fs=require('node:fs'),path=require('node:path'),js=fs.readFileSync(path.join(__dirname,'../public/compact-reports.js'),'utf8'),html=fs.readFileSync(path.join(__dirname,'../public/compact-reports.html'),'utf8');
+ assert.match(js,/table\(\$\('samastSummary'\)/);assert.match(js,/\['Month','Rent income','Expenses','Salaries','Profit'\]/);assert.match(html,/id="samast-taxes" hidden/);assert.match(html,/id="samast-manage" hidden/);assert.match(js,/GST from receipts still to pay/);
 });
 
 test('proof-backed August rent register reproduces every supplied amount without changing current tenancies',()=>{
  const src=sources(),s=src.expenses,rows=require('../modules/samast-historical-rent-register').seedRows();s.rentals.historicalRentRegister=rows;s.rentals.tenancies=[tenant({id:'sheet-first',tenant:'Luj O Fab',floor:'2nd Floor',startMonth:'2026-08',trackingFrom:'2026-08'}),tenant({id:'sheet-third',tenant:'Amty Global',floor:'4th Floor',startMonth:'2026-08',trackingFrom:'2026-08'})];
  const beforeTenancies=JSON.stringify(s.rentals.tenancies),report=build(src,{entity:'SAMAST',from:'2026-08-01',to:'2026-08-31',today:'2026-12-12'}),r=report.samastProfit,m=r.months[0];
  assert.deepEqual([m.baseDue,m.gstExpected,m.tdsExpected,m.desiredNet,m.received],[431802,77724.36,43180.2,466346.16,461527.2]);
- assert.deepEqual([m.baseRent,m.gst,m.tds,m.profit],[414740,74653.2,41474,414740]);
+ assert.deepEqual([m.baseRent,m.gst,m.tds,m.profit],[427340,76921.2,42734,427340]);
  assert.equal(m.rentDifference,18426.96);assert.equal(r.floorMonths.length,5);assert.equal(r.entries.filter(row=>row.profitKind==='rent_due').length,5);assert.equal(r.entries.filter(row=>row.profitKind==='rent').length,5);
  assert.deepEqual(r.floorMonths.map(row=>[row.tenant,row.floor,row.gstin,row.historicalRegister]),[
   ['Fraganote','3rd','07AAGCF1460N1ZG',true],['Fraganote','1st','07AAGCF1460N1ZG',true],['Luj O Fab','2nd','07AALFL8526H1ZZ',true],['Luj O Fab','Basement','07AALFL8526H1ZZ',true],['AMTY','4th','07BCGPN2816N1ZA',true]
