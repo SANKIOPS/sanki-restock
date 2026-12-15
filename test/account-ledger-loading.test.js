@@ -61,7 +61,7 @@ function harness({ account = bankAccount, owner = false, reconcile = false, url 
     section('    function loadAccountLedger(){', "    var bankDraftId='"),
     line('function bankDraftStatusLabel(status){'),
     line('function bankDraftSwitcher(){'),
-    section('    function bankDraftCombinedSummary(){', '    function loadBankStatement('),
+    section('    function bankDraftQueueView(){', '    function loadBankStatement('),
     section('    function loadBankStatement(', '    function uploadBankStatement('),
     section('    function renderBankReconciliation(d){', '    function bankOpeningEvidenceAmount(')
   ].join('\n'), context);
@@ -176,7 +176,7 @@ for (const owner of [false, true]) test((owner ? 'Owner' : 'Admin') + ' deep lin
   assert.match(ui.nodes.bs_table.innerHTML, /Awaiting Owner approval/);
   assert.match(ui.nodes.bs_table.innerHTML, /2026-08-22 to 2026-10-19 · Waiting for Owner approval · 42 reviewed · 177 bank entries/);
   assert.match(ui.nodes.ledgerTable.innerHTML, /Usable balance · ICICI Bank 0993/);
-  assert.equal(ui.nodes.bs_finalize.disabled, !owner); assert.equal(ui.nodes.bs_finalize.textContent, owner ? 'Approve & finalize reconciliation' : 'Awaiting Owner approval');
+  assert.equal(ui.nodes.bs_finalize.disabled, !owner); assert.equal(ui.nodes.bs_finalize.textContent, owner ? 'Approve reconciliation' : 'Awaiting Owner approval');
   assert.equal(ui.nodes.lg_from.value, '2026-09-14'); assert.equal(ui.nodes.lg_to.value, '2026-10-26'); assert.equal(ui.calls.length, 2);
   assert.ok(ui.calls.every(call => !call.options?.method || call.options.method === 'GET'));
 });
@@ -250,7 +250,7 @@ test('quiet refresh joins manually selected period B while the URL still contain
   assert.match(ui.nodes.bs_table.innerHTML, /BRD-MANUAL-PERIOD-B/);
 });
 
-test('unfinished periods render together while the selected period remains editable below', () => {
+test('unfinished periods remain separate and are presented in oldest-first approval order', () => {
   const ui = harness();
   ui.context.bankDraftId = 'BRD-LATEST';
   ui.context.bankDraftQueue = [
@@ -259,24 +259,18 @@ test('unfinished periods render together while the selected period remains edita
     ] } },
     { draftId: 'BRD-LATEST', from: '2026-11-30', to: '2026-11-30', rows: 2, openingBalance: 16051.45, closingBalance: 15676.45, totalDebits: 375, totalCredits: 0, status: 'in_progress', inlineView: null }
   ];
+  ui.context.bankDraftOptions = ui.context.bankDraftQueue;
   const summary = ui.context.bankDraftQueueView(), earlierRows = ui.context.bankDraftReadonlyRows();
-  assert.match(summary, /Combined unfinished reconciliation/);
-  assert.match(summary, /2026-11-28 to 2026-11-30/);
-  assert.match(summary, /3 bank entries/);
-  assert.match(summary, /Opening 26051.45/);
-  assert.match(summary, /Debits 10375/);
-  assert.match(summary, /Closing 15676.45/);
-  assert.match(summary, /1 cutoff waiting for Owner approval/);
-  assert.match(summary, /one continuous table/);
-  assert.match(summary, /Nothing is discarded or reviewed twice/);
+  assert.match(summary, /Pending reconciliation periods — oldest first/);
+  assert.match(summary, /2026-11-28 to 2026-11-29/);
+  assert.match(summary, /2026-11-30 to 2026-11-30/);
+  assert.match(summary, /1 bank entries/);
+  assert.match(summary, /2 bank entries/);
+  assert.match(summary, /no period will post automatically/i);
   assert.doesNotMatch(summary, /<details/);
-  assert.equal(ui.context.bankDraftSwitcher(), '', 'multiple periods must not be presented as separate selectable reconciliations');
-  assert.match(earlierRows, /Earlier reviewed payment/);
-  assert.match(earlierRows, /Earlier ledger entry/);
-  assert.match(earlierRows, /Verified earlier/);
-  assert.match(earlierRows, /Waiting for Owner approval/);
-  assert.match(earlierRows, /Review \/ approve/);
-  assert.match(earlierRows, /BRD-EARLIER/);
+  assert.match(ui.context.bankDraftSwitcher(), /Saved reconciliation periods — approve oldest first/);
+  assert.match(ui.context.bankDraftSwitcher(), /oldest unfinished period must be finalized with Owner approval/i);
+  assert.equal(earlierRows, '', 'rows from separate periods are never combined into the active review table');
 });
 
 test('selected nonempty expense entity is encoded from its own request snapshot', async () => {

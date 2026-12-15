@@ -68,12 +68,14 @@ for (const scope of [
   { nature: 'SANKI', account: 'Axis Bank 3448', label: 'business' },
   { nature: 'PERSONAL', account: 'ICICI Bank 0993', label: 'personal' }
 ]) {
-  test(scope.label + ' reconciliation periods can request approval independently, without posting out of order', async () => {
+  test(scope.label + ' reconciliation requires Owner approval in strict oldest-first order', async () => {
     const { earlier, later } = seed(scope.nature, scope.account);
     const second = await invoke('POST', '/api/expenses/bank-statements/finalize', { body: { draftId: later.id }, user: reviewer });
-    assert.equal(second.status, 202, JSON.stringify(second.body));
-    assert.equal(second.body.approvalPending, true);
-    assert.deepEqual(read().bankStatements, {}, 'a later approval request must not post accounting');
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.equal(second.body.approvalOrderRequired, true);
+    assert.equal(second.body.earlierDraftId, earlier.id);
+    assert.match(second.body.error, /approve and finalize the earlier reconciliation/i);
+    assert.deepEqual(read().bankStatements, {}, 'a later period must neither request approval nor post accounting');
 
     const first = await invoke('POST', '/api/expenses/bank-statements/finalize', { body: { draftId: earlier.id }, user: reviewer });
     assert.equal(first.status, 202, JSON.stringify(first.body));
@@ -81,56 +83,63 @@ for (const scope of [
     assert.deepEqual(read().bankStatements, {}, 'submission must not post accounting');
 
     const view = await invoke('GET', '/api/expenses/bank-statements', {
-      query: { nature: scope.nature, account: scope.account, draftId: later.id }, user: reviewer
+      query: { nature: scope.nature, account: scope.account }, user: reviewer
     });
     assert.equal(view.status, 200, JSON.stringify(view.body));
+    assert.equal(view.body.draft.draftId, earlier.id, 'the oldest unfinished period opens by default');
     assert.equal(view.body.draft.workflowStatus, 'waiting_approval');
-    assert.deepEqual(view.body.draftOptions.map(item => item.status), ['waiting_approval', 'waiting_approval']);
+    assert.deepEqual(view.body.draftOptions.map(item => item.status), ['waiting_approval', 'in_progress']);
     assert.equal(view.body.draftQueue.length, 2);
-    const queuedEarlier = view.body.draftQueue.find(item => item.draftId === earlier.id);
-    assert.ok(queuedEarlier.inlineView, 'the earlier unfinished period is included inline with the selected period');
-    assert.equal(queuedEarlier.inlineView.rows.length, 0);
-
-    const queuedApproval = await invoke('POST', '/api/expenses/bank-statements/finalize', {
-      body: { draftId: later.id, approveRequestId: second.body.approval.id, approveCurrentState: true }, user: owner
-    });
-    assert.equal(queuedApproval.status, 202, JSON.stringify(queuedApproval.body));
-    assert.equal(queuedApproval.body.approvalQueued, true);
-    assert.equal(queuedApproval.body.earlierDraftId, earlier.id);
-    assert.equal(read().bankReconciliationApprovals[second.body.approval.id].status, 'approved_queued');
-    assert.deepEqual(read().bankStatements, {}, 'Owner approval must not create a later balance anchor first');
-
-    const queuedView = await invoke('GET', '/api/expenses/bank-statements', {
-      query: { nature: scope.nature, account: scope.account, draftId: later.id }, user: owner
-    });
-    assert.equal(queuedView.status, 200, JSON.stringify(queuedView.body));
-    assert.equal(queuedView.body.draft.workflowStatus, 'approved_queued');
-    assert.deepEqual(new Set(queuedView.body.draftOptions.map(item => item.status)), new Set(['waiting_approval', 'approved_queued']));
-    assert.equal(queuedView.body.autoFinalizeDraftId, '', 'queued posting waits until the older draft posts');
+    assert.equal(view.body.draftQueue.every(item => item.inlineView === null), true, 'periods are not combined into one review table');
+    assert.equal(view.body.autoFinalizeDraftId, '');
 
     const approveFirst = await invoke('POST', '/api/expenses/bank-statements/finalize', {
       body: { draftId: earlier.id, approveRequestId: first.body.approval.id, approveCurrentState: true }, user: owner
     });
     assert.equal(approveFirst.status, 200, JSON.stringify(approveFirst.body));
-    assert.equal(approveFirst.body.autoFinalizeDraftId, later.id);
-    const readyAfterReload = await invoke('GET', '/api/expenses/bank-statements', {
-      query: { nature: scope.nature, account: scope.account, draftId: later.id }, user: owner
+    assert.equal(approveFirst.body.autoFinalizeDraftId, '');
+    const secondRequest = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+      body: { draftId: later.id }, user: reviewer
     });
-    assert.equal(readyAfterReload.status, 200, JSON.stringify(readyAfterReload.body));
-    assert.equal(readyAfterReload.body.autoFinalizeDraftId, later.id, 'a page reload resumes the already-approved queue without another approval');
+    assert.equal(secondRequest.status, 202, JSON.stringify(secondRequest.body));
+    assert.equal(secondRequest.body.approvalPending, true);
     const approveSecond = await invoke('POST', '/api/expenses/bank-statements/finalize', {
-      body: { draftId: later.id, postApprovedQueue: true }, user: owner
+      body: { draftId: later.id, approveRequestId: secondRequest.body.approval.id, approveCurrentState: true }, user: owner
     });
     assert.equal(approveSecond.status, 200, JSON.stringify(approveSecond.body));
     const saved = read();
     assert.equal(saved.bankReconciliationDrafts[earlier.id], undefined);
     assert.equal(saved.bankReconciliationDrafts[later.id], undefined);
     assert.equal(saved.bankReconciliationApprovals[first.body.approval.id].status, 'approved');
-    assert.equal(saved.bankReconciliationApprovals[second.body.approval.id].status, 'approved');
+    assert.equal(saved.bankReconciliationApprovals[secondRequest.body.approval.id].status, 'approved');
   });
 }
 
-test('automatic queued posting stops and returns to Owner approval when saved evidence changes', async () => {
+test('ordinary statement upload is blocked while the account has an unfinished reconciliation', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0993', { earlier } = seed(nature, account), before = clone(read());
+  const csv = path.join(tempDir, 'blocked-next-period.csv');
+  fs.writeFileSync(csv, 'Date,Narration,Reference,Debit,Credit,Balance\n2098-01-03,Next receipt,NEXT-100,,100,100\n');
+  const result = await createBankReconciliationDraft({ filePath: csv, originalName: 'blocked-next-period.csv', account, nature,
+    username: reviewer.username, device: 'Web' });
+  assert.equal(result.success, false, JSON.stringify(result));
+  assert.equal(result.approvalRequired, true);
+  assert.equal(result.draftId, earlier.id);
+  assert.match(result.error, /approve and finalize the existing reconciliation/i);
+  assert.equal(fs.existsSync(csv), false, 'the rejected temporary upload is cleaned up');
+  assert.deepEqual(read().bankReconciliationDrafts, before.bankReconciliationDrafts, 'no existing period or decision is changed');
+});
+
+test('same-day saved periods also require oldest-created-first approval', async () => {
+  const nature = 'SANKI', account = 'IndusInd Bank 8181', { earlier, later } = seed(nature, account), store = read();
+  later.summary.from = earlier.summary.from; later.summary.to = earlier.summary.to;
+  later.createdAt = '2098-01-01T11:00:00.000Z'; store.bankReconciliationDrafts[later.id] = later; write(store);
+  const response = await invoke('POST', '/api/expenses/bank-statements/finalize', { body: { draftId: later.id }, user: owner });
+  assert.equal(response.status, 409, JSON.stringify(response.body));
+  assert.equal(response.body.approvalOrderRequired, true);
+  assert.equal(response.body.earlierDraftId, earlier.id);
+});
+
+test('a legacy queued approval becomes pending and requires explicit Owner confirmation', async () => {
   const nature = 'SANKI', account = 'Axis Bank 3448', { earlier, later } = seed(nature, account), store = read();
   delete store.bankReconciliationDrafts[earlier.id];
   store.bankReconciliationApprovals.QUEUED = { id: 'QUEUED', draftId: later.id, nature, account,
@@ -139,30 +148,36 @@ test('automatic queued posting stops and returns to Owner approval when saved ev
     approvedAt: '2098-01-02T13:00:00.000Z', bankAmountAuthorityFingerprint: 'evidence-that-no-longer-matches',
     ownerPersonalTransferFingerprint: '', gokwikFingerprint: '' };
   write(store);
-  const response = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+  const view = await invoke('GET', '/api/expenses/bank-statements', { query: { nature, account }, user: owner });
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  assert.equal(view.body.draft.workflowStatus, 'waiting_approval');
+  assert.equal(view.body.draft.finalizationApproval.status, 'pending');
+  assert.equal(view.body.autoFinalizeDraftId, '');
+  const blocked = await invoke('POST', '/api/expenses/bank-statements/finalize', {
     body: { draftId: later.id, postApprovedQueue: true }, user: owner
   });
-  assert.equal(response.status, 409, JSON.stringify(response.body));
-  assert.equal(response.body.approvalRefreshRequired, true);
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+  assert.equal(blocked.body.approvalRequired, true);
+  const response = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    body: { draftId: later.id, approveRequestId: 'QUEUED', approveCurrentState: true }, user: owner
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
   const saved = read();
-  assert.equal(saved.bankReconciliationApprovals.QUEUED.status, 'pending');
-  assert.ok(saved.bankReconciliationDrafts[later.id]);
-  assert.deepEqual(saved.bankStatements, {});
+  assert.equal(saved.bankReconciliationApprovals.QUEUED.status, 'approved');
+  assert.equal(saved.bankReconciliationDrafts[later.id], undefined);
 });
 
-test('the ledger screen explains the non-blocking approval queue', () => {
+test('the ledger screen explains the approval-first workflow without automatic posting', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'expenses.html'), 'utf8');
   assert.match(html, /Waiting for Owner approval/);
-  assert.match(html, /Owner approved — queued/);
-  assert.match(html, /approval never blocks later review/i);
-  assert.match(html, /post automatically in oldest-first order/);
-  assert.match(html, /no second approval/i);
-  assert.match(html, /function postApprovedBankQueue/);
-  assert.match(html, /Combined unfinished reconciliation/);
-  assert.match(html, /one continuous table/);
-  assert.match(html, /Nothing is discarded or reviewed twice/);
-  assert.doesNotMatch(html, /Continuous reconciliation queue/);
-  assert.doesNotMatch(html, /separate protected periods/);
+  assert.match(html, /approve oldest first/i);
+  assert.match(html, /oldest unfinished period must be finalized with Owner approval/i);
+  assert.match(html, /Pending reconciliation periods — oldest first/);
+  assert.match(html, /no period will post automatically/i);
+  assert.doesNotMatch(html, /Owner approved — queued/);
+  assert.doesNotMatch(html, /function postApprovedBankQueue/);
+  assert.doesNotMatch(html, /Combined unfinished reconciliation/);
+  assert.doesNotMatch(html, /no second approval/i);
   assert.match(html, /Continuity balances need evidence/);
   assert.match(html, /No adjustment was created; final posting is blocked/);
 });
@@ -440,7 +455,7 @@ test('a later personal-bank statement is saved separately while the reviewed per
   write(store);
   const csv = path.join(tempDir, 'personal-0992-next-day.csv');
   fs.writeFileSync(csv, 'Date,Narration,Reference,Debit,Credit,Balance\n2098-02-02,Next day receipt,NEXT-001,,100,150\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-next-day.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-next-day.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.separateFromPendingApproval, true);
@@ -562,7 +577,7 @@ test('a cumulative 0992 statement verifies the repeated history and keeps only t
     '2098-11-30,Prior payment,OLD-002,20,,80',
     '2098-12-01,New receipt,NEW-001,,50,130'
   ].join('\n') + '\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-cumulative.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-cumulative.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.separateFromPendingApproval, true);
@@ -601,7 +616,7 @@ test('a cumulative statement accepts bank narration and reference reformatting w
     '2098-08-30,Refreshed cumulative statement wording,REFRESHED-REFERENCE,,100,100',
     '2098-12-01,New receipt,NEW-001,,50,150'
   ].join('\n') + '\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-reformatted-history.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-reformatted-history.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'financials_and_running_balance');
@@ -639,7 +654,7 @@ test('a cumulative statement may use a different historical window when its prot
     '2098-11-30,Visible closing-window receipt,WINDOW-001,,80,80',
     '2098-12-01,New receipt,NEW-001,,50,130'
   ].join('\n') + '\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-shifted-window.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-shifted-window.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'cutoff_closing_continuity');
@@ -674,7 +689,7 @@ test('a revised cutoff balance saves the uncovered period for review without alt
     '2098-08-30,Opening receipt,OLD-001,,23673.73,23673.73',
     '2098-12-01,New receipt,NEW-001,,50,23723.73'
   ].join('\n') + '\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-changed-history.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-changed-history.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'cutoff_balance_conflict');
@@ -859,7 +874,7 @@ test('an exact late bank row at the protected cutoff is carried forward once ins
     '2098-11-30,Late bank debit,LATE-250,250,,23673.73',
     '2098-12-01,New receipts,NEW-2400,,2400,26073.73'
   ].join('\n') + '\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-late-cutoff-row.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-late-cutoff-row.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'late_cutoff_bank_rows');
@@ -904,7 +919,7 @@ test('an offsetting first-row direction normalization does not hide exact late c
     '2098-11-30,Late bank debit,LATE-250,250,,23673.73',
     '2098-12-01,New receipts,NEW-2400,,2400,26073.73'
   ].join('\n') + '\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-boundary-normalized.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-boundary-normalized.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.cumulativeStatementTrim.repeatedMatchBasis, 'late_cutoff_bank_rows');
@@ -952,7 +967,7 @@ test('a queued next period does not request the earlier pending period ledger ro
     '2098-11-30,Late bank debit,LATE-250,250,,23673.73',
     '2098-12-01,New receipts,NEW-2400,,2400,26073.73'
   ].join('\n') + '\n');
-  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: 'personal-0992-prior-owned-ledger.csv',
+  const uploaded = await createBankReconciliationDraft({ historicalContinuationRepair: true, filePath: csv, originalName: 'personal-0992-prior-owned-ledger.csv',
     account, nature, username: reviewer.username, device: 'Web' });
   assert.equal(uploaded.success, true, JSON.stringify(uploaded));
   assert.equal(uploaded.rows.filter(row=>row.app&&row.app.id==='REC-PRIOR-CUTOFF').length, 0, 'the earlier receipt remains only in its protected earlier period');

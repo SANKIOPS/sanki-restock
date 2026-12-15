@@ -4254,12 +4254,12 @@ test('newest-first spreadsheets create a draft from the verified chronological b
   }finally{if(hadExpenseFile)fs.writeFileSync(expenseFile,backup);else fs.rmSync(expenseFile,{force:true});}
 });
 
-test('an ambiguous narration upload is rejected without leaving a second mutable preview',async()=>{
+test('a second statement upload is blocked until the existing preview has Owner approval and finalization',async()=>{
   const expenseFile=path.join(tempDir,'expenses.json'),hadExpenseFile=fs.existsSync(expenseFile),backup=hadExpenseFile?fs.readFileSync(expenseFile,'utf8'):'{}',source=path.join(tempDir,'bank-statement-drafts','narration-drift-create.xlsx'),account='Narration Drift Upload Bank 3448',prior={date:'2026-10-01',description:'UPI ALICE',reference:'UPI',debit:100,credit:0,balance:900};
   try{
     const stored=JSON.parse(backup);stored.transfers=Array.isArray(stored.transfers)?stored.transfers:[];stored.transfers.push({id:'TR-NARRATION-ACCOUNT',nature:'SANKI',fromNature:'SANKI',toNature:'SANKI',fromAccount:account,toAccount:'Counter Cash',amount:1,date:'2026-09-30'});stored.bankReconciliationDrafts={existing:{id:'existing',nature:'SANKI',account,createdAt:'2026-10-01T00:00:00Z',transactions:[prior],resolutions:{},summary:{from:'2026-10-01',to:'2026-10-01',openingBalance:1000,closingBalance:900,totalDebits:100,totalCredits:0,validated:true}}};fs.writeFileSync(expenseFile,JSON.stringify(stored));
     const workbook=XLSX.utils.book_new(),sheet=XLSX.utils.json_to_sheet([{Date:'2026-10-01',Narration:'UPI ALICE LIMITED',Reference:'UPI',Debit:100,Credit:'',Balance:900}]);XLSX.utils.book_append_sheet(workbook,sheet,'Statement');XLSX.writeFile(workbook,source);
-    const created=await createBankReconciliationDraft({filePath:source,originalName:'narration-drift-create.xlsx',account,nature:'SANKI',username:'prashant'});assert.equal(created.success,false);assert.match(created.error,/could not be combined safely/);
+    const created=await createBankReconciliationDraft({filePath:source,originalName:'narration-drift-create.xlsx',account,nature:'SANKI',username:'prashant'});assert.equal(created.success,false);assert.equal(created.approvalRequired,true);assert.equal(created.draftId,'existing');assert.match(created.error,/approve and finalize the existing reconciliation/i);
     const after=JSON.parse(fs.readFileSync(expenseFile,'utf8'));assert.deepEqual(Object.keys(after.bankReconciliationDrafts),['existing']);assert.equal(fs.existsSync(source),false);
   }finally{if(hadExpenseFile)fs.writeFileSync(expenseFile,backup);else fs.rmSync(expenseFile,{force:true});if(fs.existsSync(source))fs.rmSync(source,{force:true});}
 });

@@ -33,7 +33,7 @@ function harness() {
     bankStatementLoadGeneration: 0, bankDraftId: '', bankReconView: null, cfg: { isOwner: true },
     SankiNavigation: { set() {} }, ReconciliationStatus: { bank: () => '' }, bankDraftSwitcher: () => '',
     bankDraftStatusLabel: status => status === 'waiting_approval' ? 'Waiting for Owner approval' : 'In progress',
-    bankDraftQueueView: () => '', bankDraftReadonlyRows: () => '',
+    bankDraftQueueView: () => '', bankDraftReadonlyRows: () => '', bankEarlierDraft: () => null,
     setTimeout: callback => { callback(); return 1; } };
   vm.createContext(context);
   const escapeSource = html.split('\n').find(line => line.includes('var esc = function('));
@@ -82,10 +82,9 @@ test('the next unfinished period shows protected continuity without implying Own
   const table = harness().render(view({ openingSource: 'previous_reconciliation',
     openingAnchorSource: 'unfinished_statement', openingBaselineDate: '2026-12-03',
     provisionalStatementAnchor: true }));
-  assert.match(table.innerHTML, /Continuous unfinished statement verified/);
+  assert.match(table.innerHTML, /Statement continuity verified/);
   assert.match(table.innerHTML, /Previous unfinished statement closing at 2026-12-03 — protected review continuity/);
-  assert.match(table.innerHTML, /reviewed rows and Owner approval remain unchanged/);
-  assert.match(table.innerHTML, /final posting remains oldest-first/);
+  assert.match(table.innerHTML, /Complete and Owner-approve the earliest saved period first/);
   assert.match(table.innerHTML, /No balancing entry was created/);
 });
 
