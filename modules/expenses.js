@@ -1732,7 +1732,9 @@ function createTelegramBusinessPaidExpense(input) {
   if(!account)return{success:false,error:'Select one of your assigned paying accounts.'};
   const categories=telegramBusinessCategories(),ledger=categories.find(x=>x.toLowerCase()===String(b.ledger||'').trim().toLowerCase());
   if(!ledger)return{success:false,error:'Select a valid expense category.',needsCategory:true};
-  const particulars=String(b.particulars||b.vendor||'').trim(),vendor=registerVendorForNature(s,nature,String(b.vendor||particulars).trim(),{notes:'Added from Telegram capture'});
+  const particulars=String(b.particulars||'').trim();
+  if(!particulars)return{success:false,error:'Particulars are required before an expense can be submitted.'};
+  const vendor=registerVendorForNature(s,nature,String(b.vendor||particulars).trim(),{notes:'Added from Telegram capture'});
   if(!vendor)return{success:false,error:'Vendor / payee is required.'};
   const sourceKey=String(b.sourceKey||'').trim();if(sourceKey){const duplicate=Object.values(s.expenses||{}).find(e=>e.telegramSourceKey===sourceKey);if(duplicate)return{success:true,duplicate:true,expense:duplicate};}
   const now=new Date().toISOString(),date=String(b.date||now.slice(0,10)).slice(0,10),paymentType=/cash/i.test(account)?'Cash':'UPI';s.seq=(s.seq||0)+1;const id='EX-'+String(s.seq).padStart(5,'0');
@@ -3058,11 +3060,13 @@ router.post('/api/expenses', (req, res) => {
   // claimant form and Admin/Owner assigns the category during review.
   const ledger = isAdmin(req) ? String(b.ledger || '').trim() : '';
   const amount = num(b.amount);
+  const particulars = String(b.particulars || '').trim();
   if (isAdmin(req) && !ledger) return res.status(400).json({ success: false, error: 'Pick a category (ledger).' });
   if (ledger && !pickableLedgers(s,b.nature).some(l => l.name.toLowerCase() === ledger.toLowerCase())) {
     return res.status(400).json({ success: false, error: 'Select an approved category.' });
   }
   if (!(amount > 0)) return res.status(400).json({ success: false, error: 'Amount must be greater than 0.' });
+  if (!particulars) return res.status(400).json({ success:false, error:'Particulars are required before an expense can be submitted.' });
 
   const nature = normalizedNature(b.nature);
   if (!submissionNatures(req).includes(nature)) return res.status(403).json({ success: false, error: 'You do not have access to this accounting entity.' });
@@ -3116,7 +3120,7 @@ router.post('/api/expenses', (req, res) => {
   s.expenses[id] = {
     id,
     date: datePolicy.date,
-    particulars: String(b.particulars || '').trim(),
+    particulars,
     amount,
     isInstallment,
     requestedAmount,
@@ -3318,7 +3322,11 @@ function editExpenseMetadata(s,req,e,b,editReason) {
     const vendor=String(b.vendor).trim();if(!vendor)return{status:400,error:'Vendor name is required.'};
     next.vendor=vendor;
   }
-  if(b.particulars!=null)next.particulars=String(b.particulars).trim();
+  if(b.particulars!=null){
+    const particulars=String(b.particulars).trim();
+    if(!particulars)return{status:400,error:'Particulars are required and cannot be cleared.'};
+    next.particulars=particulars;
+  }
   if(b.type!=null){if(!TYPES.includes(b.type))return{status:400,error:'Select a valid expense type.'};next.type=b.type;}
   if(b.ledger!=null){
     const ledger=String(b.ledger).trim();if(!ledger)return{status:400,error:'Select an expense category.'};
@@ -3367,6 +3375,7 @@ router.post('/api/expenses/:id', (req, res, next) => {
     return res.status(403).json({ success: false, error: 'You can only edit your own pending expenses.' });
   }
   const b = req.body || {};
+  if(Object.prototype.hasOwnProperty.call(b,'particulars')&&!String(b.particulars||'').trim())return res.status(400).json({success:false,error:'Particulars are required and cannot be cleared.'});
   const requestedHotelMetadata=hotelExpenseMetadataRequest(b,b.nature||e.nature);
   if(requestedHotelMetadata.error)return res.status(400).json({success:false,error:requestedHotelMetadata.error});
   if(requestedHotelMetadata.present&&!canManagePersonalAccounting(req))return res.status(403).json({success:false,error:'PERSONAL accounting access is required to classify Sewak Park Hotel activity.'});
@@ -3556,6 +3565,7 @@ router.post('/api/expenses/:id/approve', (req, res) => {
     return res.status(400).json({ success: false, error: 'Bill photo required to approve.' });
   }
   if (!e.vendor) return res.status(400).json({ success: false, error: 'Vendor name required before approval.' });
+  if (!String(e.particulars || '').trim()) return res.status(400).json({ success:false, error:'Particulars are required before approval.' });
   if (!e.ledger) return res.status(400).json({ success: false, error: 'Admin or Owner must assign a category before approval.' });
   const provisionalTotal=provisionalPaymentTotal(e);
   if(provisionalTotal>num(e.amount))return res.status(409).json({success:false,error:'The provisional payment of ₹'+roundMoney(provisionalTotal)+' exceeds this expense. Correct the payment before approval.'});
@@ -7849,7 +7859,7 @@ router.post('/api/expenses/bank-statements/create-rental',(req,res)=>{
   if(!row||row.status!=='missing_in_app'||!bank||!(amount>0))return res.status(400).json({success:false,error:'Choose an incoming bank transaction that is missing in the app.'});
   if(normalizedNature(draft.nature)!=='PERSONAL'&&!isSharedBankReconciliationAccount(draft.account))return res.status(400).json({success:false,error:'Rental receipts must be recorded into a PERSONAL account or the shared 7883 reconciliation.'});
   if(!['rent','security'].includes(kind))return res.status(400).json({success:false,error:'Choose Record rent or Record security.'});
-  if(!note)return res.status(400).json({success:false,error:'Enter a reconciliation remark.'});
+  if(!note)return res.status(400).json({success:false,error:'Enter particulars for this rental transaction.'});
   const selectedNature=reconciliationPostingNature(draft,b.rowId,row);if(!selectedNature)return res.status(409).json({success:false,error:'Tag this 7883 bank transaction as SAMAST or PERSONAL before recording rent or security.'});
   const rental=require('./rental-register'),register=rental.state(s),tenancy=register.tenancies.find(x=>x.id===String(b.tenancyId||''));
   if(!tenancy)return res.status(400).json({success:false,error:'Choose the rental floor / unit.'});
@@ -7873,7 +7883,7 @@ router.post('/api/expenses/bank-statements/create-rental',(req,res)=>{
     for(const record of require('./samast-rental-workflow').attach(register,receipt,rentReview.components,user,now)){register[record.collection].push(record.value);linked.push(record.value.id);}
   }
   register.activity.push({at:now,by:user,action:kind==='rent'?'bank_rent_receipt':'bank_security_deposit',tenancyId:tenancy.id,detail:note+' · '+receipt.id});register.revision++;s.rentals=register;
-  draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_receipt',reason:note,remark:note,appId:receipt.id,receiptId:receipt.id,rentalKind:kind,tenancyId:tenancy.id,rentalRecordIds:linked,postingNature:selectedNature,by:user,at:now,...(reportEntity?{reportingNature:reportEntity.nature,reportingEvidenceVersion:1}:{})};
+  draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_receipt',particulars:note,reason:note,remark:note,appId:receipt.id,receiptId:receipt.id,rentalKind:kind,tenancyId:tenancy.id,rentalRecordIds:linked,postingNature:selectedNature,by:user,at:now,...(reportEntity?{reportingNature:reportEntity.nature,reportingEvidenceVersion:1}:{})};
   audit(s,req,'RENTAL_RECEIPT_FROM_BANK_RECONCILIATION','receipt',receipt.id,{nature:selectedNature,account,after:receipt,note,draftId:draft.id,bankRowId:b.rowId,tenancyId:tenancy.id,rentalKind:kind});saveStore(s);
   res.json(Object.assign({receipt,tenancy:{id:tenancy.id,tenant:tenancy.tenant,floor:tenancy.floor,property:tenancy.property},rentalKind:kind},draftReconciliation(s,draft)));
 });
@@ -7885,7 +7895,7 @@ router.post('/api/expenses/bank-statements/create-incoming',(req,res)=>{
   if(reconciliationEntityAssignment.stale(draft,b.rowId))return res.status(409).json({success:false,error:'This bank transaction changed after its entity assignment. Review its original evidence before recording incoming money.'});
   if(row&&row.reversalReviewRequired)return res.status(409).json({success:false,error:'This credit is marked as a bank reversal. Review its matching debit; do not record it as incoming money or an account transfer.'});
   if(!row||!bank||!(amount>0))return res.status(400).json({success:false,error:'Choose an incoming bank transaction that is missing in the app.'});
-  if(!note)return res.status(400).json({success:false,error:'Enter a note explaining the incoming money.'});
+  if(!note)return res.status(400).json({success:false,error:'Enter particulars explaining the incoming money.'});
   const now=new Date().toISOString(),user=req.user&&req.user.username||'system',ownAccountTransfer=sourceKind==='internal'&&b.ownAccountTransfer===true?ownTransferInference(draft,row,String(b.fromNature||'').trim().toUpperCase(),b.fromAccount):null;
   if(b.claimantTransfer===true&&(draft.originalStatementPeriod||Object.values(s.bankReconciliationApprovals||{}).some(a=>a.draftId===draft.id&&bankReconciliationApprovalIsProtected(a))))return res.status(409).json({success:false,error:'This reconciliation is locked or already approved. Review that approval before changing its transfers.'});
   const claimantTransferSelection=sourceKind==='internal'&&b.claimantTransfer===true?claimantTransferBankSelection(req,draft,row,String(b.fromNature||'').trim().toUpperCase(),allowedTransferAccount(String(b.fromNature||'').trim().toUpperCase(),b.fromAccount)):null;
@@ -7929,7 +7939,7 @@ router.post('/api/expenses/bank-statements/create-incoming',(req,res)=>{
     s.transferSeq=(s.transferSeq||0)+1;transfer=tagHotelTransferAccounts({id:'TR-'+String(s.transferSeq).padStart(5,'0'),nature:fromNature,fromNature,toNature,classification,fromAccount,toAccount,amount,date:bank.date,proof:'',note,createdBy:user,createdAt:now,bankReconciliationEvidence:{draftId:draft.id,rowId:b.rowId,reference:String(bank.reference||''),description:String(bank.description||'')}});
     if(salaryAdvance){transfer.salaryAdvanceId=salaryAdvance.id;transfer.employeeId=salaryAdvance.empId||'';transfer.employeeName=salaryAdvance.employeeName||((salaryStore.employees||{})[salaryAdvance.empId]||{}).name||'';transfer.advanceDate=salaryAdvance.date;salaryAdvance.fundingTransferId=transfer.id;salaryAdvance.fundingToAccount=toAccount;salaryAdvance.fundingLinkedAt=now;salaryAdvance.fundingLinkedBy=user;salaryStore.advanceAudit=salaryStore.advanceAudit||[];salaryStore.advanceAudit.push({at:now,by:user,action:'FUNDING_TRANSFER_LINKED',advanceId:salaryAdvance.id,details:{transferId:transfer.id,fromAccount,toAccount,amount,bankDate:bank.date,draftId:draft.id,rowId:b.rowId}});}
     if(ownAccountSelection)transfer.ownAccountSelection=ownAccountSelection;if(ownAccountTransfer)transfer.ownAccountTransfer=ownAccountTransfer;if(claimantTransferSelection)transfer.claimantTransferSelection=claimantTransferSelection;
-    s.transfers=Array.isArray(s.transfers)?s.transfers:[];s.transfers.push(transfer);draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_transfer',reason:note,remark:note,appId:transfer.id,transferId:transfer.id,postingNature:toNature,by:user,at:now,...(transfer.fromReportingUnit?{fromReportingUnit:transfer.fromReportingUnit}:{}),...(transfer.toReportingUnit?{toReportingUnit:transfer.toReportingUnit}:{}),...(ownAccountSelection?{ownAccountSelection}:{}),...(ownAccountTransfer?{ownAccountTransfer}:{}),...(claimantTransferSelection?{claimantTransferSelection}:{})};
+    s.transfers=Array.isArray(s.transfers)?s.transfers:[];s.transfers.push(transfer);draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_transfer',particulars:note,reason:note,remark:note,appId:transfer.id,transferId:transfer.id,postingNature:toNature,by:user,at:now,...(transfer.fromReportingUnit?{fromReportingUnit:transfer.fromReportingUnit}:{}),...(transfer.toReportingUnit?{toReportingUnit:transfer.toReportingUnit}:{}),...(ownAccountSelection?{ownAccountSelection}:{}),...(ownAccountTransfer?{ownAccountTransfer}:{}),...(claimantTransferSelection?{claimantTransferSelection}:{})};
     audit(s,req,'CREATED_FROM_BANK_RECONCILIATION','transfer',transfer.id,{nature:fromNature,account:fromAccount,after:transfer,note,draftId:draft.id,bankRowId:b.rowId});
     if(salaryStore)saveSalaryStore(salaryStore);
   }else if(sourceKind==='external'){
@@ -7957,7 +7967,7 @@ router.post('/api/expenses/bank-statements/create-incoming',(req,res)=>{
     if(loanFields){try{assertLoanOpenPeriod(s,toNature,toAccount,loanFields.date);}catch(error){return res.status(error.status||400).json({success:false,error:error.message});}Object.assign(receipt,loanFields);}
     if(receiptAccount)receipt.receiptAccount=receiptAccount;
     if(reportEntity){receipt.reportingNature=reportEntity.nature;receipt.reportingEvidenceVersion=1;}
-    s.receipts.push(receipt);draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_receipt',reason:note,remark:note,appId:receipt.id,receiptId:receipt.id,postingNature:toNature,by:user,at:now,...(receipt.reportingUnit?{reportingUnit:receipt.reportingUnit,reportingTreatment:receipt.reportingTreatment}:{}),...(receiptAccount?{receiptAccount}:{}),...(reportEntity?{reportingNature:reportEntity.nature,reportingEvidenceVersion:1}:{})};
+    s.receipts.push(receipt);draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_receipt',particulars:note,reason:note,remark:note,appId:receipt.id,receiptId:receipt.id,postingNature:toNature,by:user,at:now,...(receipt.reportingUnit?{reportingUnit:receipt.reportingUnit,reportingTreatment:receipt.reportingTreatment}:{}),...(receiptAccount?{receiptAccount}:{}),...(reportEntity?{reportingNature:reportEntity.nature,reportingEvidenceVersion:1}:{})};
     audit(s,req,'CREATED_FROM_BANK_RECONCILIATION','receipt',receipt.id,{nature:toNature,account:toAccount,after:receipt,note,draftId:draft.id,bankRowId:b.rowId});
   }else return res.status(400).json({success:false,error:'Choose internal transfer or external receipt.'});
   saveStore(s);res.json(Object.assign({transfer,receipt},draftReconciliation(s,draft)));
@@ -7977,7 +7987,7 @@ router.post('/api/expenses/bank-statements/create-loan-repayment',(req,res)=>{
     const prepared=expenseLoans.prepareRepayment(s,loan,b, {account,payingNature:postingNature,amount:bank.debit,date:bank.date,note:b.note,bankReference:bank.reference,proof:'',proofException:'Verified directly against uploaded bank statement',createdBy:req.user.username,createdAt:new Date().toISOString(),bankReconciliationEvidence:{draftId:draft.id,rowId:b.rowId,reference:String(bank.reference||''),description:String(bank.description||'')}},appBankMovements(s,account,postingNature));
     assertLoanOpenPeriod(s,postingNature,account,prepared.candidate.date);
     const repayment=expenseLoans.addRepayment(s,prepared.candidate);
-    draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_loan_repayment',appId:repayment.id,loanId:loan.id,remark:repayment.note,reason:repayment.note,postingNature,by:req.user.username,at:repayment.createdAt};
+    draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_loan_repayment',appId:repayment.id,loanId:loan.id,particulars:repayment.note,remark:repayment.note,reason:repayment.note,postingNature,by:req.user.username,at:repayment.createdAt};
     const action=num(repayment.principalAmount)>0&&num(repayment.interestAmount)>0?'LOAN_PRINCIPAL_AND_INTEREST_PAID_FROM_RECONCILIATION':num(repayment.interestAmount)>0?'LOAN_INTEREST_PAID_FROM_RECONCILIATION':'LOAN_PRINCIPAL_REPAID_FROM_RECONCILIATION';
     audit(s,req,action,'loan',loan.id,{nature:loan.nature,account,after:repayment,note:repayment.note,draftId:draft.id,bankRowId:b.rowId});saveStore(s);
     res.json(Object.assign({repayment},draftReconciliation(s,draft)));
@@ -7992,6 +8002,11 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
   const view=draftReconciliation(s,draft),row=view.rows.find(x=>x.id===b.rowId),allowed=['bank_reversal_pair','accept_match','unmatch_suggestion','link_existing','link_multiple_existing','link_multiple_bank_entries','link_with_rounding','vendor_advance_split','create_adjustment','create_split_adjustment','create_internal_transfer','paytm_settlement','split_allocation','opening_vendor_payable_split','timing_difference','exclude'];
   if(!row)return res.status(404).json({success:false,error:'Difference was not found.'});
   if(!allowed.includes(b.action))return res.status(400).json({success:false,error:'Choose a valid resolution.'});
+  const particulars=String(b.particulars||b.reason||b.remark||'').trim();
+  if(!particulars)return res.status(400).json({success:false,error:'Particulars are required before a reconciliation decision can be saved.'});
+  // Keep the existing reason/remark fields for historical reports while making
+  // the accounting meaning explicit and consistent across every review path.
+  b.particulars=particulars;b.reason=particulars;if(!String(b.remark||'').trim())b.remark=particulars;
   // Refund receipts belong to the dedicated Refunds & Returns workflow. A
   // generic exclusion would corrupt that linked record. Older/stale clients
   // may still submit "exclude" for a missing-bank refund row, so retain the
@@ -8037,7 +8052,7 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
     if(posted||selected.some(x=>!x||x.status==='already_reconciled')||pair.bankRowIds.some(id=>{const current=(draft.resolutions||{})[id];return current&&!replaceable.includes(current.action);} ))return res.status(409).json({success:false,error:'This pair already has a posted or finalized record. Correct that record through its audited workflow before pairing the reversal.'});
     draft.resolutions=draft.resolutions||{};const previous={},appIds=new Set(),now=new Date().toISOString(),groupId='REV-'+Date.now()+'-'+crypto.randomBytes(3).toString('hex');
     pair.bankRowIds.forEach(id=>{const current=draft.resolutions[id];if(current){previous[id]=current;resolutionLinkedAppIds(current).forEach(appId=>appIds.add(appId));const counterpart=current.linkedRowId,linked=counterpart&&draft.resolutions[counterpart];if(linked&&linked.action==='linked_existing_counterpart'&&linked.linkedRowId===id){previous[counterpart]=linked;delete draft.resolutions[counterpart];}}delete draft.resolutions[id];});
-    pair.bankRowIds.forEach(id=>{draft.resolutions[id]={action:'bank_reversal_pair',groupId,bankRowIds:pair.bankRowIds,reference:pair.reference,amount:pair.amount,reason,remark:String(b.remark||reason).trim(),by:req.user.username,at:now};});
+    pair.bankRowIds.forEach(id=>{draft.resolutions[id]={action:'bank_reversal_pair',groupId,bankRowIds:pair.bankRowIds,reference:pair.reference,amount:pair.amount,particulars,reason,remark:String(b.remark||reason).trim(),by:req.user.username,at:now};});
     appIds.forEach(appId=>{if(Object.values(draft.resolutions).some(r=>resolutionLinkedAppIds(r).includes(appId)))return;const override=(s.bankDateOverrides||{})[appId];if(override&&override.reconciliationDraft===draft.id)delete s.bankDateOverrides[appId];const group=(s.bankReconciliationLinks||{})[appId];if(group&&group.reconciliationDraft===draft.id)delete s.bankReconciliationLinks[appId];});
     draft.decisionAudit=Array.isArray(draft.decisionAudit)?draft.decisionAudit:[];draft.decisionAudit.push({action:'bank_reversal_pair',bankRowIds:pair.bankRowIds,previous,reference:pair.reference,amount:pair.amount,reason,by:req.user.username,at:now});
     audit(s,req,'BANK_REVERSAL_PAIR_CONFIRMED','bank_reconciliation',draft.id,{nature:draft.nature,account:draft.account,bankRowIds:pair.bankRowIds,before:previous,after:{reference:pair.reference,amount:pair.amount,net:0},note:reason});saveStore(s);return res.json(draftReconciliation(s,draft));
@@ -8066,7 +8081,7 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
     if(Math.abs(appNet-bankNet)>.01)return res.status(400).json({success:false,error:'Selected bank transactions total ₹'+Math.abs(bankNet).toFixed(2)+' but the ledger entry is ₹'+Math.abs(appNet).toFixed(2)+'.'});
     const targetNature=reconciliationLinkedOwnershipNature(target.app.entity);if(isSharedBankReconciliationAccount(draft.account)){if(!targetNature)return res.status(409).json({success:false,error:'The selected ledger entry does not have one reliable source accounting entity.'});const conflicting=bankRowIds.find(id=>{const manual=reconciliationOwnershipNature(draft.transactionOwnership&&draft.transactionOwnership[id]&&draft.transactionOwnership[id].nature);return manual&&manual!==targetNature;});if(conflicting)return res.status(409).json({success:false,error:'The manual entity tag on '+conflicting+' conflicts with the selected '+targetNature+' ledger entry.'});}
     const now=new Date().toISOString(),groupId='MB-'+Date.now()+'-'+crypto.randomBytes(3).toString('hex'),primaryRowId=bankRowIds[0],reason=String(b.reason||'Multiple bank transactions linked to one ledger entry').trim(),bankReferences=selected.map(x=>({rowId:x.id,date:x.bank.date,reference:String(x.bank.reference||''),description:String(x.bank.description||''),debit:num(x.bank.debit),credit:num(x.bank.credit)}));draft.resolutions=draft.resolutions||{};
-    bankRowIds.forEach(id=>{draft.resolutions[id]={action:'link_multiple_bank_entries',groupId,primaryRowId,bankRowIds,bankReferences,appId,reason,remark:String(b.remark||reason),postingNature:targetNature||undefined,by:req.user.username,at:now};});
+    bankRowIds.forEach(id=>{draft.resolutions[id]={action:'link_multiple_bank_entries',groupId,primaryRowId,bankRowIds,bankReferences,appId,particulars,reason,remark:String(b.remark||reason),postingNature:targetNature||undefined,by:req.user.username,at:now};});
     saveStore(s);return res.json(draftReconciliation(s,draft));
   }
   if(['timing_difference','exclude','link_multiple_existing','link_with_rounding','vendor_advance_split','create_adjustment','create_split_adjustment','create_internal_transfer','paytm_settlement','split_allocation','opening_vendor_payable_split'].includes(b.action)&&!String(b.reason||'').trim())return res.status(400).json({success:false,error:'Enter a reason for this resolution.'});
@@ -8195,7 +8210,7 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
     draft.decisionAudit=Array.isArray(draft.decisionAudit)?draft.decisionAudit:[];draft.decisionAudit.push({action:'retag_transaction_ownership',rowId:b.rowId,before:expenseOwnershipChange.previous,after:Object.assign({},tag),reason,by:user,at:now});
     audit(s,req,'BANK_RECONCILIATION_TRANSACTION_RETAGGED','bank_reconciliation',draft.id,{nature:postingNature,account:draft.account,before:expenseOwnershipChange.previous,after:tag,sourceCorrections:[],note:reason,bankRowId:b.rowId,bankMovementPreserved:true});
   }
-  draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:b.action,reason:String(b.reason||'').trim(),category,chargeCategory,postingNature:postingNature||undefined,appId:['opening_vendor_payable_split','link_existing','split_allocation'].includes(b.action)?String(b.appId||'').trim():row.app&&row.app.id,excludedEntry:b.action==='exclude'&&row.app?Object.assign({},row.app):null,appIds:Array.isArray(b.appIds)?b.appIds:[],appNet:num(b.appNet),roundingAmount:num(b.roundingAmount),advanceAmount:num(b.advanceAmount),advanceExpenseIds:Array.isArray(b.advanceExpenseIds)?b.advanceExpenseIds:[],advanceApplications:Array.isArray(b.advanceApplications)?b.advanceApplications:[],otherAccount:String(b.otherAccount||'').trim(),grossAmount:num(b.grossAmount),chargeAmount:num(b.chargeAmount),paytmChargeAmount:num(b.paytmChargeAmount),hiddenChargeAmount:num(b.hiddenChargeAmount),orderIds:Array.isArray(b.orderIds)?b.orderIds.map(String).filter(Boolean):[],transferIds:Array.isArray(b.transferIds)?b.transferIds.map(String).filter(Boolean):[],paytmOrderTargets:Array.isArray(b.paytmOrderTargets)?b.paytmOrderTargets:[],paytmTransferTargets:Array.isArray(b.paytmTransferTargets)?b.paytmTransferTargets:[],otherReceipts:Array.isArray(b.otherReceipts)?b.otherReceipts:[],principalAmount:num(b.principalAmount),openingPayableAmount:num(b.openingPayableAmount),openingNature:normalizedNature(b.openingNature||postingNature||draft.nature),vendor:String(b.vendor||'').trim(),preSystemDates:String(b.preSystemDates||'').trim(),linkedRowId:b.action==='opening_vendor_payable_split'?(view.rows.find(x=>x.app&&x.app.id===String(b.appId||'').trim())||{}).id||'':String(b.linkedRowId||''),remark:String(b.remark||''),linkedTransferAmount:(Array.isArray(b.transferIds)?b.transferIds:[]).reduce((n,id)=>{const t=(s.transfers||[]).find(x=>x.id===id);return n+num(t&&t.amount);},0),by:req.user.username,at:new Date().toISOString()};
+  draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:b.action,particulars,reason:String(b.reason||'').trim(),category,chargeCategory,postingNature:postingNature||undefined,appId:['opening_vendor_payable_split','link_existing','split_allocation'].includes(b.action)?String(b.appId||'').trim():row.app&&row.app.id,excludedEntry:b.action==='exclude'&&row.app?Object.assign({},row.app):null,appIds:Array.isArray(b.appIds)?b.appIds:[],appNet:num(b.appNet),roundingAmount:num(b.roundingAmount),advanceAmount:num(b.advanceAmount),advanceExpenseIds:Array.isArray(b.advanceExpenseIds)?b.advanceExpenseIds:[],advanceApplications:Array.isArray(b.advanceApplications)?b.advanceApplications:[],otherAccount:String(b.otherAccount||'').trim(),grossAmount:num(b.grossAmount),chargeAmount:num(b.chargeAmount),paytmChargeAmount:num(b.paytmChargeAmount),hiddenChargeAmount:num(b.hiddenChargeAmount),orderIds:Array.isArray(b.orderIds)?b.orderIds.map(String).filter(Boolean):[],transferIds:Array.isArray(b.transferIds)?b.transferIds.map(String).filter(Boolean):[],paytmOrderTargets:Array.isArray(b.paytmOrderTargets)?b.paytmOrderTargets:[],paytmTransferTargets:Array.isArray(b.paytmTransferTargets)?b.paytmTransferTargets:[],otherReceipts:Array.isArray(b.otherReceipts)?b.otherReceipts:[],principalAmount:num(b.principalAmount),openingPayableAmount:num(b.openingPayableAmount),openingNature:normalizedNature(b.openingNature||postingNature||draft.nature),vendor:String(b.vendor||'').trim(),preSystemDates:String(b.preSystemDates||'').trim(),linkedRowId:b.action==='opening_vendor_payable_split'?(view.rows.find(x=>x.app&&x.app.id===String(b.appId||'').trim())||{}).id||'':String(b.linkedRowId||''),remark:String(b.remark||''),linkedTransferAmount:(Array.isArray(b.transferIds)?b.transferIds:[]).reduce((n,id)=>{const t=(s.transfers||[]).find(x=>x.id===id);return n+num(t&&t.amount);},0),by:req.user.username,at:new Date().toISOString()};
   draft.resolutions[b.rowId].bankTruth=b.action==='exclude'&&!!row.bank;
   if(b.action==='create_internal_transfer'&&draft.account===DEFAULT_SALES_BANK&&b.otherNature==='SANKI'&&b.otherAccount===VELOCITY_CLEARING_ACCOUNT&&row.bank&&num(row.bank.credit)>0&&/white\s*wizard\s*technologies/i.test(String(row.bank.description||'')))draft.resolutions[b.rowId].velocitySettlement=true;
   if(retainedProtectedRefund)draft.resolutions[b.rowId].protectedSourceRetained=true;
@@ -8268,7 +8283,7 @@ router.post('/api/expenses/bank-statements/create-expense',(req,res)=>{
     audit(s,req,'BANK_RECONCILIATION_TRANSACTION_RETAGGED','bank_reconciliation',draft.id,{nature:postingNature,account:draft.account,before:previous,after:tag,sourceCorrections:[],note:remark,bankRowId:b.rowId,bankMovementPreserved:true});
   }
   const paymentType=PAYMENT_TYPES.includes(b.paymentType)?b.paymentType:'UPI';s.expenses[id]={id,date:bank.date,particulars,amount,isInstallment:false,requestedAmount:amount,nature:postingNature,type:defaultType(ledger),ledger,vendor,claimant:user,account:draft.account,channel:'Shared',bill:['printed','handwritten'].includes(b.bill)?b.bill:'printed',fundedBy:'company',paymentType,qrPhoto:'',billPhoto,purchasePaymentProof:'',exceptionEvidence:'',exceptionReason:'',billNote:'Created directly from bank reconciliation',paidAlready:false,personalPaidAmount:0,reimbursementStatus:'not_applicable',reimbursementAmount:0,reimbursementPayments:[],paymentProof:'',status:'paid',paidAmount:amount,payments:[{id:paymentId,amount,date:bank.date,account:draft.account,paymentType,proof:'',note:'Verified against bank statement · '+(bank.reference||bank.description||draft.id),paidBy:user,paidAt:now,personalFunds:false,bankReconciliationDraft:draft.id,bankReconciliationRow:b.rowId}],createdAt:now,createdBy:user,approvedAt:now,approvedBy:user,paidAt:now,paidBy:user,reconciliationSource:{draftId:draft.id,rowId:b.rowId,bankReference:String(bank.reference||''),bankDescription:String(bank.description||''),remark,vendorSourceNature},...hotelFields,...samastFields};
-  draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_expense',reason:remark,remark,category:ledger,vendor,vendorSourceNature,appId:id+'/'+paymentId,expenseId:id,postingNature,by:user,at:now,...hotelFields};
+  draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_expense',particulars,reason:remark,remark,category:ledger,vendor,vendorSourceNature,appId:id+'/'+paymentId,expenseId:id,postingNature,by:user,at:now,...hotelFields};
   audit(s,req,'CREATED_FROM_BANK_RECONCILIATION','expense',id,{nature:postingNature,account:draft.account,paymentId,before:null,after:s.expenses[id],note:remark,draftId:draft.id,bankRowId:b.rowId,bankReference:bank.reference||''});saveStore(s);
   res.json(Object.assign({expense:s.expenses[id]},draftReconciliation(s,draft)));
 });

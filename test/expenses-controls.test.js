@@ -133,7 +133,7 @@ test('failed payment pairing repairs only reviewed unposted decisions and retain
   assert.equal(invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId:id,rowId:'bank-1',action:'bank_reversal_pair',bankRowIds:['bank-1','bank-2']}}).status,400,'pair confirmation needs a reason');
   const paired=invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId:id,rowId:'bank-1',action:'bank_reversal_pair',bankRowIds:['bank-1','bank-2'],reason:'Statement confirms failed UPI and exact reversal'}});assert.equal(paired.status,200,JSON.stringify(paired.body));assert.equal(paired.body.reconciliationConflicts.length,0);assert.equal(paired.body.rows.filter(x=>x.resolution&&x.resolution.action==='bank_reversal_pair').length,2);assert.equal(paired.body.ledgerClosing,335);assert.equal(paired.body.balanceDifference,0);const success=paired.body.rows.find(x=>x.id==='bank-0');assert.equal(success.app.id,appId);assert.equal(success.status,'matched');
   let after=JSON.parse(fs.readFileSync(file));assert.equal(after.transfers.length,0);assert.equal(after.receipts.length,receiptCount);assert.equal(after.adjustments.length,0);assert.equal(after.bankReconciliationDrafts[id].decisionAudit.at(-1).previous['bank-0'].action,'linked_existing_counterpart');assert.ok(after.auditLog.some(x=>x.action==='BANK_REVERSAL_PAIR_CONFIRMED'));
-  assert.equal(invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId:id,rowId:'bank-0',action:'accept_match'}}).status,200);
+  assert.equal(invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId:id,rowId:'bank-0',action:'accept_match',particulars:'Verified successful debit against the displayed ledger entry'}}).status,200);
   assert.equal(invoke('POST','/api/expenses/bank-statements/undo',{role:'owner',body:{draftId:id,rowId:'bank-2'}}).status,400,'group Undo requires a recorded reason');
   const undone=invoke('POST','/api/expenses/bank-statements/undo',{role:'owner',body:{draftId:id,rowId:'bank-2',reason:'Review original bank reversal evidence again'}});assert.equal(undone.status,200,JSON.stringify(undone.body));assert.equal(undone.body.rows.filter(x=>x.resolution&&x.resolution.action==='bank_reversal_pair').length,0);after=JSON.parse(fs.readFileSync(file));assert.equal(after.bankReconciliationDrafts[id].resolutions['bank-0'].appId,appId);assert.ok(after.auditLog.some(x=>x.action==='BANK_REVERSAL_PAIR_UNDONE'));
   assert.equal(invoke('POST','/api/expenses/bank-statements/create-incoming',{role:'owner',body:{draftId:id,rowId:'bank-2',sourceKind:'internal',fromAccount:'Axis Bank 3448',note:'Not genuine funding'}}).status,409);
@@ -313,6 +313,7 @@ test('owner-confirmed Axis 3645 cases preserve unrelated reconciliation progress
 
 function invoke(method, routePath, { body = {}, params = {}, query = {}, role = 'claimant', username = '', permissions = {} } = {}) {
   if(method==='POST'&&routePath==='/api/expenses'&&!Object.prototype.hasOwnProperty.call(body,'vendorPhone'))body={...body,vendorPhone:'+91 9876543210'};
+  if(method==='POST'&&routePath==='/api/expenses'&&!Object.prototype.hasOwnProperty.call(body,'particulars'))body={...body,particulars:'Test expense particulars'};
   const layer = router.stack.find(item => item.route && item.route.path === routePath && item.route.methods[method.toLowerCase()]);
   assert.ok(layer, `route exists: ${method} ${routePath}`);
   const req = {
@@ -337,13 +338,36 @@ function invoke(method, routePath, { body = {}, params = {}, query = {}, role = 
 }
 
 test('every web expense logger must provide a valid vendor phone number',()=>{
-  const common={nature:'SANKI',ledger:'FOOD EXPENSE',vendor:'Phone Required Vendor',amount:100,billPhoto:'/api/expenses/photo/phone-bill.jpg',paymentType:'Cash'};
+  const common={nature:'SANKI',ledger:'FOOD EXPENSE',vendor:'Phone Required Vendor',particulars:'Office supplies',amount:100,billPhoto:'/api/expenses/photo/phone-bill.jpg',paymentType:'Cash'};
   for(const role of ['claimant','admin','owner']){
     const missing=invoke('POST','/api/expenses',{role,body:{...common,vendorPhone:''}});assert.equal(missing.status,400);assert.match(missing.body.error,/vendor phone/i);
     const short=invoke('POST','/api/expenses',{role,body:{...common,vendorPhone:'+91 12345'}});assert.equal(short.status,400);assert.match(short.body.error,/at least 10 digits/i);
   }
   const valid=invoke('POST','/api/expenses',{body:{...common,vendorPhone:'98765 43210'}});assert.equal(valid.status,200);assert.equal(valid.body.expense.vendorPhone,'+919876543210');
   const html=fs.readFileSync(path.join(__dirname,'../public/expenses.html'),'utf8');assert.match(html,/id="f_vendorphone"[^>]*value="\+91"/);assert.match(html,/vendorPhone:vendorPhone/);
+});
+
+test('particulars are mandatory for submission, approval, editing and reconciliation decisions',()=>{
+  const file=path.join(tempDir,'expenses.json'),baseline=fs.readFileSync(file,'utf8');
+  try{
+  const blank=invoke('POST','/api/expenses',{body:{nature:'SANKI',vendor:'Required Particulars Vendor',particulars:'   ',amount:100,billPhoto:'/api/expenses/photo/particulars.jpg',paymentType:'Cash'}});
+  assert.equal(blank.status,400);assert.match(blank.body.error,/particulars.*required/i);
+
+  const created=invoke('POST','/api/expenses',{role:'owner',body:{nature:'SANKI',ledger:'FOOD EXPENSE',vendor:'Required Particulars Vendor',particulars:'Reviewed supplies purchase',amount:100,billPhoto:'/api/expenses/photo/particulars.jpg',paymentType:'Cash'}});
+  assert.equal(created.status,200,JSON.stringify(created.body));
+  assert.equal(invoke('POST','/api/expenses/:id',{role:'owner',params:{id:created.body.expense.id},body:{particulars:'   '}}).status,400);
+  const stored=JSON.parse(fs.readFileSync(file,'utf8'));stored.expenses[created.body.expense.id].particulars='';fs.writeFileSync(file,JSON.stringify(stored));
+  const blockedApproval=invoke('POST','/api/expenses/:id/approve',{role:'owner',params:{id:created.body.expense.id},body:{expectedStatus:'pending'}});
+  assert.equal(blockedApproval.status,400);assert.match(blockedApproval.body.error,/particulars.*required/i);
+
+  const draftId='BRD-PARTICULARS-REQUIRED',latest=JSON.parse(fs.readFileSync(file,'utf8'));latest.bankReconciliationDrafts=latest.bankReconciliationDrafts||{};latest.bankReconciliationDrafts[draftId]={id:draftId,nature:'SANKI',account:'Axis Bank 3448',transactions:[{date:'2098-01-01',description:'Manual review',reference:'PART-1',debit:25,credit:0,balance:0}],summary:{from:'2098-01-01',to:'2098-01-01',openingBalance:25,closingBalance:0,totalDebits:25,totalCredits:0,validated:true},resolutions:{},createdBy:'owner-user'};fs.writeFileSync(file,JSON.stringify(latest));
+  const blockedDecision=invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId,rowId:'bank-0',action:'exclude',particulars:'   '}});
+  assert.equal(blockedDecision.status,400);assert.match(blockedDecision.body.error,/particulars.*required/i);
+  const savedDecision=invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId,rowId:'bank-0',action:'exclude',particulars:'Duplicate bank row already recorded in the ledger'}});
+  assert.equal(savedDecision.status,200,JSON.stringify(savedDecision.body));assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).bankReconciliationDrafts[draftId].resolutions['bank-0'].particulars,'Duplicate bank row already recorded in the ledger');
+
+  const html=fs.readFileSync(path.join(__dirname,'../public/expenses.html'),'utf8');assert.match(html,/id="f_part" required/);assert.match(html,/id="approveParticulars"[^>]*required/);assert.match(html,/Particulars — required/);assert.match(html,/particulars:remark/);
+  }finally{fs.writeFileSync(file,baseline);}
 });
 
 // Direct post-finalization helper tests retain the same per-row provenance
@@ -2266,12 +2290,12 @@ test('any manual ledger movement can be linked to a bank row, remarked and undon
   fs.writeFileSync(expenseFile,JSON.stringify(baseline));
 });
 
-test('confirming a displayed possible match needs no second bank selection and finalizes with the bank date',()=>{
+test('confirming a displayed possible match needs particulars but no second bank selection and finalizes with the bank date',()=>{
   const expenseFile=path.join(tempDir,'expenses.json'),stored=JSON.parse(fs.readFileSync(expenseFile,'utf8')),baseline=JSON.parse(JSON.stringify(stored)),account='Axis Bank 3448',id='BRD-CONFIRM-DISPLAYED',appId='TR-CONFIRM-DISPLAYED',amount=4321.23;
   stored.transfers=stored.transfers||[];stored.transfers.push({id:appId,nature:'SANKI',fromNature:'SANKI',toNature:'SANKI',fromAccount:account,toAccount:'Prashant Axis 3645',amount,date:'2098-01-01',proof:'/proof.jpg'});
   stored.bankReconciliationDrafts=stored.bankReconciliationDrafts||{};stored.bankReconciliationDrafts[id]={id,account,nature:'SANKI',transactions:[{date:'2098-01-02',description:'Miscellaneous official debit',reference:'QZ983274',debit:amount,credit:0,balance:0}],summary:{from:'2098-01-01',to:'2098-01-02',openingBalance:amount,closingBalance:0,totalDebits:amount,totalCredits:0,validated:true},resolutions:{},temporaryFile:'',originalName:'confirm.csv',fileHash:'confirm',createdAt:new Date().toISOString(),createdBy:'prashant',expiresAt:'2099-01-01T00:00:00.000Z'};fs.writeFileSync(expenseFile,JSON.stringify(stored));
   const before=invoke('POST','/api/expenses/bank-statements/reconcile',{role:'admin',body:{draftId:id,account}});assert.equal(before.status,200);const suggested=before.body.rows.find(x=>x.bank&&x.app&&x.app.id===appId);assert.equal(suggested.status,'possible_match');
-  const confirmed=invoke('POST','/api/expenses/bank-statements/resolve',{role:'admin',body:{draftId:id,rowId:suggested.id,action:'accept_match'}});assert.equal(confirmed.status,200,JSON.stringify(confirmed.body));assert.equal(confirmed.body.rows.find(x=>x.id===suggested.id).resolution.appId,appId);
+  const confirmed=invoke('POST','/api/expenses/bank-statements/resolve',{role:'admin',body:{draftId:id,rowId:suggested.id,action:'accept_match',particulars:'Confirmed displayed match for the supplier payment'}});assert.equal(confirmed.status,200,JSON.stringify(confirmed.body));assert.equal(confirmed.body.rows.find(x=>x.id===suggested.id).resolution.appId,appId);
   const aligned=invoke('POST','/api/expenses/bank-statements/resolve-balance',{role:'admin',body:{draftId:id,amount:confirmed.body.proposedOpening+confirmed.body.balanceDifference,reason:'Align isolated confirmation test'}});assert.equal(aligned.status,200);assert.equal(aligned.body.canFinalize,true);
   const draftSnapshot=JSON.parse(JSON.stringify(JSON.parse(fs.readFileSync(expenseFile,'utf8')).bankReconciliationDrafts[id])),finalized=invoke('POST','/api/expenses/bank-statements/finalize',{role:'admin',body:{draftId:id}});assert.equal(finalized.status,200,JSON.stringify(finalized.body));applyFinalizedConfirmedMatches(draftSnapshot,'prashant');const after=JSON.parse(fs.readFileSync(expenseFile,'utf8'));assert.equal(after.bankDateOverrides[appId].originalDate,'2098-01-01');assert.equal(after.bankDateOverrides[appId].bankDate,'2098-01-02');assert.match(after.bankDateOverrides[appId].remark,/Confirmed displayed match/);fs.writeFileSync(expenseFile,JSON.stringify(baseline));
 });
@@ -3131,7 +3155,7 @@ test('personal bank reconciliation UI uses Owner-only entity accounts and clears
   assert.match(html,/Link existing/);
   assert.match(html,/Undo decision/);
   assert.match(html,/Reconciliation-period remark/);
-  assert.match(html,/Transaction remark — required/);
+  assert.match(html,/Particulars — required/);
   assert.match(html,/sankiBankReconForm/);
   assert.match(html,/Switching tabs will not remove it/);
   assert.match(html,/Discard temporary preview/);
