@@ -17,9 +17,12 @@
  const isShot=i=>i.shootStatus==='shot'||!!i.finalUrl;
  const withFinalStatus=i=>i.finalUrl&&!needsCorrection(i)?{...i,editStatus:'done',shootStatus:'shot'}:i;
  const TYPES=['Model aesthetics','UGC','Funny video','Product only','Gasolina','Product showcasing'];
- const contentType=i=>/gasolina/i.test(i.title||'')?'Gasolina':videoType(i.type);
- const withContentType=i=>/gasolina/i.test(i.title||'')?{...i,type:'Gasolina'}:i;
- const videoType=t=>TYPES.includes(t)?t:({'Model showcase':'Model aesthetics','Funny':'Funny video'}[t]||'');
+ const activeTypes=s=>Array.isArray(s?.contentTypes)?s.contentTypes:TYPES;
+ const typeOptions=(s,current)=>[...new Set([...activeTypes(s),...(current?[current]:[])])];
+ const validType=(s,type,previous)=>activeTypes(s).includes(type)||!!previous&&type===previous;
+ const contentType=i=>i.customContentType?i.type:/gasolina/i.test(i.title||'')?'Gasolina':videoType(i.type);
+ const withContentType=i=>!i.customContentType&&/gasolina/i.test(i.title||'')?{...i,type:'Gasolina'}:i;
+ const videoType=(t,known=TYPES)=>known.includes(t)?t:({'Model showcase':'Model aesthetics','Funny':'Funny video'}[t]||'');
  function isPosted(i,publications=[],account){
   if(i.postingByAccount&&Object.keys(i.postingByAccount).length){if(!account)return i.accounts.length>0&&i.accounts.every(a=>isPosted(i,publications,a));if(Object.prototype.hasOwnProperty.call(i.postingByAccount,account))return i.postingByAccount[account]==='posted';}
   if(i.postingOverride==='not_posted')return false;
@@ -62,5 +65,5 @@
   return {people:[...groups.values()].sort((a,b)=>{const ai=team.map(personName).indexOf(a.name),bi=team.map(personName).indexOf(b.name);return (ai<0?999:ai)-(bi<0?999:bi)||a.name.localeCompare(b.name);}),missing};
  }
  function editorTeamActivity(items,from,to){const names=['Ishnoor','Karan'],data=teamActivity(items,from,to,names),ids=new Map(items.map(i=>[i.id,i]));data.people=names.map(n=>data.people.find(p=>p.name===n));data.missing.shot=data.missing.shot.filter(id=>{const i=ids.get(id);return names.includes(personName(i.shotBy||i.shooter||i.source?.shooter));});data.missing.edited=data.missing.edited.filter(id=>{const i=ids.get(id);return names.includes(personName(i.editedBy||i.editor||i.source?.editor));});return data;}
- return {finalReady,postNowQueue,contentApiPath,productMatches,postedOn,planTaskVisible,postingQueue,istMinute,postingState,needsCorrection,editorTeamActivity,inDateRange,contentDate,contentKind,contentType,withContentType,editStatus,isShot,withFinalStatus,teamActivity,personName,modelKey,modelList,isPosted,stage,isVideo,summary,TYPES,videoType};
+ return {activeTypes,typeOptions,validType,finalReady,postNowQueue,contentApiPath,productMatches,postedOn,planTaskVisible,postingQueue,istMinute,postingState,needsCorrection,editorTeamActivity,inDateRange,contentDate,contentKind,contentType,withContentType,editStatus,isShot,withFinalStatus,teamActivity,personName,modelKey,modelList,isPosted,stage,isVideo,summary,TYPES,videoType};
 });

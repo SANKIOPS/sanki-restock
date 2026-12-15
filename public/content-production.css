@@ -188,3 +188,5 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 .posting-day-editor [data-calendar-use]{font-size:11px;padding:4px 8px;margin:4px 0}.calendar-confirm-note{font-size:11px;color:var(--green)}
 
 .content-table select[data-use-select]{width:108px;max-width:100%;font-size:10px;padding:4px 3px;min-height:28px;cursor:pointer}
+
+#contentTypesDialog{width:min(620px,94vw)}#contentTypesDialog p{font-size:12px}#contentTypesDialog form{display:flex;align-items:end;gap:8px;margin:8px 0}#contentTypesDialog label{flex:1;margin:0;font-size:11px}#contentTypesDialog input{width:100%;font-size:12px;padding:7px}#contentTypesDialog button{font-size:11px;padding:7px 10px}#contentTypesDialog .content-type-list{max-height:50vh;overflow:auto}
