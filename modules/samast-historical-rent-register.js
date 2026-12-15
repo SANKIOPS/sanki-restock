@@ -27,6 +27,19 @@ function validate(row){
 const validated=Object.freeze(rows.map(validate));
 function forStoreMonths(store,months){
   const saved=store&&store.rentals&&store.rentals.historicalRentRegister;
-  return (Array.isArray(saved)?saved:[]).map(validate).filter(row=>months.includes(row.month));
+  return (Array.isArray(saved)?saved:[]).map(validate).filter(row=>months.includes(row.month)).map(row=>{
+    // The owner confirmed this separately received October balance on 15 Dec.
+    // Keep the original register evidence and add only the identified bank receipt.
+    if(row.id!=='HIST-RENT-2026-10-ONLY-SUPPLEMENTS-2'||row.actualReceived!==81000)return row;
+    const manager=require('./samast-receipt-management');
+    const receipt=(store.receipts||[]).find(r=>r.id==='REC-00219'&&r.tenancyId===row.tenancyId&&r.date==='2026-10-16'&&Number(r.amount)===6480&&manager.eligible(store,r));
+    if(!receipt)return row;
+    const parts=manager.portions(store,receipt);
+    if(parts.security||parts.rows.some(p=>p.month!==row.month||p.tenancyId!==row.tenancyId))return row;
+    return {...row,actualReceived:87480,receiptBreakdown:[
+      {amount:81000,date:row.receivedDate,reference:row.id},
+      {amount:6480,date:receipt.date,reference:receipt.id,account:receipt.account||'',bankReference:receipt.bankReconciliationEvidence?.reference||receipt.bankReference||'',bankDescription:receipt.bankReconciliationEvidence?.description||'',proof:receipt.proof||''}
+    ]};
+  });
 }
 module.exports={rows:validated,seedRows:()=>validated.map(row=>({...row})),forStoreMonths,validate};

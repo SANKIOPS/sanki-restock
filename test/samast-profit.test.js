@@ -117,3 +117,19 @@ test('historical Only Supplements October row replaces generated charge and rece
  assert.equal(r.floorMonths.filter(row=>row.tenant==='Only Supplements').length,1);assert.equal(r.floorMonths[0].historicalRegister,true);
  assert.equal(report.totals.income,81000);assert.deepEqual(report.transactions.filter(row=>row.kind==='income').map(row=>row.id),['HIST-RENT-2026-10-ONLY-SUPPLEMENTS-2/RECEIPT']);
 });
+
+test('Only Supplements October includes the confirmed separate bank balance once on its actual date',()=>{
+ const src=sources(),s=src.expenses;
+ s.rentals={tenancies:[tenant({id:'sheet-second',tenant:'Only Supplements',floor:'2nd Floor',baseRent:81000,startDate:'2026-11-11'})],historicalRentRegister:require('../modules/samast-historical-rent-register').seedRows(),credits:[{id:'C',receiptId:'REC-00219',tenancyId:'sheet-second',amount:6480,date:'2026-10-16'}]};
+ s.receipts=[{id:'REC-00219',nature:'SAMAST',receiptType:'rental_income',tenancyId:'sheet-second',date:'2026-10-16',amount:6480,account:'IndusInd Bank 7883',bankReference:'131377113792'}];
+ const before=JSON.stringify(src),opts={entity:'SAMAST',from:'2026-10-01',to:'2026-10-31',today:'2026-12-15'};
+ const report=build(src,opts),r=report.samastProfit,m=r.months[0];
+ assert.equal(m.received,87480);assert.equal(m.rentDifference,0);assert.equal(m.gst,14580);assert.equal(m.gstPending,0);assert.equal(m.baseRent,81000);
+ const received=r.entries.filter(e=>e.profitKind==='rent').sort((a,b)=>a.date.localeCompare(b.date));assert.deepEqual(received.map(e=>[e.date,e.received]),[['2026-10-12',81000],['2026-10-16',6480]]);assert.equal(received[1].sourceReceiptId,'REC-00219');assert.equal(received[1].bankReference,'131377113792');assert.equal(report.totals.income,87480);assert.equal(JSON.stringify(src),before);
+ const early=build(src,{...opts,to:'2026-10-15'}).samastProfit.months[0];assert.equal(early.received,81000);assert.equal(early.rentDifference,6480);
+ const later=build(src,{...opts,from:'2026-10-16'}).samastProfit.months[0];assert.equal(later.received,6480);assert.equal(later.rentDifference,0);
+ for(const patch of [{accountingExcluded:true},{date:'2026-11-16'},{amount:6500},{tenancyId:'other'}]){
+  const changed=structuredClone(src);Object.assign(changed.expenses.receipts[0],patch);assert.equal(build(changed,opts).samastProfit.months[0].rentDifference,6480);
+ }
+ s.rentals.deposits=[{receiptId:'REC-00219',amount:6480,date:'2026-10-16'}];assert.equal(build(src,opts).samastProfit.months[0].rentDifference,6480);
+});

@@ -68,9 +68,16 @@ function receiptSplit(store,receipt,due,previousReceived=0){
 function historicalReceiptEntries(rows,zero,from,to){
  const entries=[];
  for(const row of rows){
-  const covered=Math.min(row.netRent,row.actualReceived),portion=row.netRent>0?covered/row.netRent:0,baseRent=money(row.baseRent*portion),gst=money(row.totalGst*portion),tds=money(row.tds*portion),excess=money(row.actualReceived-covered);
-  if(row.receivedDate>=from&&row.receivedDate<=to)entries.push({...zero,id:row.id+'/RECEIPT',reference:row.id,date:row.receivedDate,kind:'income',entity:'SAMAST',category:'Rental income',description:row.tenant+' · '+row.floor+' · Historical rent register receipt',account:'',amount:baseRent,profitKind:'rent',tenant:row.tenant,floor:row.floor,gstin:row.gstin,tenancyId:row.tenancyId,payer:row.tenant,received:row.actualReceived,baseRent,gst,tds,gstPending:-gst,profit:baseRent,excessRentReceipt:excess,calculationSource:'Historical agreed base rent',bankReference:row.id,bankDescription:'Owner-provided SAMAST rent register · bank account/reference not stored',sourceReceiptId:row.id,proof:'',proofs:[],historicalRegister:true,immutable:true,rentMonth:row.month});
-  if(row.receivedDate<=to)entries.push({...zero,id:row.id+'/SETTLED',reference:row.id,date:row.chargeDate,kind:'rent_settlement',profitKind:'rent_settlement',receiptDate:row.receivedDate,settled:covered,tenant:row.tenant,floor:row.floor,tenancyId:row.tenancyId,description:'Historical rent received '+row.receivedDate+' for '+row.month,amount:covered,rentDifference:-covered,historicalRegister:true,immutable:true});
+  let receivedBefore=0;
+  const payments=row.receiptBreakdown||[{amount:row.actualReceived,date:row.receivedDate,reference:row.id}];
+  for(const [index,payment] of payments.entries()){
+   const before=Math.min(row.netRent,receivedBefore),after=Math.min(row.netRent,receivedBefore+payment.amount),covered=money(after-before);
+   const component=amount=>money(money(amount*after/row.netRent)-money(amount*before/row.netRent));
+   const baseRent=row.netRent>0?component(row.baseRent):0,gst=row.netRent>0?component(row.totalGst):0,tds=row.netRent>0?component(row.tds):0,excess=money(payment.amount-covered),suffix=row.receiptBreakdown?'/'+index:'';
+   receivedBefore+=payment.amount;
+   if(payment.date>=from&&payment.date<=to)entries.push({...zero,id:row.id+'/RECEIPT'+suffix,reference:payment.reference,date:payment.date,kind:'income',entity:'SAMAST',category:'Rental income',description:row.tenant+' · '+row.floor+' · Historical rent register receipt',account:payment.account||'',amount:baseRent,profitKind:'rent',tenant:row.tenant,floor:row.floor,gstin:row.gstin,tenancyId:row.tenancyId,payer:row.tenant,received:payment.amount,baseRent,gst,tds,gstPending:-gst,profit:baseRent,excessRentReceipt:excess,calculationSource:'Historical agreed base rent',bankReference:payment.bankReference||payment.reference,bankDescription:payment.bankDescription||'Owner-provided SAMAST rent register',sourceReceiptId:payment.reference,proof:payment.proof||'',proofs:[],historicalRegister:true,immutable:true,rentMonth:row.month});
+   if(payment.date<=to)entries.push({...zero,id:row.id+'/SETTLED'+suffix,reference:payment.reference,date:row.chargeDate,kind:'rent_settlement',profitKind:'rent_settlement',receiptDate:payment.date,settled:covered,tenant:row.tenant,floor:row.floor,tenancyId:row.tenancyId,description:'Historical rent received '+payment.date+' for '+row.month,amount:covered,rentDifference:-covered,historicalRegister:true,immutable:true});
+  }
  }
  return entries;
 }
