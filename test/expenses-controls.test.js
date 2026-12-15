@@ -14,6 +14,7 @@ const { router, summaryForPL, createTelegramPersonalExpense, createTelegramPerso
 const { applyFinalizedBankTruth, mergeActiveBankReconciliationDrafts, extendPendingDraftThroughFinalizedCoverage, bankFinalizationImportPlan, restoreApprovalTrimmedDraft, validateApprovalTrimmedDraftExternalRows, createBankReconciliationDraft, applyIndus8181TransferDateCorrection, applyIndus8181Sep15DebitDateCorrection, applyIndus8181Sep15OmDateCorrection, applyIndus8181Sep16DebitDateCorrection, applyIndus8181Sep16SanviDateCorrection, applyIndus8181Sep16PersonalExpenseCorrection, applyIndus8181Sep18DebitDateCorrection, applyReviewedBankDates, indiaDisplayTimestamp } = require('../modules/expenses');
 const { indiaBusinessDate, applySep11PrashantReimbursementDateCorrection } = require('../modules/expenses');
 const { applyAxisArshpreetReimbursementDuplicateRepair } = require('../modules/expenses');
+const { applyEx01931ContractAdvanceRepair } = require('../modules/expenses');
 const { applyArshpreetSep01SalaryAdvanceRepair } = require('../modules/expenses');
 const { applyUmairSep13GroupedAdvanceCorrection } = require('../modules/expenses');
 const { applyIcici0992Sep06ReversalRepair } = require('../modules/expenses');
@@ -1541,6 +1542,45 @@ test('personally paid expense becomes reimbursement pending only after approval'
   const reimbursed = invoke('POST', '/api/expenses/:id/reimburse', { params: { id: created.body.expense.id }, body: { amount: 500, account: 'Counter Cash', paymentProof: '/api/expenses/photo/reimburse.jpg' }, role: 'admin' });
   assert.equal(reimbursed.body.expense.reimbursementStatus, 'reimbursed');
   assert.equal(reimbursed.body.expense.paidAmount, 500);
+});
+
+test('contract advance remains the first vendor payment while later part-payments and reimbursement stay independent',()=>{
+  const file=path.join(tempDir,'expenses.json'),baseline=fs.readFileSync(file,'utf8');
+  try{
+    const beforeSheet=invoke('GET','/api/expenses/balance-sheet',{role:'owner',query:{nature:'SANKI',asOf:'2099-01-01'}}).body;
+    const created=invoke('POST','/api/expenses',{body:{nature:'SANKI',vendor:'Contract Part Payment Vendor',amount:86400,isInstallment:true,requestedAmount:11000,billPhoto:'/api/expenses/photo/contract.jpg',paidAlready:true,paymentType:'UPI',personalAccount:'Arshpreet 1919',personalPaymentProof:'/api/expenses/photo/contract-advance.jpg'}});
+    assert.equal(created.status,200,JSON.stringify(created.body));
+    const id=created.body.expense.id;
+    assert.equal(created.body.expense.paidAmount,11000);assert.equal(created.body.expense.payments.length,1);assert.equal(created.body.expense.payments[0].personalFunds,true);
+    assert.equal(invoke('POST','/api/expenses/:id',{params:{id},body:{ledger:'FOOD EXPENSE'},role:'owner'}).status,200);
+    const approved=invoke('POST','/api/expenses/:id/approve',{params:{id},role:'owner'});
+    assert.equal(approved.status,200,JSON.stringify(approved.body));assert.equal(approved.body.expense.status,'partially_paid');assert.equal(approved.body.expense.reimbursementStatus,'pending');
+    const next=invoke('POST','/api/expenses/:id/pay',{params:{id},role:'owner',body:{amount:10000,account:'Axis Bank 3448',date:'2026-12-15',paymentType:'UPI',paymentProof:'/api/expenses/photo/contract-second.jpg',note:'Second contract part-payment'}});
+    assert.equal(next.status,200,JSON.stringify(next.body));const expense=next.body.expense;
+    assert.equal(expense.paidAmount,21000);assert.equal(86400-expense.paidAmount,65400);assert.equal(expense.personalPaidAmount,11000);assert.equal(expense.reimbursementStatus,'pending');assert.equal(expense.fundedBy,'mixed');assert.equal(expense.payments.length,2);
+    const afterSheet=invoke('GET','/api/expenses/balance-sheet',{role:'owner',query:{nature:'SANKI',asOf:'2099-01-01'}}).body;
+    assert.equal(Math.round((afterSheet.liabilities.vendorPayables-beforeSheet.liabilities.vendorPayables)*100)/100,65400,'only the unpaid contract balance remains payable to the vendor');
+    assert.equal(Math.round((afterSheet.liabilities.reimbursements-beforeSheet.liabilities.reimbursements)*100)/100,11000,'the claimant reimbursement remains separately payable');
+    const html=fs.readFileSync(path.join(__dirname,'../public/expenses.html'),'utf8');assert.match(html,/Record next payment/);assert.doesNotMatch(html,/status==='partially_paid'\)\&\&!e\.paidAlready/);
+  }finally{fs.writeFileSync(file,baseline);}
+});
+
+test('EX-01931 repair uses only its exact saved UPI evidence and is idempotent',()=>{
+  const proof='/api/expenses/photo/1797089199167-0346c54112d4.jpg',expense={id:'EX-01931',date:'2026-12-12',particulars:'',amount:86400,isInstallment:true,requestedAmount:11000,nature:'SANKI',type:'variable',ledger:'Fittings',vendor:'Chaggar engineering work',claimant:'arshpreet',createdBy:'arshpreet',fundedBy:'claimant',paymentType:'UPI',purchasePaymentProof:proof,purchasePaymentProofs:[proof],paidAlready:true,personalPaidAmount:11000,reimbursementStatus:'pending',reimbursementAmount:0,reimbursementPayments:[],status:'approved',paidAmount:0,payments:[],createdAt:'2026-12-12T15:26:39.813Z',approvedAt:'2026-12-12T16:07:48.575Z',approvedBy:'prashant',vendorPaymentCompleted:false};
+  const store={expenses:{'EX-01931':expense},oneTimeMigrations:{},auditLog:[],auditSeq:0,vendorAdvances:[],expenseRefunds:[]};
+  assert.equal(applyEx01931ContractAdvanceRepair(store),true);assert.equal(expense.status,'partially_paid');assert.equal(expense.paidAmount,11000);assert.equal(expense.personalPaidAmount,11000);assert.equal(expense.reimbursementStatus,'pending');assert.equal(expense.payments.length,1);assert.equal(expense.payments[0].account,'Arshpreet 1919');assert.equal(expense.payments[0].bankReference,'671229268075');assert.equal(expense.payments[0].proof,proof);assert.equal(expense.payments[0].personalFunds,true);assert.equal(store.auditLog.at(-1).action,'CONTRACT_ADVANCE_PAYMENT_RESTORED');
+  assert.equal(applyEx01931ContractAdvanceRepair(store),false);assert.equal(expense.payments.length,1,'the verified advance is never duplicated');
+});
+
+test('approval fails closed when a claimant-paid advance loses its linked payment evidence',()=>{
+  const file=path.join(tempDir,'expenses.json'),baseline=fs.readFileSync(file,'utf8');
+  try{
+    const created=invoke('POST','/api/expenses',{body:{nature:'SANKI',vendor:'Incomplete Contract Vendor',amount:20000,isInstallment:true,requestedAmount:5000,billPhoto:'/api/expenses/photo/incomplete-contract.jpg',paidAlready:true,paymentType:'UPI',personalAccount:'Arshpreet 1919',personalPaymentProof:'/api/expenses/photo/incomplete-contract-advance.jpg'}});
+    const id=created.body.expense.id;assert.equal(invoke('POST','/api/expenses/:id',{params:{id},body:{ledger:'FOOD EXPENSE'},role:'owner'}).status,200);
+    const stored=JSON.parse(fs.readFileSync(file,'utf8'));stored.expenses[id].payments=[];stored.expenses[id].paidAmount=0;fs.writeFileSync(file,JSON.stringify(stored));
+    const blocked=invoke('POST','/api/expenses/:id/approve',{params:{id},role:'owner'});assert.equal(blocked.status,409);assert.match(blocked.body.error,/claimant-paid advance is incomplete/i);
+    const unchanged=JSON.parse(fs.readFileSync(file,'utf8')).expenses[id];assert.equal(unchanged.approvedAt,null);assert.equal(unchanged.payments.length,0);
+  }finally{fs.writeFileSync(file,baseline);}
 });
 
 test('Owner can reimburse a SAMAST claimant from an authorised SANKI account', () => {

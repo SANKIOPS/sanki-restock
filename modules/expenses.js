@@ -1188,6 +1188,44 @@ function applyOrder3083UpiCorrection(s,ordersOverride){
   audit(s,null,'SALE_PAYMENT_METHOD_CORRECTED','sale',saleId,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SANKI',account:PAYTM_CLEARING_ACCOUNT,before,after:{allocation,paymentEvidence},note:allocation.reason+' The ₹2 cash-rounding amount was removed; the ₹2,998 sale total was preserved exactly.'});
   return true;
 }
+function applyEx01931ContractAdvanceRepair(s){
+  const key='restore-ex-01931-arshpreet-11000-contract-advance-v1',id='EX-01931',now=new Date().toISOString();
+  s.oneTimeMigrations=s.oneTimeMigrations||{};
+  if(s.oneTimeMigrations[key])return false;
+  const e=s.expenses&&s.expenses[id],activePayments=(e&&Array.isArray(e.payments)?e.payments:[]).filter(payment=>!payment.accountingExcluded);
+  if(!e)return false;
+  const proof=String(e.purchasePaymentProof||''),identityMatches=
+    String(e.date||'').slice(0,10)==='2026-12-12'&&normalizedNature(e.nature)==='SANKI'&&
+    cleanVendorName(e.vendor).toLowerCase()==='chaggar engineering work'&&String(e.claimant||e.createdBy||'').toLowerCase()==='arshpreet'&&
+    num(e.amount)===86400&&e.isInstallment===true&&num(e.requestedAmount)===11000&&e.paidAlready===true&&
+    num(e.personalPaidAmount)===11000&&String(e.paymentType||'').toUpperCase()==='UPI'&&
+    proof.endsWith('1797089199167-0346c54112d4.jpg');
+  if(!identityMatches){
+    s.oneTimeMigrations[key]={appliedAt:now,result:'identity_mismatch_no_change',expenseId:id,preservedRecord:true};
+    audit(s,null,'CONTRACT_ADVANCE_REPAIR_SKIPPED','expense',id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:e.nature,before:{amount:e.amount,requestedAmount:e.requestedAmount,personalPaidAmount:e.personalPaidAmount,payments:activePayments.length,proof},after:null,note:'EX-01931 was not changed because its exact owner-confirmed contract-advance evidence no longer matched.'});
+    return true;
+  }
+  const personal=activePayments.filter(payment=>payment.personalFunds);
+  if(personal.length===1&&num(personal[0].amount)===11000){
+    const before={paidAmount:e.paidAmount,status:e.status,vendorPaymentCompleted:e.vendorPaymentCompleted};
+    e.paidAmount=roundMoney(activePayments.reduce((sum,payment)=>sum+num(payment.amount),0));
+    e.status=expenseRefunds.expenseDue(s,e)<=0?'paid':'partially_paid';e.vendorPaymentCompleted=e.paidAmount>=num(e.amount);
+    s.oneTimeMigrations[key]={appliedAt:now,result:'existing_payment_totals_restored',expenseId:id,paymentId:personal[0].id,amount:11000,account:personal[0].account,preservedProof:true,preservedReimbursement:true};
+    audit(s,null,'CONTRACT_ADVANCE_TOTALS_RESTORED','expense',id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:e.nature,account:personal[0].account,paymentId:personal[0].id,before,after:{paidAmount:e.paidAmount,status:e.status,vendorPaymentCompleted:e.vendorPaymentCompleted},note:'Restored the contract total from the existing claimant-paid advance; no new money movement was created.'});
+    return true;
+  }
+  if(activePayments.length||num(e.paidAmount)!==0){
+    s.oneTimeMigrations[key]={appliedAt:now,result:'ambiguous_payment_graph_no_change',expenseId:id,activePaymentIds:activePayments.map(payment=>payment.id),paidAmount:num(e.paidAmount),preservedRecord:true};
+    audit(s,null,'CONTRACT_ADVANCE_REPAIR_SKIPPED','expense',id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:e.nature,before:{paidAmount:e.paidAmount,payments:activePayments},after:null,note:'EX-01931 was not changed because another payment or total was already present; manual review is required.'});
+    return true;
+  }
+  const payment={id:'PAY-001',amount:11000,date:'2026-12-12',account:'Arshpreet 1919',paymentType:'UPI',proof,proofs:proofList(e.purchasePaymentProofs,proof),bankReference:'671229268075',note:'Contract advance paid personally by Arshpreet · restored from submitted UPI proof',paidBy:'arshpreet',paidAt:e.createdAt||now,personalFunds:true,restoredFromSubmittedEvidence:key};
+  const before={status:e.status,paidAmount:e.paidAmount,payments:[],personalPaidAmount:e.personalPaidAmount,reimbursementStatus:e.reimbursementStatus,vendorPaymentCompleted:e.vendorPaymentCompleted};
+  e.payments=[payment];e.paidAmount=11000;e.status='partially_paid';e.fundedBy='claimant';e.reimbursementStatus='pending';e.vendorPaymentCompleted=false;
+  s.oneTimeMigrations[key]={appliedAt:now,result:'restored_from_exact_submitted_upi_evidence',expenseId:id,paymentId:payment.id,amount:11000,account:payment.account,bankReference:payment.bankReference,proof,preservedContractTotal:86400,preservedReimbursement:true};
+  audit(s,null,'CONTRACT_ADVANCE_PAYMENT_RESTORED','expense',id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:e.nature,account:payment.account,paymentId:payment.id,before,after:{status:e.status,paidAmount:e.paidAmount,payment,personalPaidAmount:e.personalPaidAmount,reimbursementStatus:e.reimbursementStatus,vendorPaymentCompleted:e.vendorPaymentCompleted},note:'Owner-confirmed ₹11,000 contract advance restored from the original submitted UPI proof. Contract balance is ₹75,400; reimbursement remains separately payable to Arshpreet.'});
+  return true;
+}
 function applyAxisArshpreetReimbursementDuplicateRepair(s){
   const key='repair-axis-arshpreet-reimbursement-2727-charge-5-90-remove-tr-00166-v1',draftId='BRD-1791965772925-126037',transferId='TR-00166',batchId='RB-20261013184837-6SMS',account='Axis Bank 3448',now=new Date().toISOString();
   s.oneTimeMigrations=s.oneTimeMigrations||{};
@@ -1442,6 +1480,7 @@ function loadStore() {
     if(applySep11PrashantReimbursementDateCorrection(s))saveStore(s);
     if(applySep13ShopifyCashComponentCorrections(s))saveStore(s);
     if(applyOrder3083UpiCorrection(s))saveStore(s);
+    if(applyEx01931ContractAdvanceRepair(s))saveStore(s);
     const samastCorrection=samastBalanceSheetCorrection.apply(s);
     if(samastCorrection.changed){
       audit(s,null,'SAMAST_BALANCE_SHEET_RECLASSIFICATION','expense_batch',samastBalanceSheetCorrection.MIGRATION||'samast-balance-sheet-correction',{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SAMAST',account:'IndusInd Bank 7883',after:samastCorrection.result,note:'Nvikk electricity reimbursement/payment and Only Supplements refundable token return were moved out of SAMAST P&L without changing bank evidence or reconciliation links.'});
@@ -1752,6 +1791,11 @@ function telegramPayingAccounts(nature,actor,roles){
 }
 function provisionalPayments(e){return(e&&Array.isArray(e.payments)?e.payments:[]).filter(p=>p&&p.provisional&&!p.accountingExcluded);}
 function provisionalPaymentTotal(e){return roundMoney(provisionalPayments(e).reduce((sum,p)=>sum+num(p.amount),0));}
+function claimantAdvanceGraphError(e){
+  if(!e||!e.paidAlready||e.fundedBy!=='claimant')return'';
+  const active=(e.payments||[]).filter(payment=>!payment.accountingExcluded),personal=active.filter(payment=>payment.personalFunds),personalTotal=roundMoney(personal.reduce((sum,payment)=>sum+num(payment.amount),0));
+  return personal.length===1&&personal[0].account&&personal[0].proof&&personalTotal===num(e.personalPaidAmount)&&personalTotal===num(e.requestedAmount||e.amount)?'':'The claimant-paid advance is incomplete. Its amount, account and payment proof must remain linked before this expense can be approved.';
+}
 function promoteProvisionalPayments(s,e,actor,device){
   const pending=provisionalPayments(e);if(!pending.length)return[];
   pending.forEach(payment=>{delete payment.provisional;payment.approvalLinkedAt=new Date().toISOString();payment.approvalLinkedBy=actor;payment.note=String(payment.note||'Payment recorded before expense approval').replace(/\s*·\s*awaiting expense approval\s*$/i,'')+' · linked on expense approval';});
@@ -1793,7 +1837,9 @@ function telegramApproveExpense(id,actor,changes){
   if(changed)audit(s,null,'EDITED','expense',id,{user:actor,device:'Telegram',nature:e.nature,before,after:e,note:'Edited during Telegram approval'});
   if(e.bill==='none'||!e.billPhoto)return{success:false,error:'This expense needs bill-exception review in the app before approval.',appRequired:true,expense:e};
   if(!e.vendor)return{success:false,error:'Vendor is required.',expense:e};
+  if(!String(e.particulars||'').trim())return{success:false,error:'Particulars are required before approval.',expense:e};
   if(!e.ledger)return{success:false,error:'Add a category before approving.',needsCategory:true,expense:e};
+  const claimantAdvanceError=claimantAdvanceGraphError(e);if(claimantAdvanceError)return{success:false,error:claimantAdvanceError,appRequired:true,expense:e};
   e.vendor=registerVendorForNature(s,e.nature,e.vendor,{notes:''});promoteProvisionalPayments(s,e,actor,'Telegram');e.status=num(e.paidAmount)>=num(e.amount)?'paid':num(e.paidAmount)>0?'partially_paid':'approved';
   if(e.paidAlready)e.reimbursementStatus='pending';
   e.approvedAt=new Date().toISOString();e.approvedBy=actor;
@@ -1801,7 +1847,7 @@ function telegramApproveExpense(id,actor,changes){
   saveStore(s);notifyExpenseUser(e,'approved');return{success:true,expense:e};
 }
 function telegramRejectExpense(id,actor,reason){const s=loadStore(),e=s.expenses[id];if(!e)return{success:false,error:'Expense not found.'};if(e.status!=='pending')return{success:false,error:'Only a pending expense can be rejected.'};e.status='rejected';e.rejectReason=String(reason||'Rejected from Telegram');e.rejectedAt=new Date().toISOString();e.rejectedBy=actor;if(provisionalPaymentTotal(e)>0){e.paymentResolutionRequired=true;e.paymentResolutionReason='Expense rejected after payment was recorded';}audit(s,null,'REJECTED','expense',id,{user:actor,device:'Telegram',nature:e.nature,after:{status:e.status,reason:e.rejectReason,paymentResolutionRequired:!!e.paymentResolutionRequired}});saveStore(s);notifyExpenseUser(e,'rejected');return{success:true,expense:e};}
-function telegramRecordPayment(id,actor,b,access){const s=loadStore(),e=s.expenses[id],body=b||{};if(!e)return{success:false,error:'Expense not found.'};if(!['approved','partially_paid'].includes(e.status)||e.paidAlready)return{success:false,error:'This expense is not awaiting a vendor payment.'};const proof=String(body.proof||'');if(!proof)return{success:false,error:'Payment screenshot is required.'};const allowed=access?telegramPayingAccounts(e.nature,actor,access.roles||[]):companyAccountsForNature(e.nature),account=resolveFromAccountOptions(allowed,body.account);if(!account)return{success:false,error:'Paying account was not recognized.',needsAccount:true};const issues=reconciliationIssues(s,normalizedNature(e.nature),account);if(issues.length)return{success:false,error:'This account has a reconciliation warning. Complete this payment in the app.',appRequired:true};const outstanding=expenseRefunds.expenseDue(s,e),amount=body.amount!=null?num(body.amount):outstanding;if(!(amount>0)||amount>outstanding)return{success:false,error:'Payment must be between ₹0 and '+outstanding+'.'};e.account=account;e.paidAmount=num(e.paidAmount)+amount;e.paymentProof=proof;e.payments=Array.isArray(e.payments)?e.payments:[];e.payments.push({id:nextExpensePaymentId(s,e),amount,date:String(body.date||indiaBusinessDate()).slice(0,10),account,paymentType:/cash/i.test(account)?'Cash':'UPI',proof,note:'Recorded through Telegram',paidBy:actor,paidAt:new Date().toISOString()});e.status=expenseRefunds.expenseDue(s,e)<=0?'paid':'partially_paid';e.paidAt=new Date().toISOString();e.paidBy=actor;audit(s,null,'PAYMENT_RECORDED','expense',id,{user:actor,device:'Telegram',nature:e.nature,account,paymentId:e.payments.at(-1).id,after:e.payments.at(-1)});saveStore(s);notifyExpenseUser(e,e.status==='paid'?'paid':'partially_paid',amount);return{success:true,expense:e,payment:e.payments.at(-1)};}
+function telegramRecordPayment(id,actor,b,access){const s=loadStore(),e=s.expenses[id],body=b||{};if(!e)return{success:false,error:'Expense not found.'};if(!['approved','partially_paid'].includes(e.status))return{success:false,error:'This expense is not awaiting a vendor payment.'};const proof=String(body.proof||'');if(!proof)return{success:false,error:'Payment screenshot is required.'};const allowed=access?telegramPayingAccounts(e.nature,actor,access.roles||[]):companyAccountsForNature(e.nature),account=resolveFromAccountOptions(allowed,body.account);if(!account)return{success:false,error:'Paying account was not recognized.',needsAccount:true};const issues=reconciliationIssues(s,normalizedNature(e.nature),account);if(issues.length)return{success:false,error:'This account has a reconciliation warning. Complete this payment in the app.',appRequired:true};const outstanding=expenseRefunds.expenseDue(s,e),amount=body.amount!=null?num(body.amount):outstanding;if(!(amount>0)||amount>outstanding)return{success:false,error:'Payment must be between ₹0 and '+outstanding+'.'};e.account=account;e.paidAmount=num(e.paidAmount)+amount;e.paymentProof=proof;e.payments=Array.isArray(e.payments)?e.payments:[];e.payments.push({id:nextExpensePaymentId(s,e),amount,date:String(body.date||indiaBusinessDate()).slice(0,10),account,paymentType:/cash/i.test(account)?'Cash':'UPI',proof,note:'Recorded through Telegram',paidBy:actor,paidAt:new Date().toISOString()});if(num(e.personalPaidAmount)>0)e.fundedBy='mixed';e.status=expenseRefunds.expenseDue(s,e)<=0?'paid':'partially_paid';e.paidAt=new Date().toISOString();e.paidBy=actor;audit(s,null,'PAYMENT_RECORDED','expense',id,{user:actor,device:'Telegram',nature:e.nature,account,paymentId:e.payments.at(-1).id,after:e.payments.at(-1)});saveStore(s);notifyExpenseUser(e,e.status==='paid'?'paid':'partially_paid',amount);return{success:true,expense:e,payment:e.payments.at(-1)};}
 // Runs an existing synchronous accounting route for a linked Telegram user.
 // This keeps validation, permissions, ledger posting and audit behavior identical
 // between Telegram and the web app instead of maintaining two accounting engines.
@@ -3259,7 +3305,8 @@ function assertExpenseFinancialCorrection(snapshot,req,e,b){
   if(!canManageRestrictedExpense(req,e))fail('This expense is restricted to the Owner or an authorized PERSONAL manager.',403);
   const personallyPaid=b.paidAlready==null?e.paidAlready:b.paidAlready===true||b.paidAlready==='true';
   if(e.reconciliationSource||e.creditCardId||e.creditCardStatementId||personallyPaid&&(b.paymentType||e.paymentType)==='Credit'||payments.some(p=>p.creditCardId)||reimbursements.length||num(e.reimbursementAmount)>0||(e.vendorAdvanceApplications||[]).length||payments.filter(p=>p.personalFunds).length>1)fail('This expense has a linked card, advance or reimbursement workflow. Correct that source workflow first.');
-  if(e.paidAlready&&(payments.length!==1||!payments[0].personalFunds||!validExpenseCorrectionMoney(payments[0].amount)||num(payments[0].amount)!==num(e.requestedAmount||e.amount)||num(e.personalPaidAmount)!==num(payments[0].amount)||num(e.paidAmount)!==num(payments[0].amount)))fail('The existing personal expense/payment totals disagree. Review the source graph before correcting it; no payment is silently rebuilt.');
+  const personalPayments=payments.filter(payment=>payment.personalFunds),activePaymentTotal=roundMoney(payments.filter(payment=>!payment.accountingExcluded).reduce((sum,payment)=>sum+num(payment.amount),0)+(e.vendorAdvanceApplications||[]).filter(application=>!application.accountingExcluded).reduce((sum,application)=>sum+num(application.amount),0));
+  if(e.paidAlready&&(personalPayments.length!==1||!validExpenseCorrectionMoney(personalPayments[0].amount)||num(personalPayments[0].amount)!==num(e.requestedAmount||e.amount)||num(e.personalPaidAmount)!==num(personalPayments[0].amount)||num(e.paidAmount)!==activePaymentTotal))fail('The existing personal expense/payment totals disagree. Review the source graph before correcting it; no payment is silently rebuilt.');
   const sourceIds=expenseCorrectionSourceIds(e);
   if(!e.id||payments.some(p=>!p.id)||new Set(sourceIds).size!==sourceIds.length)fail('The expense/payment identity is missing or ambiguous.');
   const currentNature=normalizedNature(e.nature),nextNature=b.nature||currentNature,personal=payments.find(p=>p.personalFunds),lastCompany=payments.filter(p=>!p.personalFunds).at(-1);
@@ -3567,6 +3614,7 @@ router.post('/api/expenses/:id/approve', (req, res) => {
   if (!e.vendor) return res.status(400).json({ success: false, error: 'Vendor name required before approval.' });
   if (!String(e.particulars || '').trim()) return res.status(400).json({ success:false, error:'Particulars are required before approval.' });
   if (!e.ledger) return res.status(400).json({ success: false, error: 'Admin or Owner must assign a category before approval.' });
+  const claimantAdvanceError=claimantAdvanceGraphError(e);if(claimantAdvanceError)return res.status(409).json({success:false,error:claimantAdvanceError});
   const provisionalTotal=provisionalPaymentTotal(e);
   if(provisionalTotal>num(e.amount))return res.status(409).json({success:false,error:'The provisional payment of ₹'+roundMoney(provisionalTotal)+' exceeds this expense. Correct the payment before approval.'});
   e.vendor=cleanVendorName(e.vendor);
@@ -3593,7 +3641,7 @@ router.get('/api/expenses/:id/payment-candidates', (req, res) => {
   if (!canApproveExpenseNature(req, source)) return res.status(403).json({ success:false, error:'You cannot pay this accounting entity.' });
   const nature = normalizedNature(source.nature), vendor = vendorKey(source.vendor);
   const expenses = Object.values(s.expenses).filter(e => {
-    if (e.id === source.id || e.paidAlready || !['approved','partially_paid'].includes(e.status)) return false;
+    if (e.id === source.id || !['approved','partially_paid'].includes(e.status)) return false;
     return normalizedNature(e.nature) === nature && vendorKey(e.vendor) === vendor && expenseRefunds.expenseDue(s,e) > 0;
   }).map(e => ({ id:e.id, date:e.date, vendor:e.vendor, particulars:e.particulars, amount:roundMoney(e.amount), paidAmount:roundMoney(e.paidAmount), balanceDue:expenseRefunds.expenseDue(s,e) }))
     .sort((a,b) => String(b.date+b.id).localeCompare(String(a.date+a.id)));
@@ -3724,6 +3772,7 @@ function recordBatchVendorPayment(req, res) {
       paidBy:claimantPayer||paidBy, recordedBy:claimantPayer?paidBy:'', personalFunds:!!claimantPayer,
       paidAt:new Date().toISOString(), reconciliationOverrideReason:overrideReason, reconciliationIssuesAtPayment:reconIssues });
     if(claimantPayer){e.personalPaidAmount=roundMoney(num(e.personalPaidAmount)+amount);e.reimbursementStatus='pending';e.fundedBy=num(e.personalPaidAmount)>=num(e.amount)?'claimant':'mixed';}
+    else if(num(e.personalPaidAmount)>0)e.fundedBy='mixed';
     e.paidAmount=roundMoney(num(e.paidAmount)+amount); e.status=expenseRefunds.expenseDue(s,e)<=0?'paid':'partially_paid'; e.paidAt=new Date().toISOString(); e.paidBy=paidBy;
   });
   const allocatedIds=allocations.map(x=>x.expense.id);
@@ -3887,7 +3936,7 @@ router.post('/api/expenses/:id/pay', (req, res) => {
   if (e.status === 'paid') return res.status(400).json({ success: false, error: 'This expense is already fully paid.' });
   const b = req.body || {};
   const proofs=(b.paymentProof!=null||b.paymentProofs!=null)?proofList(b.paymentProofs,b.paymentProof):proofList(e.paymentProofs,e.paymentProof),proof=proofs[0]||'';
-  if (!proofs.length) return res.status(400).json({ success: false, error: e.fundedBy === 'claimant' ? 'Reimbursement proof required — the claimant cannot be marked reimbursed without it.' : 'Payment screenshot required — no proof, no payment.' });
+  if (!proofs.length) return res.status(400).json({ success: false, error: 'Vendor-payment screenshot required — no proof, no payment.' });
   const paymentType=PAYMENT_TYPES.includes(b.paymentType)?b.paymentType:(e.paymentType||'UPI'),card=paymentType==='Credit'&&resolveCreditCard(req,b.creditCardId||b.account);
   const account = card?creditCardName(card):String(b.account || '').trim();
   if (!account) return res.status(400).json({ success: false, error: paymentType==='Credit'?'Select the credit card used.':'Select the account used for this payment.' });
@@ -3919,6 +3968,7 @@ router.post('/api/expenses/:id/pay', (req, res) => {
     paidAt: new Date().toISOString(), reconciliationOverrideReason: overrideReason,
     reconciliationIssuesAtPayment: reconIssues
   });
+  if(num(e.personalPaidAmount)>0)e.fundedBy='mixed';
   e.status = expenseRefunds.expenseDue(s,e)<=0 ? 'paid' : 'partially_paid';
   e.paidAt = new Date().toISOString();
   e.paidBy = (req.user && req.user.username) || 'admin';
@@ -8837,7 +8887,7 @@ router.get('/api/expenses/balance-sheet',(req,res)=>{
   Object.values(s.receivables||{}).filter(x=>natures.includes(normalizedNature(x.nature))&&String(x.date||'')<=asOf).forEach(x=>{const received=(x.collections||[]).filter(c=>String(c.date||'')<=asOf).reduce((n,c)=>n+num(c.amount),0);receivables+=Math.max(0,num(x.amount)-received);});
   let employeeRefundRecoveries=0,refundCredits=0;
   const loanDetails=expenseLoans.catalog(s,asOf).filter(l=>natures.includes(normalizedNature(l.nature))&&accountVisibleToReq(req,l.account)),loanPrincipal=roundMoney(loanDetails.reduce((sum,l)=>sum+l.outstanding,0));
-  Object.values(s.expenses||{}).filter(e=>natures.includes(normalizedNature(e.nature))&&e.approvedAt&&String(e.date||'')<=asOf).forEach(e=>{if(!e.paidAlready)vendorPayables+=expenseRefunds.expenseDue(s,e,asOf);if(e.paidAlready&&normalizedNature(e.nature)!=='PERSONAL'){const position=expenseRefunds.reimbursementPosition(s,e,asOf);reimbursements+=position.pending;employeeRefundRecoveries+=position.recoverable;}});
+  Object.values(s.expenses||{}).filter(e=>natures.includes(normalizedNature(e.nature))&&e.approvedAt&&String(e.date||'')<=asOf).forEach(e=>{vendorPayables+=expenseRefunds.expenseDue(s,e,asOf);if(e.paidAlready&&normalizedNature(e.nature)!=='PERSONAL'){const position=expenseRefunds.reimbursementPosition(s,e,asOf);reimbursements+=position.pending;employeeRefundRecoveries+=position.recoverable;}});
   (s.vendorAdvances||[]).filter(a=>a.creditOnly&&!a.accountingExcluded&&natures.includes(normalizedNature(a.nature))&&a.date<=asOf).forEach(a=>{const used=(a.applications||[]).filter(p=>!p.accountingExcluded&&p.date<=asOf).reduce((sum,p)=>sum+num(p.amount),0),converted=expenseRefunds.records(s).filter(r=>expenseRefunds.received(r)&&r.date<=asOf).flatMap(r=>r.sources).filter(p=>p.advanceId===a.id).reduce((sum,p)=>sum+num(p.amount),0);refundCredits+=Math.max(0,num(a.amount)-used-converted);});
   const procurement=natures.includes('SANKI')?procurementPayables(s,false).filter(x=>String(x.date||'')<=asOf).reduce((n,x)=>n+num(x.balanceDue),0):0,totalAssets=roundMoney(bankAndCash+receivables+employeeRefundRecoveries+refundCredits),totalLiabilities=roundMoney(overdrafts+vendorPayables+procurement+reimbursements+loanPrincipal),equity=roundMoney(totalAssets-totalLiabilities);
   res.json({success:true,asOf,natures,assets:{accounts:accounts.filter(x=>x.balance>0),bankAndCash:roundMoney(bankAndCash),receivables:roundMoney(receivables),employeeRefundRecoveries:roundMoney(employeeRefundRecoveries),refundCredits:roundMoney(refundCredits),total:totalAssets},liabilities:{overdrafts:roundMoney(overdrafts),vendorPayables:roundMoney(vendorPayables),procurementPayables:roundMoney(procurement),reimbursements:roundMoney(reimbursements),loans:loanPrincipal,loanDetails:loanDetails.map(l=>({id:l.id,nature:l.nature,lender:l.source,lenderKind:l.loanTerms&&l.loanTerms.lenderKind,dueDate:l.loanTerms&&l.loanTerms.dueDate,interestMethod:l.loanTerms&&l.loanTerms.interestMethod,annualRate:l.loanTerms&&l.loanTerms.annualRate,borrowed:l.borrowed,repaid:l.repaid,totalPaid:l.totalPaid,interestPaid:l.interestPaid,overdue:l.overdue,nextPayment:l.nextPayment,outstanding:l.outstanding,status:l.status})),total:totalLiabilities},equity:{recordedNetPosition:equity},note:'Recorded-system position only. Inventory, fixed assets, taxes and opening capital must be entered before this becomes a statutory balance sheet.'});
@@ -9345,7 +9395,7 @@ router.use((error,req,res,next)=>{
   res.status(500).json({success:false,error:'The accounting change could not be saved safely. Please retry once; if it continues, contact support.'});
 });
 
-module.exports = { router, summaryForPL, telegramAccountingSummary, createTelegramPersonalExpense, createTelegramPersonalReceipt, createTelegramBusinessPaidExpense, telegramBusinessCategories, telegramSuggestBusinessCategory, telegramExpense, telegramApproveExpense, telegramRejectExpense, telegramRecordPayment, telegramRecordProvisionalPayment, telegramPayingAccounts, telegramResolveAccount, telegramRecordTransfer, telegramRecordNamitaTransfer, telegramApi, parseBankStatementFile, parseBankStatementText, parseBankStatementUpload, importBankStatementUpload, reconcileBankStatementAccount, applyFinalizedOpeningVendorPayables, applyFinalizedInternalTransfers, applyFinalizedCompositeLinks, applyEx00122CashPaymentCorrection, applyMissingPerfumeSale, applyHistoricalPaytmSettlementSummary, applyOwnerConfirmedAxis3645Cases, mergeVendorRecords, applyKaluFlowersFruitsVendorMerge, applyArunJiiVendorMerge, applyShayamMondalVendorMerge, applyReviewedVendorDecisions20261009, applyEx00120ExactBankAmountCorrection, applyStrictReconciliationIdentityPolicy, applyBalancedDateAmountReconciliationPolicy, resetBankReconciliationData, applyOwnerRequestedBankReconciliationReset, applyOwnerRequestedKaluPaymentRemovals, applyOwnerConfirmedEx00032GrossPayment, applyOwnerConfirmedEx00132GrossPayment, applyVendorOverpaymentDisplayMetadata, applyLgHistoricalPayment20260814, canonicalAccountName, mergeAccountRecords };
+module.exports = { router, summaryForPL, telegramAccountingSummary, createTelegramPersonalExpense, createTelegramPersonalReceipt, createTelegramBusinessPaidExpense, telegramBusinessCategories, telegramSuggestBusinessCategory, telegramExpense, telegramApproveExpense, telegramRejectExpense, telegramRecordPayment, telegramRecordProvisionalPayment, telegramPayingAccounts, telegramResolveAccount, telegramRecordTransfer, telegramRecordNamitaTransfer, telegramApi, parseBankStatementFile, parseBankStatementText, parseBankStatementUpload, importBankStatementUpload, reconcileBankStatementAccount, applyFinalizedOpeningVendorPayables, applyFinalizedInternalTransfers, applyFinalizedCompositeLinks, applyEx00122CashPaymentCorrection, applyMissingPerfumeSale, applyHistoricalPaytmSettlementSummary, applyOwnerConfirmedAxis3645Cases, mergeVendorRecords, applyKaluFlowersFruitsVendorMerge, applyArunJiiVendorMerge, applyShayamMondalVendorMerge, applyReviewedVendorDecisions20261009, applyEx00120ExactBankAmountCorrection, applyStrictReconciliationIdentityPolicy, applyBalancedDateAmountReconciliationPolicy, resetBankReconciliationData, applyOwnerRequestedBankReconciliationReset, applyOwnerRequestedKaluPaymentRemovals, applyOwnerConfirmedEx00032GrossPayment, applyOwnerConfirmedEx00132GrossPayment, applyVendorOverpaymentDisplayMetadata, applyLgHistoricalPayment20260814, applyEx01931ContractAdvanceRepair, canonicalAccountName, mergeAccountRecords };
 // A background job must never replace unreadable financial data with blankStore().
 function loadRentalStore(){const raw=JSON.parse(fs.readFileSync(EXP_PATH,'utf8'));if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid accounts store');return loadStore();}
 const rentalJobs=require('./rental-register').register(router,{loadStore:loadRentalStore,saveStore,isOwner,audit});
