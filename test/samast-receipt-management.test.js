@@ -74,3 +74,10 @@ test('August before tracking does not invent rental dues; reviewed historic term
  s.rentals.leaseMonths=[{tenancyId:'T',month:'2026-08',status:'leased',baseRent:100000}];assert.equal(h.call({...structuredClone(request),parts:[{kind:'rent',tenancyId:'T',month:'2026-08',amount:108000}]}).status,200);
  r=build(h.get(),{from:'2026-08-22',to:'2026-08-31',receipts:s.receipts,costs:[]});assert.equal(r.totals.baseRent,100000);assert.equal(r.totals.rentDifference,0);
 });
+test('proof-backed historical rent month overrides a conflicting later source start date',()=>{
+ const h=harness(),s=h.get();s.rentals.tenancies[0].tenant='Only Supplements';s.rentals.tenancies[0].floor='2nd Floor';s.rentals.tenancies[0].baseRent=81000;s.rentals.tenancies[0].startDate='2026-11-11';s.receipts[0].date='2026-10-16';s.receipts[0].amount=6480;
+ const assignment={...structuredClone(request),reason:'October proof-backed rent balance',parts:[{kind:'rent',tenancyId:'T',month:'2026-10',amount:6480}]},before=structuredClone(s);
+ assert.equal(h.call(assignment).status,400,'an unsupported pre-start month remains blocked');assert.deepEqual(h.get(),before);
+ s.rentals.historicalRentRegister=[{id:'HIST-OCT-ONLY',tenancyId:'T',tenant:'Only Supplements',floor:'2nd',month:'2026-10',baseRent:81000,actualReceived:81000,receivedDate:'2026-10-12'}];
+ assert.equal(h.call(assignment).status,200);const saved=h.get();assert.equal(saved.rentals.invoices[0].baseRent,81000);assert.equal(saved.rentals.allocations[0].amount,6480);assert.equal(saved.rentals.allocations[0].receiptId,'R');
+});
