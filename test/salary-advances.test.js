@@ -475,11 +475,12 @@ test('payroll presents a prominent salary payment action without offering zero-b
   assert.match(html,/openSalaryPay\(id\)/);
 });
 
-test('Axis Bank 3448 pays full or partial salary while separate 3645 advance access is preserved',()=>{
+test('approved bank and claimant accounts pay salary while 3645 advance access is preserved',()=>{
   const config=invoke('GET','/api/salary/employees').body;
   assert.ok(config.salaryPayingAccounts.includes('Axis Bank 3448'));
-  assert.ok(!config.salaryPayingAccounts.includes('Prashant Axis 3645'));
-  assert.deepEqual(config.retiredSalaryPayingAccounts,['Prashant Axis 3645']);
+  assert.ok(config.salaryPayingAccounts.includes('Prashant Axis 3645'));
+  assert.ok(config.salaryPayingAccounts.includes('Arshpreet 1919'));
+  assert.deepEqual(config.retiredSalaryPayingAccounts,[]);
   assert.equal(config.advancePayingAccounts.filter(x=>x.name==='Axis Bank 3448').length,1);
   assert.ok(config.salaryPayingAccounts.includes('IndusInd Bank 8181'));
   const emp=invoke('POST','/api/salary/employees',{body:{name:'Axis Salary Employee',salary:20000}}).body.employee;
@@ -493,17 +494,17 @@ test('Axis Bank 3448 pays full or partial salary while separate 3645 advance acc
   const html=fs.readFileSync(path.join(__dirname,'..','public','salary.html'),'utf8');assert.match(html,/Salary paying account \/ cash/);assert.match(html,/d\.salaryPayingAccounts/);
 });
 
-test('retired 3645 cannot post a new salary while 3448 still requires proof and a partial-payment reason',()=>{
-  const emp=invoke('POST','/api/salary/employees',{body:{name:'Retired Salary Source Test',salary:12000}}).body.employee,ym='2099-11',who={role:'claimant',username:'prashant'};
+test('active 3645 can post a new salary while every source still requires proof and a partial-payment reason',()=>{
+  const emp=invoke('POST','/api/salary/employees',{body:{name:'Active Salary Source Test',salary:12000}}).body.employee,ym='2099-11',who={role:'claimant',username:'prashant'};
   invoke('POST','/api/salary/row/:ym',{params:{ym},body:{empId:emp.id,paidDays:30}});
-  const body={ym,date:'2099-11-30',account:'Prashant Axis 3645',proof:'/api/expenses/photo/salary-3448.jpg',items:[{empId:emp.id,amount:6000,modificationReason:'First half'}]},before=fs.readFileSync(path.join(tempDir,'salary.json'),'utf8');
-  const blocked=invoke('POST','/api/salary/payments/batch',{...who,body});assert.equal(blocked.status,400);assert.match(blocked.body.error,/no longer used for new salary payments/);assert.equal(fs.readFileSync(path.join(tempDir,'salary.json'),'utf8'),before);
-  body.account='Axis Bank 3448';assert.equal(invoke('POST','/api/salary/payments/batch',{...who,body:{...body,proof:''}}).status,400);assert.equal(invoke('POST','/api/salary/payments/batch',{...who,body:{...body,items:[{empId:emp.id,amount:6000}]}}).status,400);
+  const body={ym,date:'2099-11-30',account:'Prashant Axis 3645',proof:'/api/expenses/photo/salary-3448.jpg',items:[{empId:emp.id,amount:6000,modificationReason:'First half'}]};
+  const paid3645=invoke('POST','/api/salary/payments/batch',{...who,body});assert.equal(paid3645.status,200);
+  body.account='Axis Bank 3448';assert.equal(invoke('POST','/api/salary/payments/batch',{...who,body:{...body,proof:''}}).status,400);assert.equal(invoke('POST','/api/salary/payments/batch',{...who,body:{...body,items:[{empId:emp.id,amount:3000}]}}).status,400);
   assert.equal(invoke('POST','/api/salary/payments/batch',{...who,body}).status,200);
   const payment=invoke('GET','/api/salary/payments/:ym',{params:{ym}}).body.payments.find(item=>item.empId===emp.id);assert.equal(payment.account,'Axis Bank 3448');assert.equal(payment.amount,6000);assert.equal(payment.proof,body.proof);assert.equal(payment.createdBy,'prashant');
 });
 
-test('historical 3645 salary corrections retain the old source but new 3448 records cannot switch into it',()=>{
+test('historical and new salary corrections may retain or switch to active 3645',()=>{
   const emp=invoke('POST','/api/salary/employees',{body:{name:'Legacy Salary Correction Test',salary:30000}}).body.employee,ym='2099-12';
   invoke('POST','/api/salary/row/:ym',{params:{ym},body:{empId:emp.id,paidDays:30}});
   const body={ym,date:'2099-12-30',account:'Axis Bank 3448',proof:'/legacy.jpg',items:[{empId:emp.id,amount:5000,modificationReason:'Partial'}]},created=invoke('POST','/api/salary/payments/batch',{body}),id=created.body.batchId+'-001';assert.equal(created.status,200);
@@ -511,7 +512,7 @@ test('historical 3645 salary corrections retain the old source but new 3448 reco
   const file=path.join(tempDir,'salary.json'),saved=JSON.parse(fs.readFileSync(file,'utf8'));saved.salaryPayments.find(item=>item.id===id).account='Prashant Axis 3645';fs.writeFileSync(file,JSON.stringify(saved));
   const correction={amount:4500,date:body.date,account:'Prashant Axis 3645',proofs:['/legacy.jpg'],reason:'Correct historical amount from the original receipt'},edited=invoke('PATCH','/api/salary/payments/:id',{params:{id},body:correction,role:'owner'});assert.equal(edited.status,200);assert.equal(edited.body.payment.account,'Prashant Axis 3645');
   assert.equal(invoke('POST','/api/salary/payments/batch',{body}).status,200);const newer=invoke('GET','/api/salary/payments/:ym',{params:{ym}}).body.payments.find(item=>item.empId===emp.id&&item.id!==id),before=fs.readFileSync(file,'utf8');
-  assert.equal(invoke('PATCH','/api/salary/payments/:id',{params:{id:newer.id},body:{...correction,amount:5000},role:'owner'}).status,400);assert.equal(fs.readFileSync(file,'utf8'),before);
+  const switched=invoke('PATCH','/api/salary/payments/:id',{params:{id:newer.id},body:{...correction,amount:5000},role:'owner'});assert.equal(switched.status,200);assert.equal(switched.body.payment.account,'Prashant Axis 3645');assert.notEqual(fs.readFileSync(file,'utf8'),before);
   const audit=invoke('GET','/api/salary/payments/:ym',{params:{ym}}).body.audit.find(item=>item.paymentId===id);assert.equal(audit.before.account,'Prashant Axis 3645');assert.equal(audit.after.account,'Prashant Axis 3645');assert.equal(audit.reason,correction.reason);
 });
 
@@ -975,7 +976,7 @@ test('Prashant can edit salary and record proof-backed payments from authorized 
   const emp=invoke('POST','/api/salary/employees',{body:{name:'Prashant Payment Access Test',salary:20000,joiningDate:'2099-02-01'}}).body.employee,ym='2099-02';
   assert.equal(invoke('POST','/api/salary/row/:ym',{params:{ym},body:{empId:emp.id,paidDays:20}}).status,200);
   const who={role:'claimant',username:'prashant'},accounts=invoke('GET','/api/salary/employees',who).body.salaryPayingAccounts;
-  assert.deepEqual(accounts,['Axis Bank 3448','IndusInd Bank 8181','Prashant Cash','Gagan Sir Cash','Counter Cash','IndusInd Bank 7883','ICICI Bank 0993','ICICI Bank 0992']);
+  assert.deepEqual(accounts,['Axis Bank 3448','IndusInd Bank 8181','Prashant Axis 3645','Arshpreet 1919','Prashant Cash','Gagan Sir Cash','Counter Cash','IndusInd Bank 7883','ICICI Bank 0993','ICICI Bank 0992']);
   assert.equal(invoke('POST','/api/salary/row/:ym',{...who,params:{ym},body:{empId:emp.id,paidDays:15}}).status,200);
   assert.equal(invoke('PATCH','/api/salary/final-amount/:ym/:empId',{...who,params:{ym,empId:emp.id},body:{amount:10000,reason:'Confirmed final amount'}}).status,200);
   assert.equal(invoke('GET','/api/salary/month/:ym',{...who,params:{ym}}).body.permissions.canModifyPayroll,true);

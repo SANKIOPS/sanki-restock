@@ -42,15 +42,15 @@ const payment = (emp, account='IndusInd Bank 7883', amount=17000) => ({
   reference:'SAMAST-PAYROLL-TEST', items:[{empId:emp.id, amount}]
 });
 
-test('both payroll entities expose approved 7883, 0993 and 0992 salary sources without private accounts', () => {
-  const original = ['Axis Bank 3448','IndusInd Bank 8181','Prashant Cash','Gagan Sir Cash','Counter Cash'];
+test('both payroll entities expose all approved salary sources without unrelated private accounts', () => {
+  const original = ['Axis Bank 3448','IndusInd Bank 8181','Prashant Axis 3645','Arshpreet 1919','Prashant Cash','Gagan Sir Cash','Counter Cash'];
   const approved = ['IndusInd Bank 7883','ICICI Bank 0993','ICICI Bank 0992'];
   for (const [username, role] of [['prashant','admin'], ['owner','owner'], ['accountant','accounting']]) {
     const samast = invoke('GET', '/api/salary/employees', {username, role}).body;
     assert.equal(samast.entity, 'SAMAST');
     assert.deepEqual(samast.salaryPayingAccounts, original.concat(approved));
     assert.deepEqual(invoke('GET', '/api/salary/employees', {entity:'SANKI', username, role}).body.salaryPayingAccounts, original.concat(approved));
-    for (const account of ['Gagan Personal Cash','Namita 5464','Namita Cash','Prashant Axis 3645']) {
+    for (const account of ['Gagan Personal Cash','Namita 5464','Namita Cash']) {
       assert.ok(!samast.salaryPayingAccounts.includes(account), account+' is not a new ordinary salary source');
     }
   }
@@ -96,7 +96,6 @@ test('new account option does not bypass proof, account, employee or role checks
   for (const body of [
     {...payment(emp), proofs:[]},
     payment(emp,'Namita 5464'),
-    payment(emp,'Prashant Axis 3645'),
     {...payment(emp), items:[{empId:'MISSING', amount:17000}]}
   ]) {
     assert.equal(invoke('POST', '/api/salary/payments/batch', {body}).status, 400);

@@ -9,10 +9,10 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '../public/salary.html'), 'utf8');
 const inline = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
   .map(match => match[1]).filter(script => script.trim()).join('\n');
-const baseAccounts = ['Axis Bank 3448', 'IndusInd Bank 8181', 'Prashant Cash', 'Gagan Sir Cash', 'Counter Cash'];
+const baseAccounts = ['Axis Bank 3448', 'IndusInd Bank 8181', 'Prashant Axis 3645', 'Arshpreet 1919', 'Prashant Cash', 'Gagan Sir Cash', 'Counter Cash'];
 const sharedAccount = 'IndusInd Bank 7883';
 const personalAccounts = [sharedAccount, 'ICICI Bank 0993', 'ICICI Bank 0992'];
-const retiredAccount = 'Prashant Axis 3645';
+const retiredAccount = 'Legacy Salary Account';
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const options = markup => [...markup.matchAll(/<option(?:\s[^>]*)?>([^<]+)<\/option>/g)].map(match => match[1]);
 
@@ -82,7 +82,7 @@ function harness(entity = 'SAMAST') {
         response = {
           success: true, employees: [],
           salaryPayingAccounts: baseAccounts.concat(personalAccounts),
-          retiredSalaryPayingAccounts: [retiredAccount],
+          retiredSalaryPayingAccounts: [],
           advancePayingAccounts: [{name: 'ICICI Bank 0993', nature: 'PERSONAL'}]
         };
       else if (parsed.pathname.startsWith('/api/salary/month/')) response = payroll;
@@ -217,18 +217,15 @@ test('SAMAST correction preserves 7883 and the existing proof in its entity-scop
   assert.deepEqual(body.proofs, ['/existing.jpg']);
 });
 
-test('retired 3645 is offered only while correcting its own historical salary payment', async () => {
+test('Prashant Axis 3645 and Arshpreet 1919 stay available for new and corrected salary payments', async () => {
   const {context, node} = harness();
   await flush();
   context.openSalaryPay('E1');
-  assert.doesNotMatch(node('one_account').innerHTML, /3645/);
-  assert.doesNotMatch(node('sp_account').innerHTML, /3645/);
-  context.openSalaryPaymentCorrection('HISTORICAL');
-  assert.equal(node('edit_account').value, retiredAccount);
-  assert.match(node('edit_account').innerHTML, /Prashant Axis 3645 — historical payment only/);
-  assert.match(node('edit_account').innerHTML, /IndusInd Bank 7883/);
-  assert.match(node('edit_account').innerHTML, /ICICI Bank 0993/);
-  assert.match(node('edit_account').innerHTML, /ICICI Bank 0992/);
+  assert.match(node('one_account').innerHTML, /Prashant Axis 3645/);
+  assert.match(node('one_account').innerHTML, /Arshpreet 1919/);
+  assert.match(node('sp_account').innerHTML, /Prashant Axis 3645/);
+  assert.match(node('sp_account').innerHTML, /Arshpreet 1919/);
   context.openSalaryPaymentCorrection('CURRENT');
-  assert.doesNotMatch(node('edit_account').innerHTML, /3645/);
+  assert.match(node('edit_account').innerHTML, /Prashant Axis 3645/);
+  assert.match(node('edit_account').innerHTML, /Arshpreet 1919/);
 });

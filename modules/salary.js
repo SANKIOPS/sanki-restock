@@ -40,7 +40,7 @@ function salaryForMonth(e, ym) {
 }
 
 const CHANNELS = ['POS', 'Website', 'Shared'];
-const SALARY_PAYING_ACCOUNTS = ['Axis Bank 3448', 'IndusInd Bank 8181', 'Prashant Cash', 'Gagan Sir Cash', 'Counter Cash'];
+const SALARY_PAYING_ACCOUNTS = ['Axis Bank 3448', 'IndusInd Bank 8181', 'Prashant Axis 3645', 'Arshpreet 1919', 'Prashant Cash', 'Gagan Sir Cash', 'Counter Cash'];
 const PERSONAL_SALARY_PAYING_ACCOUNTS = ['IndusInd Bank 7883', 'ICICI Bank 0993', 'ICICI Bank 0992'];
 // These Owner-approved bank accounts are valid ordinary salary sources for
 // either payroll. Their physical ledger remains PERSONAL, except that 7883 is
@@ -50,9 +50,9 @@ function salaryPaymentNature(account){
   if(activeSalaryEntity()==='SAMAST'&&account==='IndusInd Bank 7883')return 'SAMAST';
   return PERSONAL_SALARY_PAYING_ACCOUNTS.includes(account)?'PERSONAL':'SANKI';
 }
-const RETIRED_SALARY_PAYING_ACCOUNTS = ['Prashant Axis 3645'];
-// Retiring a salary source does not rewrite earlier payments or change the
-// separate advance/import policies. Historical corrections may retain 3645.
+const RETIRED_SALARY_PAYING_ACCOUNTS = [];
+// Kept in the API contract so a future retirement can preserve historical
+// corrections without rewriting old payments.
 const ADVANCE_PAYING_ACCOUNTS = ['Prashant Axis 3645', 'IndusInd Bank 8181', 'Prashant Cash', 'Gagan Sir Cash', 'Counter Cash', 'Axis Bank 3448'];
 // Admins may also use Sir's Owner-approved PERSONAL sources for salary
 // advances. Ordinary salary payments use the narrower three-account list
