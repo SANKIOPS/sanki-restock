@@ -65,7 +65,8 @@ function settlementBatches(orders,options={}){
       if(provider==='Paytm'&&paytmTransactionIds.has(String(leg.paymentId||'')))continue;
       const reference=clean(leg.batchId)||clean((leg.references||[])[0])||clean(leg.paymentId)||clean(leg.awb)||day+'-'+String(order.id);
       const id=isCash(leg)?day:reference,row=get(provider,id,isCash(leg)?'Cash closing · '+day:reference);
-      row.amountPaise+=paise(leg.amount);row.orderIds.add(String(order.id));if(day)row.dates.add(day);row.statuses.push(clean(leg.status));row.totalParts++;
+      const sourceDates=provider==='GoKwik'?(order.onlineEvidence||[]).filter(item=>String(item.paymentId||item.referenceId||'')===String(leg.paymentId||'')).map(item=>item.date):provider==='Velocity'?(order.velocityPayouts||[]).filter(item=>String(item.batchId||'')===String(leg.batchId||'')).map(item=>item.date):[];
+      row.amountPaise+=paise(leg.amount);row.orderIds.add(String(order.id));for(const date of sourceDates.length?sourceDates:[day])if(date)row.dates.add(String(date).slice(0,10));row.statuses.push(clean(leg.status));row.totalParts++;
       const verified=isCash(leg)?cashVerified(leg):!!(leg.bankVerified||leg.ledgerReconciled);if(verified)row.verifiedParts++;
       const evidence=evidenceRows(leg.bankEvidence);row.evidence.push(...evidence);evidence.forEach(item=>{if(item.date)row.dates.add(String(item.date).slice(0,10));});
     }
@@ -87,11 +88,13 @@ function concernGroups(reviews,batches){
 }
 
 function build(orders,options={}){
-  const days=options.dailyVerification||buildDays(orders,options),reviews=(orders||[]).map(order=>orderReview(order,options)),batches=settlementBatches(orders,options),concerns=concernGroups(reviews,batches);
+  const start=options.accountingStartDate||'',current=(orders||[]).filter(order=>!start||indiaDay(order.createdAt)>=start),ids=new Set(current.map(order=>String(order.id)));
+  const days=(options.dailyVerification||buildDays(current,options)).filter(day=>!start||day.date>=start),reviews=current.map(order=>orderReview(order,options)),batches=settlementBatches(orders,options).filter(batch=>!start||!batch.date||batch.date>=start).map(batch=>({...batch,carryForward:!!start&&batch.orderIds.length>0&&batch.orderIds.every(id=>!ids.has(String(id)))})),concerns=concernGroups(reviews,batches);
+  for(const batch of batches.filter(row=>row.carryForward&&!row.reconciled&&!row.unlinkedCount))concerns.push({code:'opening_settlement_pending',label:'Opening balance settlement pending',amount:batch.amount,count:1,entries:[{kind:'settlement',id:batch.key,name:batch.provider+' · '+batch.label,date:batch.date,amount:batch.amount,detail:'Settlement in the current accounting period for an earlier sale. Review against opening balances.',provider:batch.provider,batchKey:batch.key}]});
   const totals=days.reduce((sum,day)=>{for(const key of ['totalSales','paymentVerified','bankReceived','cashVerified','settlementPending','difference','refunds','providerDeductions'])sum[key]+=Number(day[key])||0;return sum;},{totalSales:0,paymentVerified:0,bankReceived:0,cashVerified:0,settlementPending:0,difference:0,refunds:0,providerDeductions:0});
   totals.fullyReconciled=reviews.filter(row=>row.reconciled).reduce((sum,row)=>sum+row.netSale,0);totals.concernCount=concerns.reduce((sum,row)=>sum+row.count,0);totals.orderCount=reviews.length;
   Object.keys(totals).forEach(key=>{if(typeof totals[key]==='number')totals[key]=Math.round(totals[key]*100)/100;});
-  return{overview:totals,days,reviews,batches,concerns};
+  return{accountingStartDate:start||null,overview:totals,days,reviews,batches,concerns};
 }
 
 module.exports={build,orderReview,settlementBatches,concernGroups};

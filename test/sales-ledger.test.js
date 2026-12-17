@@ -49,3 +49,21 @@ test('a partially covered mixed payment cannot disappear from Pending and Concer
   assert.ok(ledger.reviews[0].concerns.some(row=>row.code==='settlement_coverage_pending'));
   assert.ok(ledger.concerns.some(group=>group.code==='settlement_coverage_pending'));
 });
+
+test('accounting scope excludes historical pending sales while retaining later settlements',()=>{
+ const old=order('OLD',{createdAt:'2026-08-21T18:29:59Z',channel:'Website',moneyJourney:[{provider:'GoKwik',paymentId:'OLDPAY',amount:100,references:['OLDUTR'],status:'Payout sent'}],onlineEvidence:[{paymentId:'OLDPAY',date:'2026-08-21'}]});
+ const carry=order('CARRY',{createdAt:'2026-08-20T12:00:00Z',channel:'Website',moneyJourney:[{provider:'GoKwik',paymentId:'CARRYPAY',amount:100,references:['NEWUTR'],status:'Payout sent'}],onlineEvidence:[{paymentId:'CARRYPAY',date:'2026-08-23'}]});
+ const current=order('CURRENT',{createdAt:'2026-08-21T18:30:00Z'});
+ const input=[old,carry,current],before=JSON.stringify(input);
+ const ledger=build(input,{accountingStartDate:'2026-08-22'});
+ assert.deepEqual(ledger.reviews.map(row=>row.orderId),['CURRENT']);assert.equal(ledger.overview.totalSales,100);
+ assert.deepEqual(ledger.days.map(row=>row.date),['2026-08-22']);assert.equal(ledger.batches.length,1);
+ assert.equal(ledger.batches[0].id,'NEWUTR');assert.equal(ledger.batches[0].carryForward,true);
+ assert.ok(ledger.concerns.some(row=>row.code==='opening_settlement_pending'));
+ assert.equal(JSON.stringify(input),before,'source evidence and approved records must remain unchanged');
+});
+
+test('a provider batch predating the start stays historical even when an old order remains cached',()=>{
+ const ledger=build([],{accountingStartDate:'2026-08-22',paymentBatches:[{id:'HIST',settlementDate:'2026-08-21',gross:100,net:98,payments:[{transactionId:'OLD',amount:100}]}]});
+ assert.equal(ledger.batches.length,0);assert.equal(ledger.concerns.length,0);
+});

@@ -575,7 +575,7 @@ router.get('/api/orders-ledger/integrated', (req, res) => {
     online.rows=require('./gokwik-api').mergedEvidence(online.rows||[],Object.values(apiState.days||{}).flat());
     const gokwikApiStatus=require('./gokwik-auto-sync').status(gokwikFile());
     const { integrateOrder } = require('./sales-order-view');
-    const boundary = accountingStartAt();
+    const boundary = '2026-08-22';
     const orders = mergedList(store)
       .map(o => integrateOrder({...o,velocityShipments:(index.byOrder||{})[o.id]||[]}, velocity.shipments || {}, remittances.entries || [], legacy.orders || [], finance.rows || [], online.rows || []))
       .sort((a,b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -587,8 +587,9 @@ router.get('/api/orders-ledger/integrated', (req, res) => {
     const paytmPayouts=require('./expenses').paytmOrderSettlementEvidence(accounting);
     require('./order-pos-settlements').attach(orders,accounting,paytmPayouts);
     const paymentBatches=require('./order-payment-batches').paytmBatches(orders,accounting,paytmPayouts);
-    const dailyVerification=require('./daily-sales-verification').build(orders,{paymentBatches});
-    const salesLedger=require('./sales-ledger').build(orders,{paymentBatches,dailyVerification});
+    for(const order of orders)order.beforeAccountingStart=require('./daily-sales-verification').indiaDay(order.createdAt)<boundary;
+    const dailyVerification=require('./daily-sales-verification').build(orders.filter(order=>!order.beforeAccountingStart),{paymentBatches});
+    const salesLedger=require('./sales-ledger').build(orders,{paymentBatches,dailyVerification,accountingStartDate:boundary});
     const paytmDates=Object.values(accounting.paytmReportTransactions||{}).filter(t=>t.isCustomerPayment!==false).map(t=>t.date).filter(Boolean).sort();
     const paytmCoverage={transactionThrough:paytmDates.at(-1)||null,payoutThrough:paytmPayouts.map(p=>p.settledDate).filter(Boolean).sort().at(-1)||null};
     const velocityPayouts=require('./velocity-payout-sync').status(payoutFile);
