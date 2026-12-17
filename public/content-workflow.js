@@ -9,6 +9,7 @@
  function contentDate(i,basis='latest'){return basis==='shoot'?i.shootDate||'':basis==='edited'?i.editedDate||i.source?.editedDate||'':basis==='poa'?i.poaDate||'':i.editedDate||i.source?.editedDate||i.shootDate||'';}
  const personName=v=>String(v||'').trim().toLowerCase().replace(/(^|[\s’'-])\p{L}/gu,c=>c.toUpperCase());
  const modelKey=v=>personName(v).toLowerCase();
+ const videoGroupMatches=(i,group='current')=>group==='old'?Number(i.entryNumber)<321:Number(i.entryNumber)>=321;
  function modelsOf(i){return [...new Set((Array.isArray(i?.models)?i.models:String(i?.model||'').split(/[,|]/)).map(personName).filter(Boolean))];}
  function modelList(items,genders={}){const names=new Map();for(const i of items){if(i.archived)continue;for(const label of modelsOf(i)){const key=modelKey(label);if(!key||key==='all')continue;const row=names.get(key)||{key,name:label,count:0,gender:genders[key]||''};if(isShot(i)&&isVideo(i)&&!['Delivery Videos','My Journey'].includes(i.source?.tab))row.count++;names.set(key,row);}}return [...names.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));}
 
@@ -67,5 +68,5 @@
   return {people:[...groups.values()].sort((a,b)=>{const ai=team.map(personName).indexOf(a.name),bi=team.map(personName).indexOf(b.name);return (ai<0?999:ai)-(bi<0?999:bi)||a.name.localeCompare(b.name);}),missing};
  }
  function editorTeamActivity(items,from,to,editors=[]){const names=[...new Set(editors.map(personName).filter(Boolean))],data=teamActivity(items,from,to,names),ids=new Map(items.map(i=>[i.id,i]));data.people=names.map(n=>data.people.find(p=>p.name===n));data.missing.shot=data.missing.shot.filter(id=>{const i=ids.get(id);return names.includes(personName(i.shotBy||i.shooter||i.source?.shooter));});data.missing.edited=data.missing.edited.filter(id=>{const i=ids.get(id);return names.includes(personName(i.editedBy||i.editor||i.source?.editor));});return data;}
- return {modelsOf,activeTypes,typeOptions,validType,finalReady,postNowQueue,contentApiPath,productMatches,postedOn,planTaskVisible,postingQueue,istMinute,postingState,needsCorrection,editorTeamActivity,inDateRange,contentDate,contentKind,contentType,withContentType,editStatus,isShot,withFinalStatus,teamActivity,personName,modelKey,modelList,isPosted,stage,isVideo,summary,TYPES,videoType};
+ return {videoGroupMatches,modelsOf,activeTypes,typeOptions,validType,finalReady,postNowQueue,contentApiPath,productMatches,postedOn,planTaskVisible,postingQueue,istMinute,postingState,needsCorrection,editorTeamActivity,inDateRange,contentDate,contentKind,contentType,withContentType,editStatus,isShot,withFinalStatus,teamActivity,personName,modelKey,modelList,isPosted,stage,isVideo,summary,TYPES,videoType};
 });
