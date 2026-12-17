@@ -408,6 +408,14 @@ function accountLedgerUsage(s,name) {
   Object.keys(s.bankStatements||{}).forEach(key=>{const account=key.startsWith('PERSONAL|')?key.slice(9):key;if(same(account))add('bank statement',key);});
   Object.keys(s.openingBalances||{}).forEach(key=>{if(same(key))add('opening balance',key);});
   Object.values(s.openingBalancesByNature||{}).forEach(map=>Object.keys(map||{}).forEach(key=>{if(same(key))add('opening balance',key);}));
+  for(const file of [SALARY_PATH,SAMAST_SALARY_PATH]){
+    try{
+      const salary=JSON.parse(fs.readFileSync(file,'utf8'));
+      (salary.salaryPayments||[]).forEach(record=>{if(same(record.account))add('salary payment',record.id||record.batchId);});
+      Object.values(salary.advances||{}).forEach(record=>{if(same(record.account))add('salary advance',record.id);});
+      Object.values(salary.advanceRequests||{}).forEach(record=>{if(same(record.account))add('salary advance request',record.id);});
+    }catch{}
+  }
   return matches;
 }
 

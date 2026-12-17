@@ -45,8 +45,17 @@ const PERSONAL_SALARY_PAYING_ACCOUNTS = ['IndusInd Bank 7883', 'ICICI Bank 0993'
 // These Owner-approved bank accounts are valid ordinary salary sources for
 // either payroll. Their physical ledger remains PERSONAL, except that 7883 is
 // SAMAST's own bank when the salary itself belongs to SAMAST payroll.
-function salaryPayingAccounts(){return SALARY_PAYING_ACCOUNTS.concat(PERSONAL_SALARY_PAYING_ACCOUNTS);}
+function selfServiceSalaryAccountRecords(req){
+  try{
+    const store=JSON.parse(fs.readFileSync(EXP_PATH,'utf8'));
+    return Object.values(store.accountLedgers||{}).filter(record=>record&&record.active!==false&&['bank','cash'].includes(record.type)&&['SANKI','SAMAST','PERSONAL'].includes(record.nature)&&String(record.name||'').trim()&&(!req||isOwner(req)||record.teamAccess!==false)).map(record=>({name:String(record.name).trim(),nature:record.nature,type:record.type,teamAccess:record.teamAccess!==false}));
+  }catch{return[];}
+}
+function uniqueNamedAccounts(records){const seen=new Set();return records.filter(record=>{const key=String(record.name||'').trim().toLowerCase();if(!key||seen.has(key))return false;seen.add(key);return true;});}
+function uniqueAccountRecords(records){const seen=new Set();return records.filter(record=>{const key=String(record.nature||'')+'\u0000'+String(record.name||'').trim().toLowerCase();if(!record.name||seen.has(key))return false;seen.add(key);return true;});}
+function salaryPayingAccounts(req){return uniqueNamedAccounts(SALARY_PAYING_ACCOUNTS.concat(PERSONAL_SALARY_PAYING_ACCOUNTS).map(name=>({name})).concat(selfServiceSalaryAccountRecords(req))).map(record=>record.name);}
 function salaryPaymentNature(account){
+  const managed=selfServiceSalaryAccountRecords().find(record=>record.name===account);if(managed)return managed.nature;
   if(activeSalaryEntity()==='SAMAST'&&account==='IndusInd Bank 7883')return 'SAMAST';
   return PERSONAL_SALARY_PAYING_ACCOUNTS.includes(account)?'PERSONAL':'SANKI';
 }
@@ -72,14 +81,18 @@ const WEEK_DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','
 // Week-off 1 (paid), Absent 0.
 const MARKS = { P: 1, H: 0.5, PL: 1, WO: 1, A: 0 };
 
-function ownerAdvancePayingAccounts(){return Object.entries(OWNER_ADVANCE_PAYING_ACCOUNTS).flatMap(([nature,names])=>names.map(name=>({name,nature})));}
+function sourceSheetPostingAccounts(req){return uniqueNamedAccounts(SOURCE_SHEET_POSTING_ACCOUNTS.map(name=>({name})).concat(selfServiceSalaryAccountRecords(req))).map(record=>record.name);}
+function ownerAdvancePayingAccounts(req){return uniqueAccountRecords(Object.entries(OWNER_ADVANCE_PAYING_ACCOUNTS).flatMap(([nature,names])=>names.map(name=>({name,nature}))).concat(selfServiceSalaryAccountRecords(req)));}
 function advancePayingAccountsFor(req){
   const accounts=ADVANCE_PAYING_ACCOUNTS.map(name=>({name,nature:'SANKI'}));
   if(rolesOf(req).includes('admin'))accounts.push(...ADMIN_PERSONAL_ADVANCE_PAYING_ACCOUNTS.map(name=>({name,nature:'PERSONAL'})));
-  return accounts;
+  accounts.push(...selfServiceSalaryAccountRecords(req).filter(record=>record.nature!=='PERSONAL'||rolesOf(req).includes('admin')));
+  return uniqueAccountRecords(accounts);
 }
 function authorisedAdvanceAccount(req,nature,name){
-  if(isOwner(req))return ownerAdvancePayingAccounts().some(x=>x.nature===nature&&x.name===name);
+  const managed=selfServiceSalaryAccountRecords(req).find(record=>record.nature===nature&&record.name===name);
+  if(managed)return isOwner(req)||managed.teamAccess&&(nature!=='PERSONAL'||rolesOf(req).includes('admin'));
+  if(isOwner(req))return ownerAdvancePayingAccounts(req).some(x=>x.nature===nature&&x.name===name);
   if(nature==='SANKI'&&ADVANCE_PAYING_ACCOUNTS.includes(name))return true;
   return rolesOf(req).includes('admin')&&nature==='PERSONAL'&&ADMIN_PERSONAL_ADVANCE_PAYING_ACCOUNTS.includes(name);
 }
@@ -732,7 +745,7 @@ router.use('/api/salary',(req,res,next)=>salaryContext.run({entity:salaryEntity(
 router.get('/api/salary/employees', guard, (req, res) => {
   const s = load();
   const currentMonth=new Date().toISOString().slice(0,7),employees=Object.values(s.employees).sort(byEmployeeName).map(e=>Object.assign({},e,{salaryHistory:salaryHistoryOf(e),effectiveSalary:salaryForMonth(e,currentMonth)}));
-  res.json({ success: true, entity:activeSalaryEntity(), employees, currentMonth, divisor: num(s.divisor) || 30, channels: CHANNELS, weekDays: WEEK_DAYS, salaryPayingAccounts:salaryPayingAccounts(), retiredSalaryPayingAccounts:RETIRED_SALARY_PAYING_ACCOUNTS, advancePayingAccounts:isOwner(req)?ownerAdvancePayingAccounts():advancePayingAccountsFor(req) });
+  res.json({ success: true, entity:activeSalaryEntity(), employees, currentMonth, divisor: num(s.divisor) || 30, channels: CHANNELS, weekDays: WEEK_DAYS, salaryPayingAccounts:salaryPayingAccounts(req), retiredSalaryPayingAccounts:RETIRED_SALARY_PAYING_ACCOUNTS, advancePayingAccounts:isOwner(req)?ownerAdvancePayingAccounts(req):advancePayingAccountsFor(req) });
 });
 router.post('/api/salary/employees', guard, (req, res) => {
   const s = load(); const b = req.body || {};
@@ -793,7 +806,7 @@ router.post('/api/salary/post/:ym', guard, (req,res)=>{
 });
 router.post('/api/salary/payments/batch',guard,(req,res)=>{
   const s=load(),b=req.body||{},ym=String(b.ym||''),date=String(b.date||''),account=String(b.account||'').trim(),proofs=Array.from(new Set([].concat(Array.isArray(b.proofs)?b.proofs:[],b.proof||[]).map(x=>String(x||'').trim()).filter(Boolean))),proof=proofs[0]||'',items=Array.isArray(b.items)?b.items:[];
-  const allowedAccounts=salaryPayingAccounts();
+  const allowedAccounts=salaryPayingAccounts(req);
   if(RETIRED_SALARY_PAYING_ACCOUNTS.includes(account))return res.status(400).json({success:false,error:account+' is no longer used for new salary payments. Choose Axis Bank 3448 or another authorized salary source.'});
   if(!/^\d{4}-\d{2}$/.test(ym)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!allowedAccounts.includes(account)||!proofs.length||!items.length)return res.status(400).json({success:false,error:'Choose employees, date, an authorized salary paying account or cash source, and at least one payment proof.'});
   const rows=computeMonth(s,ym),seen=new Set(),prepared=[];for(const x of items){const row=rows.find(r=>r.id===x.empId),amount=round2(num(x.amount)),remaining=round2(Math.max(0,row&&row.balance||0)),modificationReason=String(x.modificationReason||'').trim();if(!row)return res.status(400).json({success:false,error:'One selected employee was not found. Refresh the salary page before retrying.'});if(seen.has(x.empId))return res.status(400).json({success:false,error:row.name+' was selected more than once.'});if(!(amount>0))return res.status(400).json({success:false,error:row.name+': Pay Now must be greater than ₹0.'});if(!(remaining>0))return res.status(400).json({success:false,error:row.name+': no salary is payable on this row. Review the salary amount before recording a payment.',empId:row.id,payNow:amount,remaining});if(x.expectedRemaining!=null&&Math.abs(round2(num(x.expectedRemaining))-remaining)>.001)return res.status(409).json({success:false,error:row.name+': salary due has changed. Refresh the employee balance before paying.'});if(x.expectedRemaining!=null&&amount>remaining+.001)return res.status(400).json({success:false,error:row.name+': payment exceeds the remaining salary due.'});if(Math.abs(amount-remaining)>.001&&!modificationReason)return res.status(400).json({success:false,error:'Enter why '+row.name+' is being paid '+amount+' instead of the full balance '+remaining+'.'});seen.add(x.empId);prepared.push({row,amount,modificationReason,remainingBeforePayment:remaining});}
@@ -823,7 +836,7 @@ router.patch('/api/salary/payments/:id',guard,(req,res)=>{
   if(p.linkedLedgerEntryId)return res.status(409).json({success:false,error:'This salary payment is linked to an existing ledger debit. Correct that original ledger entry before changing its amount, date, or account.'});
   const amount=round2(num(b.amount)),date=String(b.date||''),account=String(b.account||'').trim(),reason=String(b.reason||'').trim();
   const proofs=Array.from(new Set([].concat(Array.isArray(b.proofs)?b.proofs:[],b.proof||[]).map(x=>String(x||'').trim()).filter(Boolean)));
-  const accountAllowed=salaryPayingAccounts().includes(account)||(account===p.account&&RETIRED_SALARY_PAYING_ACCOUNTS.includes(account));
+  const accountAllowed=salaryPayingAccounts(req).includes(account)||(account===p.account&&RETIRED_SALARY_PAYING_ACCOUNTS.includes(account));
   if(!(amount>0)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!accountAllowed||!proofs.length||!reason)return res.status(400).json({success:false,error:'Amount, date, paying account, at least one proof, and correction reason are required.'});
   const before={amount:p.amount,date:p.date,account:p.account,entity:p.entity||activeSalaryEntity(),payingNature:p.payingNature||salaryPaymentNature(p.account),proofs:p.proofs||[p.proof].filter(Boolean),reference:p.reference||''};
   const changed=amount!==round2(num(p.amount))||date!==p.date||account!==p.account||JSON.stringify(proofs)!==JSON.stringify(before.proofs)||String(b.reference||'').trim()!==before.reference;
@@ -911,11 +924,11 @@ router.get('/api/salary/advances', guard, (req, res) => {
   }).filter(x => x.total || x.recovered || x.companyOwes || x.historyCount);
   const totals = summary.reduce((t, x) => ({ total: t.total + x.total, recovered: t.recovered + x.recovered, outstanding: t.outstanding + x.outstanding }), { total: 0, recovered: 0, outstanding: 0 });
   const permissions={canRequest:canRequestOrPostAdvance(req),canDirectPost:isOwner(req),canApprove:isOwner(req),canPostProof:canRequestOrPostAdvance(req),canEdit:canRequestOrPostAdvance(req),canEditPendingRequest:canRequestOrPostAdvance(req),canCancel:isOwner(req)},latestSource=(s.advanceSourceSheets||[]).at(-1)||null;
-  if(!compact)return res.json({ success: true, advances: rows, activityAdvances, summary, totals, requests, editRequests:Object.values(s.advanceEditRequests||{}).filter(x=>x.status==='Pending owner approval'), sourceSheet:latestSource, sourceSheetPostingAccounts:SOURCE_SHEET_POSTING_ACCOUNTS, permissions, audit: (s.advanceAudit || []).slice().reverse().slice(0, 500), requestAudit:(s.advanceRequestAudit||[]).slice().reverse().slice(0,500) });
+  if(!compact)return res.json({ success: true, advances: rows, activityAdvances, summary, totals, requests, editRequests:Object.values(s.advanceEditRequests||{}).filter(x=>x.status==='Pending owner approval'), sourceSheet:latestSource, sourceSheetPostingAccounts:sourceSheetPostingAccounts(req), permissions, audit: (s.advanceAudit || []).slice().reverse().slice(0, 500), requestAudit:(s.advanceRequestAudit||[]).slice().reverse().slice(0,500) });
   const activityDays=Math.max(30,Math.min(180,Number(q.activityDays)||180)),cutoff=new Date();cutoff.setDate(cutoff.getDate()-(activityDays-1));const cutoffDay=cutoff.toISOString().slice(0,10),activityLimit=Math.max(20,Math.min(200,Number(q.activityLimit)||100));
   const outstandingActivity=activityAdvances.filter(a=>a.outstanding>0),outstandingIds=new Set(outstandingActivity.map(a=>a.id)),recentActivity=activityAdvances.filter(a=>!outstandingIds.has(a.id)&&String(a.date||'')>=cutoffDay).slice(0,activityLimit),compactActivity=outstandingActivity.concat(recentActivity).sort((a,b)=>String(b.date+b.id).localeCompare(String(a.date+a.id))),activityRequestIds=new Set(compactActivity.map(a=>a.requestId).filter(Boolean)),unfinishedRequests=requests.filter(r=>!['Posted','Rejected','Cancelled'].includes(r.status)),unfinishedRequestIds=new Set(unfinishedRequests.map(r=>r.id)),recentRequests=requests.filter(r=>!unfinishedRequestIds.has(r.id)&&(activityRequestIds.has(r.id)||String(r.updatedAt||r.createdAt||r.date||'').slice(0,10)>=cutoffDay)).slice(0,activityLimit),compactRequests=unfinishedRequests.concat(recentRequests).sort((a,b)=>String(b.createdAt||b.date||'').localeCompare(String(a.createdAt||a.date||''))),sourceSheet=latestSource?{hash:latestSource.hash,fileName:latestSource.fileName,savedAt:latestSource.savedAt,savedBy:latestSource.savedBy,total:latestSource.total,itemCount:(latestSource.items||[]).length}:null;
-  const employees=Object.values(s.employees||{}).sort(byEmployeeName).map(e=>({id:e.id,name:e.name,active:e.active!==false})),advancePayingAccounts=isOwner(req)?ownerAdvancePayingAccounts():advancePayingAccountsFor(req);
-  res.json({success:true,compact:true,employees,salaryPayingAccounts:salaryPayingAccounts(),retiredSalaryPayingAccounts:RETIRED_SALARY_PAYING_ACCOUNTS,advancePayingAccounts,summary,totals,activityAdvances:compactActivity,requests:compactRequests,activityPage:{limit:activityLimit,returned:compactActivity.length,hasMore:activityAdvances.some(a=>!outstandingIds.has(a.id)&&String(a.date||'')<cutoffDay)||recentActivity.length===activityLimit},editRequests:Object.values(s.advanceEditRequests||{}).filter(x=>x.status==='Pending owner approval'),sourceSheet,sourceSheetPostingAccounts:SOURCE_SHEET_POSTING_ACCOUNTS,filterAccounts:Array.from(new Set(activityAdvances.map(a=>a.account).concat(requests.map(r=>r.account)).filter(Boolean))).sort(),permissions});
+  const employees=Object.values(s.employees||{}).sort(byEmployeeName).map(e=>({id:e.id,name:e.name,active:e.active!==false})),advancePayingAccounts=isOwner(req)?ownerAdvancePayingAccounts(req):advancePayingAccountsFor(req);
+  res.json({success:true,compact:true,employees,salaryPayingAccounts:salaryPayingAccounts(req),retiredSalaryPayingAccounts:RETIRED_SALARY_PAYING_ACCOUNTS,advancePayingAccounts,summary,totals,activityAdvances:compactActivity,requests:compactRequests,activityPage:{limit:activityLimit,returned:compactActivity.length,hasMore:activityAdvances.some(a=>!outstandingIds.has(a.id)&&String(a.date||'')<cutoffDay)||recentActivity.length===activityLimit},editRequests:Object.values(s.advanceEditRequests||{}).filter(x=>x.status==='Pending owner approval'),sourceSheet,sourceSheetPostingAccounts:sourceSheetPostingAccounts(req),filterAccounts:Array.from(new Set(activityAdvances.map(a=>a.account).concat(requests.map(r=>r.account)).filter(Boolean))).sort(),permissions});
 });
 
 // Employee histories are intentionally separate from the compact register.
@@ -995,12 +1008,12 @@ router.post('/api/salary/advances/source-sheet/rows/:row/post',guard,(req,res)=>
     if(sourceCandidates(s,item).some(a=>a.date===item.requestDate||a.id===item.advanceId))return res.status(409).json({success:false,error:'A posted advance for this employee, date and amount already exists. Link it instead of posting another debit.'});
     const proofs=Array.from(new Set([].concat(b.proofs||[]).map(x=>String(x||'').trim()).filter(Boolean)));
     if(!proofs.length)return res.status(400).json({success:false,error:'Attach at least one payment proof.'});
-    const account=String(b.account||'').trim(),allowed=new Set(SOURCE_SHEET_POSTING_ACCOUNTS);
+    const account=String(b.account||'').trim(),allowed=new Set(sourceSheetPostingAccounts(req));
     if(!allowed.has(account))return res.status(400).json({success:false,error:'Choose a valid salary paying account or cash source.'});
     const recoveryStartMonth=/^\d{4}-\d{2}$/.test(item.recoveryStartMonth)?item.recoveryStartMonth:item.requestDate.slice(0,7);
     if(!validRecoveryPayrollMonthForPayout(recoveryStartMonth,item.requestDate))return res.status(400).json({success:false,error:'The recovery payroll month can be at most one month before the actual payment month.'});
     s.advanceSeq=(s.advanceSeq||0)+1;const id='ADV-'+String(s.advanceSeq).padStart(5,'0'),now=new Date().toISOString();
-    s.advances[id]={id,empId:employee.id,employeeName:employee.name,amount:item.amount,date:item.requestDate,payoutDate:item.requestDate,account,proof:proofs[0],proofs,note:item.note,reference:item.reference,recoveryStartMonth,recoveryMonthBasis:'payroll_month',recoveries:[],active:true,createdBy:req.user.username,createdAt:now,approvedBy:req.user.username,approvedAt:now,sourceSheetHash:b.hash,sourceSheetRow:item.row};
+    s.advances[id]={id,empId:employee.id,employeeName:employee.name,amount:item.amount,date:item.requestDate,payoutDate:item.requestDate,account,payingNature:salaryPaymentNature(account),proof:proofs[0],proofs,note:item.note,reference:item.reference,recoveryStartMonth,recoveryMonthBasis:'payroll_month',recoveries:[],active:true,createdBy:req.user.username,createdAt:now,approvedBy:req.user.username,approvedAt:now,sourceSheetHash:b.hash,sourceSheetRow:item.row};
     item.linkedAdvanceId=id;item.linkedAt=now;item.linkedBy=req.user.username;auditAdvance(s,req,'SOURCE_SHEET_POSTED',id,{sheetHash:b.hash,row:item.row,account,proofCount:proofs.length});save(s);res.json({success:true,advance:advanceView(s.advances[id],s)});
   }catch(err){res.status(409).json({success:false,error:err.message});}
 });

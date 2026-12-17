@@ -53,3 +53,29 @@ test('personal salary sources debit the correct physical account balances while 
     assert.equal(after.spent,before.spent+amount,item.entity+' '+item.account+' should record one '+item.nature+' outflow');
   });
 });
+
+test('a self-service cash ledger is immediately available for salary and advance payments',()=>{
+  const expensesFile=path.join(tempDir,'expenses.json'),store=JSON.parse(fs.readFileSync(expensesFile,'utf8'));
+  store.accountLedgers=store.accountLedgers||{};
+  store.accountLedgers['ACL-SALARY-CASH']={id:'ACL-SALARY-CASH',name:'Studio Petty Till',nature:'SANKI',type:'cash',active:true,teamAccess:true};
+  store.accounts=Array.from(new Set([].concat(store.accounts||[],'Studio Petty Till')));
+  fs.writeFileSync(expensesFile,JSON.stringify(store));
+  const config=invoke(salary,'get','/api/salary/employees').body;
+  assert.ok(config.salaryPayingAccounts.includes('Studio Petty Till'));
+  assert.ok(config.advancePayingAccounts.some(item=>item.name==='Studio Petty Till'&&item.nature==='SANKI'));
+  const employee=invoke(salary,'post','/api/salary/employees',{body:{name:'Self Service Cash Employee',salary:8000,joiningDate:'2099-04-01'}}).body.employee;
+  assert.equal(invoke(salary,'post','/api/salary/row/:ym',{params:{ym:'2099-04'},body:{empId:employee.id,paidDays:30}}).status,200);
+  const paid=invoke(salary,'post','/api/salary/payments/batch',{body:{ym:'2099-04',date:'2099-04-30',account:'Studio Petty Till',proofs:['/salary-cash-proof.jpg'],reference:'SALARY-CUSTOM-CASH',items:[{empId:employee.id,amount:7000,modificationReason:'Balance retained for next payroll'}]}});
+  assert.equal(paid.status,200,JSON.stringify(paid.body));
+  const advanced=invoke(salary,'post','/api/salary/advances',{body:{empId:employee.id,amount:500,date:'2099-05-01',account:'Studio Petty Till',payingNature:'SANKI',recoveryStartMonth:'2099-05',proofs:['/advance-cash-proof.jpg']}});
+  assert.equal(advanced.status,200,JSON.stringify(advanced.body));
+  const salaryStore=JSON.parse(fs.readFileSync(path.join(tempDir,'salary.json'),'utf8'));
+  assert.equal(salaryStore.salaryPayments.find(item=>item.batchId===paid.body.batchId).payingNature,'SANKI');
+  assert.equal(salaryStore.advances[advanced.body.advance.id].account,'Studio Petty Till');
+  const ledger=invoke(expenses,'get','/api/expenses/account-ledger',{query:{nature:'SANKI',account:'Studio Petty Till'}}).body;
+  assert.equal(ledger.entries.filter(item=>item.id===paid.body.batchId+'-001'&&item.debit===7000).length,1);
+  assert.equal(ledger.entries.filter(item=>item.id===advanced.body.advance.id&&item.debit===500).length,1);
+  const protectedEdit=invoke(expenses,'post','/api/expenses/account-ledgers/:id/update',{params:{id:'ACL-SALARY-CASH'},body:{name:'Renamed Petty Till',nature:'SANKI',type:'cash',teamAccess:true,note:'Attempt to change a used payroll ledger'}});
+  assert.equal(protectedEdit.status,409);
+  assert.match(protectedEdit.body.error,/linked record/i);
+});
