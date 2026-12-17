@@ -44,3 +44,32 @@ test('repeated settlement entries for one payment never double the customer rece
  const view=integrateOrder({id:r.orderId,total:150,lineItems:[]},{},[],[],[],[r,{...r,date:'2026-08-26',utr:'OTHERUTR'}]);
  assert.equal(view.received,150);assert.equal(view.balance,0);assert.equal(view.onlineEvidence.length,2);
 });
+
+test('coverage reports gaps and stale evidence instead of trusting newest date',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gokwik-coverage-')),file=path.join(dir,'evidence.json');
+ fs.writeFileSync(file,JSON.stringify({earliestDate:'2026-12-10',days:{'2026-12-10':[],'2026-12-12':[]},lastSync:'2026-12-15T12:00:00Z'}));
+ const status=auto.status(file,new Date('2026-12-15T13:00:00Z'));
+ assert.equal(status.expectedThrough,'2026-12-12');assert.equal(status.coveredThrough,'2026-12-10');assert.equal(status.missingDays,1);assert.equal(status.stale,true);
+ fs.rmSync(dir,{recursive:true,force:true});
+});
+
+test('bounded catch-up prioritizes missing days, resumes and respects retry checkpoint',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gokwik-catchup-')),file=path.join(dir,'evidence.json');
+ const oldId=process.env.GOKWIK_APP_ID,oldSecret=process.env.GOKWIK_APP_SECRET;
+ process.env.GOKWIK_APP_ID='id';process.env.GOKWIK_APP_SECRET='secret';
+ try{
+  const calls=[],opts={file,orders:{one:{channel:'Website',createdAt:'2026-12-01T12:00:00Z'}},write:(f,v)=>fs.writeFileSync(f,v),now:new Date('2026-12-17T12:00:00Z'),maxDays:2,preferredDates:['2026-12-01'],pause:async()=>{},fetchDay:async({date})=>{calls.push(date);return [];}};
+  await auto.sync({...opts,force:true});assert.deepEqual(calls,['2026-12-14','2026-12-13']);assert.equal(auto.read(file).backfillPending,true);
+  await auto.sync({...opts,force:true});assert.deepEqual(calls.slice(2),['2026-12-12','2026-12-11']);
+  const count=calls.length;assert.deepEqual(await auto.sync({...opts,now:new Date()}),{skipped:true});assert.equal(calls.length,count);
+ }finally{if(oldId===undefined)delete process.env.GOKWIK_APP_ID;else process.env.GOKWIK_APP_ID=oldId;if(oldSecret===undefined)delete process.env.GOKWIK_APP_SECRET;else process.env.GOKWIK_APP_SECRET=oldSecret;fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('independent scheduler starts promptly, checks retries each minute and survives failure',async()=>{
+ const timers=[],errors=[];let calls=0;
+ auto.startScheduler({env:{GOKWIK_APP_ID:'id',GOKWIK_APP_SECRET:'secret'},run:async()=>{calls++;if(calls===1)throw Error('temporary outage');return {skipped:true};},onError:error=>errors.push(error.message),setTimeoutImpl:(fn,ms)=>{timers.push({fn,ms});return 1;},setIntervalImpl:(fn,ms)=>{timers.push({fn,ms});return 2;}});
+ assert.deepEqual(timers.map(row=>row.ms),[30000,60000]);await timers[0].fn();await timers[1].fn();assert.equal(calls,2);assert.deepEqual(errors,['temporary outage']);
+ auto.startScheduler({});assert.equal(timers.length,2);
+ const server=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8');
+ assert.match(server,/startGoKwikSync\(\);\s*if\(providerPollersEnabled\)/);
+});

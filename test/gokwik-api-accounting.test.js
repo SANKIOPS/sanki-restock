@@ -19,6 +19,7 @@ function actualSaveHarness(api,persisted){
  const files=new Map([[file,JSON.stringify(persisted)]]),events=[],writes=[],commits=[];
  const context=vm.createContext({
   path,Date,process:{pid:12345},EXP_PATH:file,DATA_DIR:dataDir,
+  publishAccountingReadSnapshot:()=>{},
   saleStoreCreditCorrections:require('../modules/sale-store-credit-corrections'),
   sankiCategories:{attachGroups:()=>events.push('categories')},
   require(name){assert.equal(name,'./gokwik-api-accounting');return {finalizeStagedAudit(store){events.push('finalize');return api.finalizeStagedAudit(store);}};},

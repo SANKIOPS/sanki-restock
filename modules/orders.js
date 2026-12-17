@@ -470,12 +470,7 @@ function syncGoKwik(force=false){
  return require('./gokwik-auto-sync').sync({file:gokwikFile(),orders:loadStore().orders,preferredDates:(report.rows||[]).map(r=>r.date),write:atomicWrite,force});
 }
 function startGoKwikSync(){
- const tick=()=>{if(!process.env.GOKWIK_APP_ID||!process.env.GOKWIK_APP_SECRET)return;syncGoKwik().then(r=>{if(!r.skipped)console.log('[gokwik-api] Synced '+r.rows+' settlement records across '+r.days+' days');}).catch(e=>console.error('[gokwik-api] '+e.message));};
- const production=String(process.env.RAILWAY_ENVIRONMENT_NAME||'').toLowerCase()==='production';
- const configured=Number(process.env.GOKWIK_BACKGROUND_SYNC_MINUTES);
- const minutes=Number.isFinite(configured)&&configured>0?configured:(production?360:30);
- const startupMinutes=production?25:0.75;
- setTimeout(tick,startupMinutes*60*1000);setInterval(tick,Math.max(1,minutes)*60*1000);
+ return require('./gokwik-auto-sync').startScheduler({run:()=>syncGoKwik(),log:message=>console.log(message),onError:error=>console.error('[gokwik-api] '+error.message)});
 }
 router.post('/api/orders-ledger/gokwik-sync',(req,res)=>{
  if(!process.env.GOKWIK_APP_ID||!process.env.GOKWIK_APP_SECRET)return res.status(503).json({success:false,error:'GoKwik API credentials are not configured'});

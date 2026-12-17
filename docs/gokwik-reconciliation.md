@@ -160,3 +160,20 @@ including old clients. Ready batches say "Awaiting 0437 reconciliation". Separat
 GoKwik reminders cover exceptions and unconfirmed uploads only; ready batches
 follow the bank's own Admin/Owner status. Deployment performs no migration,
 financial submission, approval, posting or reconciliation finalization.
+
+### Automatic settlement recovery (17 December 2026)
+
+GoKwik settlement polling runs independently of the production switch for heavy
+Shopify/Velocity scans. A singleton scheduler starts 30 seconds after boot and
+checks the persisted due time every minute. Successful runs wait six hours;
+failures retry after 30 minutes; incomplete catch-up continues after one minute.
+Each run fetches at most 31 dates, prioritizes missing dates, and refreshes the
+latest seven eligible dates. Each fully validated date is committed separately.
+Existing populated dates cannot be overwritten by an unexpectedly empty response.
+Provider evidence remains separate from finalized bank receipt proof.
+
+Coverage is contiguous from the configured first date, rather than simply the
+newest fetched date. Status exposes missing days, the T-3 expected cutoff, next
+attempt and completed-run timestamp. After eight hours without success, or while
+dates are missing, the connection shows Needs attention. The T-3 delay is the
+existing integration policy; it does not assert settlement of newer orders.

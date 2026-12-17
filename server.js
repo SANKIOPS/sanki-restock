@@ -2896,7 +2896,9 @@ app.listen(PORT, async () => {
   // first run, then incremental every few minutes. Read-only; never writes
   // back to Shopify.
   try {
-    if(providerPollersEnabled){require('./modules/orders').startAutoSync();require('./modules/orders').startGoKwikSync();}
+    // Settlement polling is bounded and must run independently of heavy provider scans.
+    require('./modules/orders').startGoKwikSync();
+    if(providerPollersEnabled){require('./modules/orders').startAutoSync();}
     else {
       console.log('[sync] background provider polling disabled; running one bounded Shopify recovery after startup');
       // Production keeps recurring provider scans disabled so reconciliation
