@@ -2915,7 +2915,6 @@ app.listen(PORT, async () => {
   // Load caches from disk
   loadCache();
   loadVelCache();
-  require('./modules/content-production').router.startSheetSync();
 
   // Stagger initial provider work in production. Webhooks keep current orders
   // flowing while the server becomes available immediately for accounting.
