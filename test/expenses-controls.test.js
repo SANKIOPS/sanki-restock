@@ -1371,6 +1371,7 @@ test('receivables support partial collections and credit the receiving account l
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'expenses.html'), 'utf8');
   assert.match(html, /data-t="receivables"/);
   assert.match(html, /Record money received/);
+  assert.match(html, /el\('rc_note'\)\.removeAttribute\('placeholder'\)/);
   const before = invoke('GET', '/api/expenses/balances', { query: { nature: 'SANKI' }, role: 'owner' }).body.accounts.find(a => a.name === 'Counter Cash').balance;
   const created = invoke('POST', '/api/expenses/receivables', { role: 'owner', body: { nature:'SANKI',party:'Refund Vendor',reason:'Purchase refund',amount:1000,date:'2026-08-20',dueDate:'2026-08-25' } });
   assert.equal(created.status, 200);
