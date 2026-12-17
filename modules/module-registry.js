@@ -54,7 +54,7 @@ const MODULES = [
   { key: 'inv-stats',    title: 'Inventory Statistics',  desc: 'Stock levels & valuation',                           icon: '📈', href: '/inventory-stats.html',           section: 'Main',      status: 'hidden', roles: ['admin', 'inventory'] },
   { key: 'stock-search', title: 'Stock Search',          desc: 'Find any SKU and where it is',                       icon: '🔍', href: '/rack-locations.html',            section: 'Main',      status: 'live', roles: ['admin', 'stocksearch', 'warehouse'] },
 
-  { key: 'inventory-dashboard', title: 'Dashboard', desc: 'Search, filter and locate every resolved product', icon: '▦', href: '/inventory.html', section: 'Inventory', status: 'live', roles: ['admin', 'inventory', 'warehouse', 'sales', 'stocksearch'] },
+  { key: 'inventory-dashboard', title: 'Control Centre', desc: 'Stock, sold-out items, locations and values in one place', icon: '▦', href: '/inventory.html', section: 'Inventory', status: 'live', roles: ['admin', 'inventory', 'warehouse', 'sales', 'stocksearch'] },
   { key: 'inventory-care', title: 'Dry cleaning & miscellaneous', desc: 'Cleaning batches, partial returns and pieces not for sale', icon: '🧺', href: '/inventory-care.html', section: 'Inventory', status: 'live', roles: ['admin', 'inventory', 'warehouse'] },
   { key: 'image-review', title: 'Image Review', desc: 'Review website galleries and upload original garment references by product colour', icon: '▧', href: '/image-review.html', section: 'Inventory', status: 'live', roles: ['owner','image_reviewer'], ownerOnly: true },
 

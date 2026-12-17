@@ -109,3 +109,10 @@ test('Shopify selling prices are retained per SKU and replace old physical catal
   assert.equal(products[0].totalQty,5);
   assert.equal(products[0].availableQty,5);
 });
+test('inventory catalogue exposes landed cost only when the caller is authorised',()=>{
+  const snapshot=live();snapshot.items[0].unitCost=321.5;
+  const publicProducts=inventory.catalog(snapshot,[],new Map());
+  const privateProducts=inventory.catalog(snapshot,[],new Map(),{includeCosts:true});
+  assert.equal(Object.hasOwn(publicProducts[0].variants[0],'unitCost'),false);
+  assert.equal(privateProducts[0].variants[0].unitCost,321.5);
+});

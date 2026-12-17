@@ -31,3 +31,13 @@ test('explicit care and location tiles retain meaningful pieces and their SKUs',
   assert.equal(view.includes({ variants: [{ availableQty: 0, notForSaleQty: 1 }] }, 'miscellaneous'), true);
   assert.equal(view.includes({ variants: [{ availableQty: 0, committedQty: 1 }] }, 'other'), true);
 });
+test('low-stock view contains only sellable SKUs with one to three pieces', () => {
+  const product={variants:[stocked,{sku:'HEALTHY',availableQty:4,totalQty:4},soldOut]};
+  assert.deepEqual(view.visibleVariants(product,'lowStock').map(v=>v.sku),['IN']);
+  assert.equal(view.listProduct(product,'lowStock').availableQty,2);
+  assert.equal(view.listProduct(product,'lowStock').totalQty,2);
+});
+test('owned and sold-out views distinguish physical pieces from empty SKUs', () => {
+  assert.deepEqual(view.visibleVariants(mixed,'owned').map(v=>v.sku),['IN','CLEAN']);
+  assert.deepEqual(view.visibleVariants(mixed,'soldOut').map(v=>v.sku),['OUT']);
+});

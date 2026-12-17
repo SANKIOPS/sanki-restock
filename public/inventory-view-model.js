@@ -39,6 +39,9 @@
   function visibleVariants(product, mode, colour) {
     return colourVariants(product, colour).filter(function (v) {
       if (mode === 'outOfStock') return Number(v.availableQty || 0) <= 0;
+      if (mode === 'soldOut') return Number(v.totalQty || 0) <= 0;
+      if (mode === 'owned') return Number(v.totalQty || 0) > 0;
+      if (mode === 'lowStock') return Number(v.availableQty || 0) > 0 && Number(v.availableQty || 0) <= 3;
       // Explicit care views must still show the pieces set aside from sale.
       if (mode === 'cleaning') return Number(v.cleaningQty) > 0;
       if (mode === 'miscellaneous') return Number(v.notForSaleQty) > 0;
@@ -55,10 +58,10 @@
   }
   function listProduct(product, mode, colour) {
     var variants = visibleVariants(product, mode, colour), view = Object.assign({}, product, { variants: variants, hiddenSkuCount: (product.variants || []).length - variants.length });
-    if (mode === 'outOfStock' || colourLabel(colour)) {
+    if (mode === 'outOfStock' || mode === 'soldOut' || mode === 'owned' || mode === 'lowStock' || colourLabel(colour)) {
       // Owned totals include cleaning/committed pieces of the chosen colour.
       // The explicit out-of-stock view retains its unavailable-only totals.
-      var balances = mode === 'outOfStock' ? variants : colourVariants(product, colour);
+      var balances = ['outOfStock','soldOut','owned','lowStock'].indexOf(mode) >= 0 ? variants : colourVariants(product, colour);
       balanceKeys.forEach(function (key) {
         view[key] = balances.reduce(function (n, v) { return n + Number(v[key] || 0); }, 0);
       });

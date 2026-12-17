@@ -104,7 +104,7 @@ function quantities(item, mapping = {}) {
   }
   return out;
 }
-function catalog(s, physical, purchases = metadata.loadPurchases()) {
+function catalog(s, physical, purchases = metadata.loadPurchases(), options = {}) {
   s = withCare(s);
   const rackFor = require('./warehouse-racks').readIndex();
   const old = new Map(physical.map(p => [p.handle, p])); const products = new Map();
@@ -118,7 +118,8 @@ function catalog(s, physical, purchases = metadata.loadPurchases()) {
     }
     const previous = (base.variants || []).find(v => String(v.sku).trim().toUpperCase() === item.sku) || {};
     const q = quantities(item, s.mapping), racks = rackFor(item.sku);
-    products.get(p.handle).variants.push({ ...previous, sku: item.sku, variant: item.variant, selectedOptions: item.selectedOptions || [], colour: item.colour || previous.colour || '', size: item.size || previous.size || '', price: item.price ?? null, inventoryItemId: item.id, ...q, ...racks, rackReferenceNeedsVerification: racks.rackReferenceNeedsVerification || (q.warehouseQty > 0 && !racks.warehouseRacks.length) });
+    const cost = options.includeCosts ? { unitCost: item.unitCost ?? null } : {};
+    products.get(p.handle).variants.push({ ...previous, sku: item.sku, variant: item.variant, selectedOptions: item.selectedOptions || [], colour: item.colour || previous.colour || '', size: item.size || previous.size || '', price: item.price ?? null, ...cost, inventoryItemId: item.id, ...q, ...racks, rackReferenceNeedsVerification: racks.rackReferenceNeedsVerification || (q.warehouseQty > 0 && !racks.warehouseRacks.length) });
   }
   return [...products.values()].map(p => {
     for (const k of Object.keys(quantities({ levels: [] }))) p[k] = p.variants.reduce((n, v) => n + v[k], 0);
