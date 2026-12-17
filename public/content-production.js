@@ -2,7 +2,7 @@
  const $=id=>document.getElementById(id),e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const workflow=window.ContentWorkflow;
  let types=[...workflow.TYPES];const name=workflow.personName;
- const contentNumberOrder=(a,b)=>Number(a.entryNumber)-Number(b.entryNumber);
+ const contentNumberOrder=(a,b)=>Number(b.entryNumber)-Number(a.entryNumber);
  let videoGroup='current',contentKind='video',poaTarget='',postingFocus='',rowProductIds=[];
  let state,products=[],people=[],shoots=[],me='',selected=new Set(),adSelection=new Set(),busy=false,postTarget,taskTarget,editingRow='',activityOpen=null,activityData=null,lastLiveCheck='',liveChecking=false,lastSavedId='',editorNames=[];
  const item=id=>state.items.find(i=>i.id===id),product=id=>products.find(p=>p.id===id),money=v=>v==null?'—':Number(v).toLocaleString('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}),num=v=>v==null?'—':Number(v).toLocaleString('en-IN');
