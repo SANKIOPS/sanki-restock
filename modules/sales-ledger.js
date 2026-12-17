@@ -39,7 +39,7 @@ function orderReview(order,options={}){
   return{
     orderId:String(order.id),date:indiaDay(order.createdAt),name:order.name||String(order.id),channel:order.channel||'',paymentType:order.paymentType||'',
     sale:rupees(metrics.gross),netSale:rupees(Math.max(0,metrics.gross-metrics.refunds)),refunds:rupees(metrics.refunds),paymentVerified:rupees(metrics.paymentVerified),
-    bankReceived:rupees(metrics.bankReceived),cashVerified:rupees(metrics.cashVerified),settlementPending:rupees(metrics.settlementPending),difference:rupees(metrics.difference),
+    providerDeductions:rupees(metrics.providerDeductions),bankReceived:rupees(metrics.bankReceived),cashVerified:rupees(metrics.cashVerified),settlementPending:rupees(metrics.settlementPending),difference:rupees(metrics.difference),
     reconciled,status:reconciled?'reconciled':metrics.difference>0?'payment_pending':concerns.some(row=>row.code==='provider_payment_pending')?'provider_pending':concerns.some(row=>row.code==='cash_closing_pending')?'cash_pending':'review_pending',
     concerns
   };

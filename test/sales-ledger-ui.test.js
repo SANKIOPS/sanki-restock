@@ -4,11 +4,12 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.join(__dirname,'..');
 
-test('Ledgers exposes the automatic four-tab Sales Ledger',()=>{
+test('sales evidence is embedded in Orders while old Ledgers links redirect',()=>{
   const html=fs.readFileSync(path.join(root,'public','expenses.html'),'utf8');
   const js=fs.readFileSync(path.join(root,'public','sales-ledger.js'),'utf8');
-  assert.match(html,/data-t="salesledger">Sales ledger/);
-  assert.match(html,/window\.SalesLedger\.render/);
+  assert.doesNotMatch(html,/data-t="salesledger">Sales ledger/);
+  assert.match(html,/location\.replace\('\/sales-orders\.html/);
+  assert.match(js,/renderData/);
   for(const label of ['Overview','Daily Sales','Settlements','Pending & Concerns'])assert.match(js,new RegExp(label.replace('&','&')));
   assert.match(js,/\/api\/orders-ledger\/integrated/);
   assert.match(js,/data-sl-open/);

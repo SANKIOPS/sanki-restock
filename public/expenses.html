@@ -291,7 +291,6 @@
         <section class="tab-group-panel" id="tabGroupLedgers" data-tab-group="ledgers" aria-label="Ledger pages">
           <button data-t="vendors">Vendor ledgers</button>
           <button data-t="salaryledgers">Salary ledgers</button>
-          <button data-t="salesledger">Sales ledger</button>
           <button data-t="cash">Account ledgers</button>
           <button data-t="creditcards">Credit cards</button>
           <button data-t="reimbursements">Reimbursements</button>
@@ -845,7 +844,7 @@
       if(tab==='spending') return renderSpendingDashboard();
       if(tab==='vendors') return renderVendors();
       if(tab==='salaryledgers') return renderSalaryLedgers();
-      if(tab==='salesledger') return window.SalesLedger.render(el('panel'));
+      if(tab==='salesledger'){ location.replace('/sales-orders.html'+location.search.replace(/([?&])tab=salesledger&?/, '$1').replace(/[?&]$/, '')); return; }
       if(tab==='creditcards') return renderCreditCards();
       if(tab==='cash') return cfg.canVerifyCounterCash&&!cfg.isAdmin?renderCounterCashOnly():renderCash();
       if(tab==='reimbursements') return renderReimbursements();
