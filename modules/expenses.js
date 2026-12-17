@@ -6274,7 +6274,12 @@ function otherDraftClaimedAppIds(s,draft,movements){
     // bank later exposed additional rows.  Ledger counterparts of rows owned
     // by the waiting draft must remain there even when they were exact
     // automatic matches and therefore had no explicit resolution object.
-    if(!queued.has(other.id))return;const used=new Set(),bankKeys=new Map(),keyFor=value=>[String(value&&value.date||''),num(value&&value.debit)>0?'debit':'credit',roundMoney(num(value&&value.debit)+num(value&&value.credit)).toFixed(2)].join('|');(other.transactions||[]).forEach(bank=>bankKeys.set(keyFor(bank),(bankKeys.get(keyFor(bank))||0)+1));(other.transactions||[]).forEach(bank=>{const candidates=(movements||[]).map((movement,index)=>({movement,index})).filter(item=>!used.has(item.index)&&String(item.movement&&item.movement.date||'')===String(bank&&bank.date||'')&&(num(item.movement&&item.movement.debit)>0)===(num(bank&&bank.debit)>0)&&(num(item.movement&&item.movement.credit)>0)===(num(bank&&bank.credit)>0)&&Math.abs(num(item.movement&&item.movement.debit)+num(item.movement&&item.movement.credit)-num(bank&&bank.debit)-num(bank&&bank.credit))<=.01),identified=candidates.filter(item=>reconciliationIdentityMatches(bank,item.movement)),chosen=identified.length===1?identified[0]:identified.length===0&&candidates.length===1&&bankKeys.get(keyFor(bank))===1?candidates[0]:null;if(!chosen)return;used.add(chosen.index);addMovement(chosen.movement);});
+    // The relationship is directional in saved data: a later continuation
+    // names the earlier protected draft.  Apply it in both views.  Otherwise
+    // the earlier cutoff incorrectly reports the later same-day bank rows as
+    // "missing in bank" and includes their ledger net in its closing balance.
+    const relatedContinuation=queued.has(other.id)||(other.queuedAfterApprovalDraftIds||[]).includes(draft.id);
+    if(!relatedContinuation)return;const used=new Set(),bankKeys=new Map(),keyFor=value=>[String(value&&value.date||''),num(value&&value.debit)>0?'debit':'credit',roundMoney(num(value&&value.debit)+num(value&&value.credit)).toFixed(2)].join('|');(other.transactions||[]).forEach(bank=>bankKeys.set(keyFor(bank),(bankKeys.get(keyFor(bank))||0)+1));(other.transactions||[]).forEach(bank=>{const candidates=(movements||[]).map((movement,index)=>({movement,index})).filter(item=>!used.has(item.index)&&String(item.movement&&item.movement.date||'')===String(bank&&bank.date||'')&&(num(item.movement&&item.movement.debit)>0)===(num(bank&&bank.debit)>0)&&(num(item.movement&&item.movement.credit)>0)===(num(bank&&bank.credit)>0)&&Math.abs(num(item.movement&&item.movement.debit)+num(item.movement&&item.movement.credit)-num(bank&&bank.debit)-num(bank&&bank.credit))<=.01),identified=candidates.filter(item=>reconciliationIdentityMatches(bank,item.movement)),chosen=identified.length===1?identified[0]:identified.length===0&&candidates.length===1&&bankKeys.get(keyFor(bank))===1?candidates[0]:null;if(!chosen)return;used.add(chosen.index);addMovement(chosen.movement);});
   });return ids;
 }
 function reconciliationDecisionConflicts(draft,movements){
@@ -6750,11 +6755,11 @@ function draftReconciliationBase(s,draft,options={}){
   const currentOpening=openingContinuity.currentOpening,openingResolutionStale=!!draft.openingResolution&&(draft.openingResolution.previousAmount==null||Math.abs(num(draft.openingResolution.previousAmount)-currentOpening)>.005);
   if(openingResolutionStale)reconciliationConflicts.push({type:'stale_opening_resolution',bankRowIds:[],message:'The calculated opening changed after the opening decision was saved. Review the opening/carry-forward again; no balancing adjustment has been posted.'});
   // A same-day continuation starts from the preceding unfinished statement's
-  // physical closing. Ledger movements claimed by that protected first part
-  // are already inside the opening and must not be counted again in the later
-  // part's posted-period net. Other periods keep their existing calculation.
-  const periodApp=openingAnchor.sameDayStatementContinuation?app.filter(movement=>
-    ![movement.id].concat(movement.sourceIds||[]).some(id=>foreignClaims.has(id))):app;
+  // physical closing. Each saved cutoff owns only its own exact bank/ledger
+  // pairs, so movements claimed by either adjacent part are never counted in
+  // the other part's posted-period net.
+  const periodApp=app.filter(movement=>
+    ![movement.id].concat(movement.sourceIds||[]).some(id=>foreignClaims.has(id)));
   const proposedOpening=draft.openingResolution&&!openingResolutionStale?num(draft.openingResolution.amount):currentOpening,movements=roundMoney(periodApp.reduce((n,x)=>n+num(x.credit)-num(x.debit),0));
   const periodExcludedBankNet=roundMoney(rows.filter(x=>x.bank&&x.resolution&&x.resolution.action==='exclude').reduce((n,x)=>n+num(x.bank.credit)-num(x.bank.debit),0)),excludedBankNet=companyAdjusted?cumulativeCompanyExcludedBankNet(s,draft):periodExcludedBankNet;
   const pendingPostings=rows.filter(x=>x.bank).map(row=>({rowId:row.id,action:row.resolution&&row.resolution.action||'automatic_bank_charge',amount:pendingReconciliationAmount({row,postedMovements:postedForRow(row),companyAdjusted})})).filter(x=>Math.abs(x.amount)>.005),staged=roundMoney(pendingPostings.reduce((n,x)=>n+x.amount,0));

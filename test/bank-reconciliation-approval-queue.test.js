@@ -294,6 +294,60 @@ test('8181 same-day statement parts use exact unfinished continuity while the ea
     'the oldest unresolved historical anchor is preserved and must still be fixed there');
 });
 
+test('8181 earliest same-day cutoff does not claim ledger rows owned by its saved continuation', async () => {
+  const nature = 'SANKI', account = 'IndusInd Bank 8181', date = '2026-12-07';
+  const earlier = { ...draft('BRD-8181-DEC-7-EARLY-CUTOFF', nature, account, date, date),
+    createdAt: date + 'T12:00:00.000Z', transactions: [
+      { date, description: 'First statement part payment', reference: '634143225123',
+        debit: 240.60, credit: 0, balance: 541.01 }
+    ], summary: { format: 'IndusInd mobile PDF', from: date, to: date,
+      openingBalance: 781.61, closingBalance: 541.01, totalDebits: 240.60, totalCredits: 0,
+      validated: true } };
+  const later = { ...draft('BRD-8181-DEC-7-LATER-CUTOFF', nature, account, date, date),
+    createdAt: date + 'T18:00:00.000Z', queuedAfterApprovalDraftIds: [earlier.id], transactions: [
+      { date, description: 'Second statement part payment', reference: '634147807012',
+        debit: 179, credit: 0, balance: 362.01 }
+    ], summary: { format: 'IndusInd mobile PDF', from: date, to: date,
+      openingBalance: 541.01, closingBalance: 362.01, totalDebits: 179, totalCredits: 0,
+      validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [
+      { id: 'ADJ-8181-FIRST-CUTOFF', nature, account, date, amount: -240.60,
+        bankReference: '634143225123', note: 'First statement part payment' },
+      { id: 'ADJ-8181-LATER-CUTOFF', nature, account, date, amount: -179,
+        bankReference: '634147807012', note: 'Second statement part payment' }
+    ], reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [],
+    receivables: {}, loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [],
+    bankDateOverrides: {}, bankReconciliationLinks: {}, bankStatements: {},
+    bankReconciliationDrafts: { [earlier.id]: earlier, [later.id]: later }, bankReconciliationApprovals: {},
+    openingBalances: { [account]: 781.61 }, openingBalancesByNature: { [nature]: { [account]: 781.61 } },
+    physicalBankOpeningBalances: { [account]: 781.61 }, auditLog: [], auditSeq: 0 });
+  write(state);
+
+  const earlierResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: earlier.id }, user: reviewer
+  });
+  assert.equal(earlierResponse.status, 200, JSON.stringify(earlierResponse.body));
+  const earlierView = earlierResponse.body.draft;
+  assert.equal(earlierView.summary.missing_in_bank || 0, 0,
+    'the later cutoff ledger payment belongs to its saved continuation');
+  assert.equal(earlierView.postedPeriodNet, -240.60);
+  assert.equal(earlierView.ledgerClosing, 541.01);
+  assert.equal(earlierView.bankClosing, 541.01);
+  assert.equal(earlierView.balanceDifference, 0);
+  assert.equal(earlierView.unresolved, 0);
+
+  const laterResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: later.id }, user: reviewer
+  });
+  assert.equal(laterResponse.status, 200, JSON.stringify(laterResponse.body));
+  const laterView = laterResponse.body.draft;
+  assert.equal(laterView.postedPeriodNet, -179);
+  assert.equal(laterView.ledgerClosing, 362.01);
+  assert.equal(laterView.bankClosing, 362.01);
+  assert.equal(laterView.balanceDifference, 0);
+  assert.equal(laterView.unresolved, 0);
+});
+
 test('8181 later same-day-only preview starts from the protected physical close instead of rebuilding ledger history', async () => {
   const nature = 'SANKI', account = 'IndusInd Bank 8181';
   const earlier = { ...draft('BRD-8181-DEC-8-EARLY', nature, account, '2026-12-08', '2026-12-08'),
