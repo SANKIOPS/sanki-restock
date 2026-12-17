@@ -12,7 +12,7 @@ function status(file,now=new Date()){
  }
  const lastSuccess=s.lastCompletedSync||s.lastSync;
  const stale=!Number.isFinite(Date.parse(lastSuccess))||now.getTime()-Date.parse(lastSuccess)>8*3600000||missingDays>0;
- return {configured:!!(process.env.GOKWIK_APP_ID&&process.env.GOKWIK_APP_SECRET),running:!!active,lastSync:s.lastSync||null,lastCompletedSync:s.lastCompletedSync||null,lastAttempt:s.lastAttempt||null,nextAttemptAt:s.nextAttemptAt||null,error:s.error||null,coveredThrough,expectedThrough,missingDays,stale,earliestDate:earliest||null,daysSynced:days.length,rows:Object.values(s.days||{}).reduce((n,r)=>n+r.length,0),backfillPending:!!s.backfillPending};
+ return {configured:!!(process.env.GOKWIK_APP_ID&&process.env.GOKWIK_APP_SECRET),running:!!active,automaticSyncEnabled:!!scheduler,lastSchedulerCheck:scheduler&&scheduler.lastCheck||null,lastSync:s.lastSync||null,lastCompletedSync:s.lastCompletedSync||null,lastAttempt:s.lastAttempt||null,nextAttemptAt:s.nextAttemptAt||null,error:s.error||null,coveredThrough,expectedThrough,missingDays,stale,earliestDate:earliest||null,daysSynced:days.length,rows:Object.values(s.days||{}).reduce((n,r)=>n+r.length,0),backfillPending:!!s.backfillPending};
 }
 function sync({file,orders,write,force=false,now=new Date(),maxDays=31,preferredDates=[],fetchDay=api.fetchDay,pause=ms=>new Promise(r=>setTimeout(r,ms))}){
  if(active)return active;
@@ -48,6 +48,7 @@ let scheduler=null;
 function startScheduler({run,log=console.log,onError=console.error,setTimeoutImpl=setTimeout,setIntervalImpl=setInterval,env=process.env}={}){
  if(scheduler)return scheduler;
  const tick=async()=>{
+  scheduler.lastCheck=new Date().toISOString();
   if(!env.GOKWIK_APP_ID||!env.GOKWIK_APP_SECRET)return;
   try{const result=await run();if(!result.skipped)log('[gokwik-api] Synced '+result.rows+' settlement records across '+result.days+' days');}
   catch(error){onError(error);}

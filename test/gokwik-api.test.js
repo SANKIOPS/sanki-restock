@@ -69,6 +69,8 @@ test('independent scheduler starts promptly, checks retries each minute and surv
  const timers=[],errors=[];let calls=0;
  auto.startScheduler({env:{GOKWIK_APP_ID:'id',GOKWIK_APP_SECRET:'secret'},run:async()=>{calls++;if(calls===1)throw Error('temporary outage');return {skipped:true};},onError:error=>errors.push(error.message),setTimeoutImpl:(fn,ms)=>{timers.push({fn,ms});return 1;},setIntervalImpl:(fn,ms)=>{timers.push({fn,ms});return 2;}});
  assert.deepEqual(timers.map(row=>row.ms),[30000,60000]);await timers[0].fn();await timers[1].fn();assert.equal(calls,2);assert.deepEqual(errors,['temporary outage']);
+ const file=path.join(os.tmpdir(),'gokwik-status-no-saved-evidence-'+process.pid+'.json');
+ assert.equal(auto.status(file).automaticSyncEnabled,true);assert.ok(auto.status(file).lastSchedulerCheck);
  auto.startScheduler({});assert.equal(timers.length,2);
  const server=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8');
  assert.match(server,/startGoKwikSync\(\);\s*if\(providerPollersEnabled\)/);
