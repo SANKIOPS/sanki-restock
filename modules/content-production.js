@@ -134,7 +134,7 @@ function createStore(options={}){
  const plans=require('./content-plans').attach({load,change,users,date,person});
  const poaActions=poa.attach({load,change,users,catalog,baseModels:Object.keys(MODEL_GENDERS),people:options.people||(options.userSummary?()=>[]:listContentPeople)});
  const decemberPlan=require('./content-december-plan').attach({load,change,canReview:manager,canPlan:require('./content-posting-calendar').canPlan});
- const postingCalendar=require('./content-posting-calendar').attach({load,change,date});
+ const postingCalendar=require('./content-posting-calendar').attach({load,change,date,today});
  const priorities=require('./content-priorities').attach({load,change});
  const scripts=require('./content-scripts').attach({load,change,catalog,users,today,roster:poaActions.roster});
  return {decemberPlan,postingCalendar,priorities,scripts,markUse,dailyOperations,dailyStories,plans,poa:poaActions,load,revision,save,publish,configure,saveFiles,addPersonName,manageContentType,configureModels,configureTeam,configureEditors,requestDeletion,decideDeletion,deletionRequests,rowHistory,view,plan,catalog,bookings,importSheet,archive};
@@ -162,6 +162,7 @@ function createRouter(store=createStore(),options={}){
  r.post(BASE+'/items/:id/review',run(req=>store.decemberPlan.review(req.body,req.user,req.params.id)));
  r.get(BASE+'/posting-calendar/requirements',run(req=>require('./content-calendar-requirements').requirements(store.load(),req.query)));
  r.get(BASE+'/posting-calendar',run(req=>store.postingCalendar.view(req.user,req.query.month)));
+ r.post(BASE+'/posting-calendar/posted',run(req=>store.postingCalendar.markPosted(req.body,req.user)));
  r.post(BASE+'/posting-calendar/weekly',run(req=>store.postingCalendar.saveWeekly(req.body,req.user)));
  r.post(BASE+'/posting-calendar/reset',run(req=>store.postingCalendar.reset(req.body,req.user)));
  r.post(BASE+'/posting-calendar/day',run(req=>store.postingCalendar.saveDay(req.body,req.user)));
