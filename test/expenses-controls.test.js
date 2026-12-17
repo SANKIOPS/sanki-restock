@@ -46,10 +46,10 @@ test('Umair ADV-00033 retains 10000 and groups its 2000 + 2000 + 6000 bank debit
   assert.deepEqual(applyUmairSep13GroupedAdvanceCorrection(expenses,salary),{expensesChanged:false,salaryChanged:false,complete:true});
 });
 
-test('bank reversal candidates require explicit bank evidence and one exact reference pair',()=>{
+test('bank reversal candidates accept explicit evidence or one exact 12-digit reference pair',()=>{
   const debit={date:'2098-06-01',reference:'123456789012',description:'UPI outgoing',debit:665,credit:0},credit={date:'2098-06-01',reference:'123456789012',description:'REVERSED : UPI outgoing',debit:0,credit:665,reversal:true};
   const pairs=bankReversalPairCandidates([debit,credit,{...debit,reference:'123456789099'}]);assert.equal(pairs.length,1);assert.deepEqual(pairs[0].bankRowIds,['bank-0','bank-1']);assert.equal(pairs[0].amount,665);
-  assert.equal(bankReversalPairCandidates([debit,{...credit,reversal:false,description:'Axis funding transfer'}]).length,0,'opposite amounts alone never imply a reversal');
+  const referenceOnly=bankReversalPairCandidates([debit,{...credit,reversal:false,description:'Returned UPI'}]);assert.equal(referenceOnly.length,1);assert.equal(referenceOnly[0].referenceOnly,true);assert.equal(bankReversalPairCandidates([{...debit,reference:'WEAK'}, {...credit,reference:'WEAK',reversal:false,description:'Returned UPI'}]).length,0,'a weak shared label is not bank-reference evidence');
   assert.equal(bankReversalPairCandidates([debit,{...credit,credit:664}]).length,0);assert.equal(bankReversalPairCandidates([debit,{...credit,reference:'OTHER'}]).length,0);assert.equal(bankReversalPairCandidates([debit,credit,{...debit}]).length,0,'ambiguous reference occurrences require review');
 });
 
@@ -123,6 +123,38 @@ test('single bank links reject reuse and preserve every legacy conflicting bank 
   stored.bankReconciliationDrafts[id].resolutions['bank-1']={action:'link_existing',appId,reason:'Legacy duplicate'};fs.writeFileSync(file,JSON.stringify(stored));const conflicted=invoke('POST','/api/expenses/bank-statements/reconcile',{role:'owner',body:{draftId:id,account}});assert.equal(conflicted.status,200);assert.equal(conflicted.body.rows.filter(x=>x.bank).length,2,'no bank row may be removed as a duplicate ledger counterpart');assert.ok(conflicted.body.reconciliationConflicts.some(x=>x.type==='duplicate_ledger_link'));assert.equal(conflicted.body.canFinalizeTransactions,false);assert.equal(conflicted.body.linkCandidates.some(x=>x.id===appId),false);
   assert.equal(invoke('POST','/api/expenses/bank-statements/finalize',{role:'owner',body:{draftId:id,deferClosingBalance:true}}).status,409,'conflicts cannot be bypassed by deferring the balance');
   assert.equal(invoke('POST','/api/expenses/bank-statements/resolve-balance',{role:'owner',body:{draftId:id,amount:1335,reason:'Cannot hide duplicate payment'}}).status,409,'an opening adjustment cannot hide conflicting bank decisions');
+  if(baseline)fs.writeFileSync(file,baseline);else fs.rmSync(file,{force:true});
+});
+
+test('exact bank reference and amount safely offer one reviewed reversal pair without narration markers',()=>{
+  const file=path.join(tempDir,'expenses.json'),baseline=fs.existsSync(file)?fs.readFileSync(file):null,stored=baseline?JSON.parse(baseline):{},account='Axis Bank 3448',id='BRD-REFERENCE-REVERSAL',date='2098-06-06',reference='635022625417';
+  Object.assign(stored,{expenses:{},transfers:[],receipts:[],adjustments:[],reconciliationExpenses:[],vendorAdvances:[],loanRepayments:[],bankTruthMovements:[],bankStatements:{},bankDateOverrides:{},bankReconciliationLinks:{},bankReconciliationApprovals:{},openingBalances:{[account]:500}});
+  stored.bankReconciliationDrafts={[id]:{id,account,nature:'SANKI',transactions:[{date,description:'UPI/ZOMATO LTD/Pay via bank',reference,debit:50,credit:0,balance:450},{date,description:'UPI/RENDZOMATO/return from merchant',reference,debit:0,credit:50,balance:500}],summary:{from:date,to:date,openingBalance:500,closingBalance:500,totalDebits:50,totalCredits:50,validated:true},resolutions:{},matchingPolicy:'balanced_date_amount_v5',createdBy:'prashant',createdAt:new Date().toISOString(),expiresAt:'2099-01-01T00:00:00.000Z'}};
+  fs.writeFileSync(file,JSON.stringify(stored));
+  const view=invoke('POST','/api/expenses/bank-statements/reconcile',{role:'owner',body:{draftId:id,account}});assert.equal(view.status,200,JSON.stringify(view.body));
+  const pairRows=view.body.rows.filter(row=>row.bank&&row.reversalPairCandidate);assert.equal(pairRows.length,2);assert.equal(pairRows[0].reversalPairCandidate.reference,reference);assert.equal(pairRows[0].reversalPairCandidate.amount,50);assert.equal(pairRows[0].reversalPairCandidate.referenceOnly,true);assert.ok(pairRows.every(row=>row.reversalReviewRequired));
+  const before=JSON.parse(fs.readFileSync(file)),counts=key=>Array.isArray(before[key])?before[key].length:Object.keys(before[key]||{}).length;
+  const blocked=invoke('POST','/api/expenses/bank-statements/create-expense',{role:'owner',body:{draftId:id,rowId:'bank-0',ledger:'Food & Drinks Expense',vendor:'Zomato',particulars:'Must review exact reversal pair',billPhoto:'/proof.jpg',remark:'Attempted separate expense'}});assert.equal(blocked.status,409);
+  const paired=invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId:id,rowId:'bank-0',action:'bank_reversal_pair',bankRowIds:['bank-0','bank-1'],reason:'Exact reference and amount confirm returned failed payment'}});assert.equal(paired.status,200,JSON.stringify(paired.body));assert.equal(paired.body.rows.filter(row=>row.resolution&&row.resolution.action==='bank_reversal_pair').length,2);assert.equal(paired.body.balanceDifference,0);
+  const after=JSON.parse(fs.readFileSync(file));for(const key of ['expenses','receipts','transfers','adjustments'])assert.equal(Array.isArray(after[key])?after[key].length:Object.keys(after[key]||{}).length,counts(key),key+' must not gain a posting');assert.ok(after.auditLog.some(row=>row.action==='BANK_REVERSAL_PAIR_CONFIRMED'));
+  if(baseline)fs.writeFileSync(file,baseline);else fs.rmSync(file,{force:true});
+});
+
+test('automatic reference pairing fails closed for weak, delayed, mismatched or ambiguous evidence',()=>{
+  const file=path.join(tempDir,'expenses.json'),baseline=fs.existsSync(file)?fs.readFileSync(file):null,base=baseline?JSON.parse(baseline):{},account='Axis Bank 3448',date='2098-06-06',ref='635022625417';
+  const cases=[
+    {name:'weak reference',rows:[{date,reference:'ZOMATO',debit:50,credit:0,balance:450},{date,reference:'ZOMATO',debit:0,credit:50,balance:500}]},
+    {name:'delayed credit',rows:[{date,reference:ref,debit:50,credit:0,balance:450},{date:'2098-06-08',reference:ref,debit:0,credit:50,balance:500}]},
+    {name:'amount mismatch',rows:[{date,reference:ref,debit:50,credit:0,balance:450},{date,reference:ref,debit:0,credit:49,balance:499}]},
+    {name:'ambiguous debit',rows:[{date,reference:ref,debit:50,credit:0,balance:450},{date,reference:ref,debit:50,credit:0,balance:400},{date,reference:ref,debit:0,credit:50,balance:450}]}
+  ];
+  cases.forEach((entry,index)=>{
+    const stored=JSON.parse(JSON.stringify(base)),id='BRD-REFERENCE-REJECT-'+index,opening=500,closing=entry.rows.at(-1).balance;
+    entry.rows.forEach(row=>{row.description='Unmarked bank transaction';});
+    Object.assign(stored,{expenses:{},transfers:[],receipts:[],adjustments:[],reconciliationExpenses:[],vendorAdvances:[],loanRepayments:[],bankTruthMovements:[],bankStatements:{},bankDateOverrides:{},bankReconciliationLinks:{},bankReconciliationApprovals:{},openingBalances:{[account]:opening}});
+    stored.bankReconciliationDrafts={[id]:{id,account,nature:'SANKI',transactions:entry.rows,summary:{from:entry.rows[0].date,to:entry.rows.at(-1).date,openingBalance:opening,closingBalance:closing,totalDebits:entry.rows.reduce((sum,row)=>sum+row.debit,0),totalCredits:entry.rows.reduce((sum,row)=>sum+row.credit,0),validated:true},resolutions:{},matchingPolicy:'balanced_date_amount_v5',createdBy:'prashant',createdAt:new Date().toISOString(),expiresAt:'2099-01-01T00:00:00.000Z'}};
+    fs.writeFileSync(file,JSON.stringify(stored));const view=invoke('POST','/api/expenses/bank-statements/reconcile',{role:'owner',body:{draftId:id,account}});assert.equal(view.status,200,entry.name+': '+JSON.stringify(view.body));assert.equal(view.body.rows.some(row=>row.reversalPairCandidate),false,entry.name);
+  });
   if(baseline)fs.writeFileSync(file,baseline);else fs.rmSync(file,{force:true});
 });
 
