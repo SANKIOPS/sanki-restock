@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const read=name=>fs.readFileSync(path.join(__dirname,'..','public',name),'utf8');
 test('inventory is presented as one searchable control centre',()=>{
-  const html=read('inventory.html'),js=read('inventory-enhancements.js'),css=read('inventory-control-centre.css');
+  const html=read('inventory.html'),js=read('inventory-enhancements.js'),css=read('inventory-control-centre.css'),costCss=read('inventory-cost-attention.css');
   assert.match(html,/<h1>Inventory<\/h1>/);
   assert.match(html,/Product, SKU, colour, size, rack, quantity or amount/);
   assert.match(html,/id="filteredSummary"/);
@@ -15,4 +15,13 @@ test('inventory is presented as one searchable control centre',()=>{
   assert.match(js,/Potential sales/);
   assert.match(js,/Margin on costed SKUs/);
   assert.match(js,/Low stock/);
+  assert.match(js,/Article group/);
+  assert.match(js,/Uppers','Bottoms','Sets & dresses','Other/);
+  assert.match(js,/Select all.*shown/);
+  assert.match(js,/Apply to selected/);
+  assert.match(js,/Apply to all.*shown SKUs/);
+  assert.match(js,/class="article-cost"/);
+  assert.match(js,/openZoom\(d\.images/);
+  assert.match(costCss,/\.missing-cost-row\{[^}]*min-height:58px/);
+  assert.match(costCss,/\.attention-image\{[^}]*cursor:zoom-in/);
 });
