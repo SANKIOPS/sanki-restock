@@ -81,3 +81,9 @@ test('proof-backed historical rent month overrides a conflicting later source st
  s.rentals.historicalRentRegister=[{id:'HIST-OCT-ONLY',tenancyId:'T',tenant:'Only Supplements',floor:'2nd',month:'2026-10',baseRent:81000,actualReceived:81000,receivedDate:'2026-10-12'}];
  assert.equal(h.call(assignment).status,200);const saved=h.get();assert.equal(saved.rentals.invoices[0].baseRent,81000);assert.equal(saved.rentals.allocations[0].amount,6480);assert.equal(saved.rentals.allocations[0].receiptId,'R');
 });
+
+test('assigning arbitrary combined receipt to a tenant ledger refreshes outstanding without changing bank books',()=>{
+ const h=harness(),before=structuredClone(h.get());const payload={action:'manage_receipt',receiptId:'R',revision:0,reason:'Part rent and security allocated from existing receipt',parts:[{kind:'advance',tenancyId:'T',amount:130000},{kind:'security',tenancyId:'T',amount:28000}]};
+ assert.equal(h.call(structuredClone(payload)).status,200);const s=h.get();assert.deepEqual(s.receipts,before.receipts);assert.deepEqual(s.expenses,before.expenses);assert.deepEqual(s.bankReconciliations,before.bankReconciliations);
+ const report=require('../modules/samast-tenant-report').build(s,{from:'2026-09-01',to:'2026-10-31',today:'2026-12-10'}),p=report.parties.find(p=>p.tenant==='Tenant');assert.equal(p.outstandingBalance,86000);assert.equal(p.ledgerReceipts,130000);assert.equal(p.months.find(m=>m.month==='2026-09').ledgerStatus,'Complete');assert.equal(p.months.find(m=>m.month==='2026-10').ledgerStatus,'Partial');assert.equal(h.call({...structuredClone(payload),revision:1}).result.unchanged,true);
+});

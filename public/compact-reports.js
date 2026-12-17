@@ -114,6 +114,7 @@ $('detailRows').replaceChildren(note,control.bar,status,body);draw();};
 }
 const samastLabels={baseDue:'Agreed base rent',desiredNet:'Rent to collect',received:'Bank rent received',rentDifference:'Rent pending',baseRent:'Rent income received',expense:'Samast expenses paid',salary:'Salaries',profit:'Profit before income tax',netIncomeFivePercent:'5% of net income',gstExpected:'GST on agreed base rent',gst:'Calculated GST in actual receipts',gstPending:'GST payable',tdsExpected:'TDS on agreed base rent',tds:'Calculated TDS withheld',tdsVerified:'TDS submitted / verified',tdsPending:'TDS pending verification',gstPaid:'GST paid to government',incomeTaxPaid:'Actual income tax paid'};
 function samastDetails(month,key){
+ if(key==='monthlyProfit'){const d=report.samastProfit;samastLabels.monthlyProfit='Profit before income tax';d.entries=d.entries.map(e=>({...e,monthlyProfit:e.profitKind==='rent_due'?e.baseDue:-(Number(e.expense)||0)-(Number(e.salary)||0)}));}
  detailGeneration++;const all=report.samastProfit.entries.filter(r=>(!month||r.date.startsWith(month))&&(key==='profit'?r.profitKind!=='tax'&&(r.profit!==0||r.profitKind==='rent_unassigned'):r[key]||(['baseRent','gst','tds'].includes(key)&&r.profitKind==='rent_unassigned')));let query='';
  const show=()=>{detailGeneration++;
 $('detailTitle').textContent=(month?monthLabel(month):'Selected period')+' · '+samastLabels[key];const body=document.createElement('div'),status=text('p','','muted');
@@ -187,10 +188,11 @@ function renderSamast(){
  const data=report.samastProfit;$('tab-samast').hidden=!data;
  if(!data){if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');return;}
  $('samastPeriod').textContent=customReportDates?report.from+' to '+report.to:report.from.slice(0,7)===report.to.slice(0,7)?monthLabel(report.from.slice(0,7))+' · up to '+dayLabel(report.to):monthLabel(report.from.slice(0,7))+' to '+monthLabel(report.to.slice(0,7));
- const show=key=>drill(data.totals[key]==null?'Check unassigned receipts':money(data.totals[key]),()=>key==='baseRent'?window.SamastTenantLedgers.openIncome():samastDetails('',key));
- table($('samastSummary'),['Particulars','Amount'],[['Rent income received',show('baseRent')],['Expenses paid',show('expense')],['Salaries',show('salary')],['Profit before income tax',show('profit')]],{search:false});
- $('samastBasis').textContent='Rent income is base rent: GST and TDS are separate. Net rent = base rent + GST − TDS. Bank receipt dates determine this summary.';
- $('samastSalaryNote').textContent=data.entries.some(row=>row.salaryEstimated)?'Live payroll includes an estimate where attendance is unavailable. Click Salaries for its calculation.':'Profit uses base rent received and expenses paid within these dates, less live payroll salary for these dates.';
+ const figures={...data.totals,...data.monthlyCharges};const show=key=>drill(figures[key]==null?'Check unassigned receipts':money(figures[key]),()=>figures[key]==null?window.SamastTenantLedgers.openAssignments():key==='baseRent'?window.SamastTenantLedgers.openIncome():samastDetails('',key==='profit'?'monthlyProfit':key));
+ table($('samastSummary'),['Particulars','Amount'],[['Rent income · monthly charges',show('baseRent')],['Expenses paid',show('expense')],['Salaries',show('salary')],['Profit before income tax',show('profit')]],{search:false});
+ $('samastSummary').append(drill('Assign / review existing receipts →',()=>window.SamastTenantLedgers.openAssignments()));
+ $('samastBasis').textContent='Rent income is base rent: GST and TDS are separate. Net rent = base rent + GST − TDS. Rent income uses registered charges for the selected months. Actual receipts and outstanding balances appear in each tenant ledger.';
+ $('samastSalaryNote').textContent=data.entries.some(row=>row.salaryEstimated)?'Live payroll includes an estimate where attendance is unavailable. Click Salaries for its calculation.':'Profit uses monthly base rent charges, less expenses paid and live payroll salary for the selected dates.';
  window.SamastTenantLedgers.mount(report,{refresh:load});
 }
 
@@ -367,7 +369,8 @@ $('costReviewNotice').hidden=true;
 $('operatingCategorySection').hidden=true;
 $('tab-samast').hidden=true;
 $('samastMonths')?.replaceChildren();
-$('samastBasis').textContent='';if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');
+$('samastSummary').append(drill('Assign / review existing receipts →',()=>window.SamastTenantLedgers.openAssignments()));
+ $('samastBasis').textContent='';if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');
 $('unitSummary').hidden=true;
 $('unitBasis').hidden=true;for(const id of ['cards','income','expenses','accounts','transfers','obligations','paidFrom','warnings','otherMovements','incomeMatches','expensesMatches'])$(id).replaceChildren();
 $('incomeSearchCount').textContent='';
