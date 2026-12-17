@@ -37,3 +37,14 @@ test('combined rent/security receipt credits only its non-security portion and s
 });
 test('explicit receipt month remains authoritative while unallocated tenant credit covers oldest dues',()=>{const s=fixture();s.receipts=[{id:'OCT',date:'2026-10-04',amount:108000,tenancyId:'T',nature:'SAMAST',receiptType:'rental_income'}];s.rentals.invoices=[{id:'I',month:'2026-10',tenancyId:'T',baseRent:100000,bankDue:108000}];s.rentals.allocations=[{id:'A',kind:'receipt',receiptId:'OCT',tenancyId:'T',invoiceId:'I',date:'2026-10-04',amount:108000}];const p=build(s).parties[0];assert.equal(p.months.find(m=>m.month==='2026-09').ledgerStatus,'Unpaid');assert.equal(p.months.find(m=>m.month==='2026-10').ledgerStatus,'Complete');assert.equal(p.outstandingBalance,108000);});
 test('another tenant historical receipt on the same floor cannot hide a reviewed monthly lease',()=>{const s=fixture();s.rentals.tenancies[0].floor='2nd Floor';s.rentals.leaseMonths=[{tenancyId:'T',month:'2026-10',status:'leased',baseRent:100000}];s.rentals.historicalRentRegister=[{id:'HIST-OTHER',tenancyId:'historical-other',tenant:'Different tenant',floor:'2nd',month:'2026-10',baseRent:81000,cgst:7290,sgst:7290,totalGst:14580,grossAmount:95580,tds:8100,netRent:87480,gstin:'REFERENCE',chargeDate:'2026-10-01',actualReceived:0,receivedDate:'2026-10-12'}];const p=build(s,'2026-10-01','2026-10-31').parties.find(p=>p.tenant==='Example tenant');assert.equal(p.chargedBase,100000);assert.equal(p.expectedNet,108000);});
+
+test('historical agreed rent is independent of cash and Owner floor corrections preserve source records',()=>{
+ const s=fixture();s.rentals.tenancies=[];s.rentals.historicalRentRegister=require('../modules/samast-historical-rent-register').seedRows().map(r=>({...r,...(r.id==='HIST-RENT-2026-08-FRAGANOTE-1'?{floor:'1st'}:r.id==='HIST-RENT-2026-08-LUJ-O-FAB-2'?{floor:'2nd'}:{})}));const original=structuredClone(s);
+ const r=build(s,'2026-08-01','2026-08-31');
+ const f=r.parties.find(p=>p.id==='fraganote').months[0].entries.find(e=>e.id==='HIST-RENT-2026-08-FRAGANOTE-1');
+ assert.deepEqual([f.floor,f.agreedBaseRent,f.agreedGst,f.agreedTds,f.agreedNetRent,f.bankReceived,f.agreedBalance],['Upper Ground',105000,18900,10500,113400,99792,13608]);
+ const l=r.parties.find(p=>p.id==='lujofab').months[0].entries.find(e=>e.id==='HIST-RENT-2026-08-LUJ-O-FAB-2');
+ assert.deepEqual([l.floor,l.agreedBaseRent,l.agreedGst,l.agreedTds,l.agreedNetRent,l.bankReceived,l.agreedBalance],['1st',93712,16868.16,9371.2,101208.96,96390,4818.96]);assert.deepEqual(s,original);
+ s.rentals.historicalRentRegister.find(r=>r.id==='HIST-RENT-2026-08-FRAGANOTE-1').actualReceived=50000;
+ const changed=build(s,'2026-08-01','2026-08-31').parties.find(p=>p.id==='fraganote').months[0].entries.find(e=>e.id===f.id);assert.equal(changed.agreedBaseRent,105000);assert.equal(changed.bankReceived,50000);assert.equal(changed.agreedBalance,63400);
+});

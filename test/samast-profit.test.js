@@ -102,7 +102,7 @@ test('proof-backed August rent register reproduces every supplied amount without
  assert.deepEqual([m.baseRent,m.gst,m.tds,m.profit],[414740,74653.2,41474,414740]);
  assert.equal(m.rentDifference,18426.96);assert.equal(r.floorMonths.length,5);assert.equal(r.entries.filter(row=>row.profitKind==='rent_due').length,5);assert.equal(r.entries.filter(row=>row.profitKind==='rent').length,5);
  assert.deepEqual(r.floorMonths.map(row=>[row.tenant,row.floor,row.gstin,row.historicalRegister]),[
-  ['Fraganote','3rd','07AAGCF1460N1ZG',true],['Fraganote','1st','07AAGCF1460N1ZG',true],['Luj O Fab','2nd','07AALFL8526H1ZZ',true],['Luj O Fab','Basement','07AALFL8526H1ZZ',true],['AMTY','4th','07BCGPN2816N1ZA',true]
+  ['Fraganote','3rd','07AAGCF1460N1ZG',true],['Fraganote','Upper Ground','07AAGCF1460N1ZG',true],['Luj O Fab','1st','07AALFL8526H1ZZ',true],['Luj O Fab','Basement','07AALFL8526H1ZZ',true],['AMTY','4th','07BCGPN2816N1ZA',true]
  ]);
  assert.equal(JSON.stringify(s.rentals.tenancies),beforeTenancies);
  assert.equal(report.totals.income,461527.2);assert.equal(report.transactions.filter(row=>row.kind==='income').length,5);
