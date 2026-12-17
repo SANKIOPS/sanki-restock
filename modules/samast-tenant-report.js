@@ -56,7 +56,7 @@ function build(store,{from,to,scope='selected',today}){
   const remainingByMonth=new Map();for(const [m,due]of [...monthCharges].sort(([a],[b])=>a.localeCompare(b))){const remaining=Math.max(0,money(due-(allocated.get(m)||0))),covered=Math.min(remaining,available);available=money(available-covered);remainingByMonth.set(m,money(remaining-covered));}for(const m of p.months){m.ledgerDue=remainingByMonth.get(m.month)||0;m.ledgerStatus=m.expectedNet===0?'No charge':m.ledgerDue<=.01?'Complete':m.ledgerDue<m.expectedNet?'Partial':'Unpaid';}
   p.chargedBase=money(p.months.filter(m=>relevantMonth(m.month)).reduce((n,m)=>n+m.expectedBase,0));p.chargedGst=money(p.months.filter(m=>relevantMonth(m.month)).reduce((n,m)=>n+m.expectedGst,0));p.chargedTds=money(p.months.filter(m=>relevantMonth(m.month)).reduce((n,m)=>n+m.expectedTds,0));
  }
- for(const p of parties.values())if(!selected.includes(p)&&p.ledger?.length)selected.push(p);
+ for(const p of parties.values())if(!selected.includes(p)&&p.ledger?.length&&(p.outstandingBalance||p.ledgerReceipts))selected.push(p);
  const unassignedReceipts=catalog.filter(r=>r.unassigned>0||r.advance>0||!r.tenancyId&&r.rent===0&&r.security===0);
  const totals=Object.fromEntries(['baseRent','gstReceived','gstPaid','gstLateFee','gstInterest','tdsAmount','netRent','bankReceived','excessReceipt'].map(key=>[key,money(selected.reduce((n,p)=>n+p[key],0))]));
  totals.gstLateFee=money(gstExpenses.filter(x=>x.kind==='late_fee').reduce((n,x)=>n+x.amount,0));totals.gstInterest=money(gstExpenses.filter(x=>x.kind==='interest').reduce((n,x)=>n+x.amount,0));
