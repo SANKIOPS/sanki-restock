@@ -9,7 +9,7 @@
  function contentDate(i,basis='latest'){return basis==='shoot'?i.shootDate||'':basis==='edited'?i.editedDate||i.source?.editedDate||'':basis==='poa'?i.poaDate||'':i.editedDate||i.source?.editedDate||i.shootDate||'';}
  const personName=v=>String(v||'').trim().toLowerCase().replace(/(^|[\s’'-])\p{L}/gu,c=>c.toUpperCase());
  const modelKey=v=>personName(v).toLowerCase();
- const videoGroupMatches=(i,group='current')=>group==='old'?Number(i.entryNumber)<321:Number(i.entryNumber)>=321;
+ const videoGroupMatches=(i,group='current')=>{const current=Number(i.entryNumber)>=321||[316,318].includes(Number(i.entryNumber));return group==='old'?!current:current;};
  function modelsOf(i){return [...new Set((Array.isArray(i?.models)?i.models:String(i?.model||'').split(/[,|]/)).map(personName).filter(Boolean))];}
  function modelList(items,genders={}){const names=new Map();for(const i of items){if(i.archived)continue;for(const label of modelsOf(i)){const key=modelKey(label);if(!key||key==='all')continue;const row=names.get(key)||{key,name:label,count:0,gender:genders[key]||''};if(isShot(i)&&isVideo(i)&&!['Delivery Videos','My Journey'].includes(i.source?.tab))row.count++;names.set(key,row);}}return [...names.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));}
 
