@@ -348,6 +348,66 @@ test('8181 earliest same-day cutoff does not claim ledger rows owned by its save
   assert.equal(laterView.unresolved, 0);
 });
 
+test('8181 sibling statement tails sharing a finalized cutoff keep ledger rows in their exact preview', async () => {
+  const nature = 'SANKI', account = 'IndusInd Bank 8181', rootId = 'BRD-8181-FINALIZED-ROOT';
+  const middle = { ...draft('BRD-8181-DEC-7-8-MIDDLE', nature, account, '2026-12-07', '2026-12-08'),
+    createdAt: '2026-12-08T08:00:00.000Z', queuedAfterApprovalDraftIds: [rootId], transactions: [
+      { date: '2026-12-08', description: 'Middle cutoff receipt', reference: '8181-MIDDLE-100',
+        debit: 0, credit: 100, balance: 641.01 }
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-07', to: '2026-12-08',
+      openingBalance: 541.01, closingBalance: 641.01, totalDebits: 0, totalCredits: 100,
+      validated: true } };
+  const later = { ...draft('BRD-8181-DEC-8-LATER', nature, account, '2026-12-08', '2026-12-08'),
+    createdAt: '2026-12-08T18:00:00.000Z', queuedAfterApprovalDraftIds: [rootId], transactions: [
+      { date: '2026-12-08', description: 'Aggarwal Supermart Pvt. Ltd.', reference: '8181-LATER-70-A',
+        debit: 70, credit: 0, balance: 571.01 },
+      { date: '2026-12-08', description: 'Porter', reference: '8181-LATER-70-B',
+        debit: 70, credit: 0, balance: 501.01 }
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08',
+      openingBalance: 641.01, closingBalance: 501.01, totalDebits: 140, totalCredits: 0,
+      validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [
+      { id: 'ADJ-8181-MIDDLE-100', nature, account, date: '2026-12-08', amount: 100,
+        bankReference: '8181-MIDDLE-100', note: 'Middle cutoff receipt' },
+      { id: 'ADJ-8181-LATER-70-A', nature, account, date: '2026-12-08', amount: -70,
+        bankReference: '8181-LATER-70-A', note: 'Aggarwal Supermart Pvt. Ltd.' },
+      { id: 'ADJ-8181-LATER-70-B', nature, account, date: '2026-12-08', amount: -70,
+        bankReference: '8181-LATER-70-B', note: 'Porter' }
+    ], reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [],
+    receivables: {}, loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [],
+    bankDateOverrides: {}, bankReconciliationLinks: {},
+    bankStatements: { [account]: finalizedBook('2026-12-07', 541.01) },
+    bankReconciliationDrafts: { [middle.id]: middle, [later.id]: later }, bankReconciliationApprovals: {},
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0 });
+  write(state);
+
+  const middleResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: middle.id }, user: reviewer
+  });
+  assert.equal(middleResponse.status, 200, JSON.stringify(middleResponse.body));
+  const middleView = middleResponse.body.draft;
+  assert.equal(middleView.summary.missing_in_bank || 0, 0,
+    'the two ₹70 payments belong only to the later sibling cutoff');
+  assert.equal(middleView.postedPeriodNet, 100);
+  assert.equal(middleView.ledgerClosing, 641.01);
+  assert.equal(middleView.bankClosing, 641.01);
+  assert.equal(middleView.balanceDifference, 0);
+  assert.equal(middleView.unresolved, 0);
+
+  const laterResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: later.id }, user: reviewer
+  });
+  assert.equal(laterResponse.status, 200, JSON.stringify(laterResponse.body));
+  const laterView = laterResponse.body.draft;
+  assert.equal(laterView.summary.missing_in_bank || 0, 0);
+  assert.equal(laterView.postedPeriodNet, -140);
+  assert.equal(laterView.ledgerClosing, 501.01);
+  assert.equal(laterView.bankClosing, 501.01);
+  assert.equal(laterView.balanceDifference, 0);
+  assert.equal(laterView.unresolved, 0);
+});
+
 test('8181 later same-day-only preview starts from the protected physical close instead of rebuilding ledger history', async () => {
   const nature = 'SANKI', account = 'IndusInd Bank 8181';
   const earlier = { ...draft('BRD-8181-DEC-8-EARLY', nature, account, '2026-12-08', '2026-12-08'),

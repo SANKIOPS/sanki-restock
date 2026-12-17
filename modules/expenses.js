@@ -6268,7 +6268,14 @@ function resolutionLinkedAppIds(resolution){
   return ['accept_match','link_existing','opening_vendor_payable_split','split_allocation','link_multiple_bank_entries','create_transfer','create_receipt','create_expense','create_loan_repayment'].includes(resolution.action)&&resolution.appId?[resolution.appId]:[];
 }
 function otherDraftClaimedAppIds(s,draft,movements){
-  const ids=new Set(),queued=new Set(draft.queuedAfterApprovalDraftIds||[]),addMovement=movement=>{if(!movement)return;ids.add(movement.id);(movement.sourceIds||[]).forEach(sourceId=>ids.add(sourceId));};Object.values(s.bankReconciliationDrafts||{}).filter(x=>x.id!==draft.id&&x.account===draft.account&&(isSharedBankReconciliationAccount(draft.account)||normalizedNature(x.nature)===normalizedNature(draft.nature))).forEach(other=>{
+  const ids=new Set(),queued=new Set(draft.queuedAfterApprovalDraftIds||[]),sameAccountDrafts=Object.values(s.bankReconciliationDrafts||{}).filter(x=>x.account===draft.account&&(isSharedBankReconciliationAccount(draft.account)||normalizedNature(x.nature)===normalizedNature(draft.nature))),continuationTokens=new Set([draft.id,...queued]),relatedDraftIds=new Set([draft.id]);
+  // Several saved statement tails can all point at the same protected cutoff
+  // without pointing at one another.  Once that cutoff is finalized and
+  // removed, the remaining tails are still one continuation family.  Expand
+  // the family through shared queue tokens so each physical bank row owns its
+  // exact ledger counterpart across every sibling cutoff.
+  let expanded=true;while(expanded){expanded=false;sameAccountDrafts.forEach(candidate=>{if(relatedDraftIds.has(candidate.id))return;const tokens=[candidate.id].concat(candidate.queuedAfterApprovalDraftIds||[]);if(!tokens.some(token=>continuationTokens.has(token)))return;relatedDraftIds.add(candidate.id);tokens.forEach(token=>continuationTokens.add(token));expanded=true;});}
+  const addMovement=movement=>{if(!movement)return;ids.add(movement.id);(movement.sourceIds||[]).forEach(sourceId=>ids.add(sourceId));};sameAccountDrafts.filter(x=>x.id!==draft.id).forEach(other=>{
     Object.values(other.resolutions||{}).forEach(r=>resolutionLinkedAppIds(r).forEach(id=>{ids.add(id);addMovement((movements||[]).find(x=>x.id===id||(x.sourceIds||[]).includes(id)));}));
     // A next-period workspace can start on the same cutoff date because the
     // bank later exposed additional rows.  Ledger counterparts of rows owned
@@ -6278,8 +6285,13 @@ function otherDraftClaimedAppIds(s,draft,movements){
     // names the earlier protected draft.  Apply it in both views.  Otherwise
     // the earlier cutoff incorrectly reports the later same-day bank rows as
     // "missing in bank" and includes their ledger net in its closing balance.
-    const relatedContinuation=queued.has(other.id)||(other.queuedAfterApprovalDraftIds||[]).includes(draft.id);
-    if(!relatedContinuation)return;const used=new Set(),bankKeys=new Map(),keyFor=value=>[String(value&&value.date||''),num(value&&value.debit)>0?'debit':'credit',roundMoney(num(value&&value.debit)+num(value&&value.credit)).toFixed(2)].join('|');(other.transactions||[]).forEach(bank=>bankKeys.set(keyFor(bank),(bankKeys.get(keyFor(bank))||0)+1));(other.transactions||[]).forEach(bank=>{const candidates=(movements||[]).map((movement,index)=>({movement,index})).filter(item=>!used.has(item.index)&&String(item.movement&&item.movement.date||'')===String(bank&&bank.date||'')&&(num(item.movement&&item.movement.debit)>0)===(num(bank&&bank.debit)>0)&&(num(item.movement&&item.movement.credit)>0)===(num(bank&&bank.credit)>0)&&Math.abs(num(item.movement&&item.movement.debit)+num(item.movement&&item.movement.credit)-num(bank&&bank.debit)-num(bank&&bank.credit))<=.01),identified=candidates.filter(item=>reconciliationIdentityMatches(bank,item.movement)),chosen=identified.length===1?identified[0]:identified.length===0&&candidates.length===1&&bankKeys.get(keyFor(bank))===1?candidates[0]:null;if(!chosen)return;used.add(chosen.index);addMovement(chosen.movement);});
+    const relatedContinuation=relatedDraftIds.has(other.id);
+    if(!relatedContinuation)return;
+    const blockedBank=new Set(),blockedApp=new Set();
+    Object.entries(other.resolutions||{}).forEach(([rowId,resolution])=>{const match=String(rowId).match(/^bank-(\d+)$/);if(match)blockedBank.add(Number(match[1]));resolutionLinkedAppIds(resolution).forEach(id=>{const index=(movements||[]).findIndex(movement=>movement.id===id||(movement.sourceIds||[]).includes(id));if(index>=0)blockedApp.add(index);});});
+    Object.keys(other.matchingExclusions||{}).forEach(rowId=>{const match=String(rowId).match(/^bank-(\d+)$/);if(match)blockedBank.add(Number(match[1]));});
+    const plan=reconciliationMatchPlan(other.transactions||[],movements||[],blockedBank,blockedApp,other.matchingPolicy,other.account);
+    plan.forEach(candidate=>{if(candidate.axisTransferCharge||candidate.exactAmount&&!candidate.requiresConfirmation)addMovement((movements||[])[candidate.ai]);});
   });return ids;
 }
 function reconciliationDecisionConflicts(draft,movements){
