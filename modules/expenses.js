@@ -6327,6 +6327,33 @@ function bankReversalPairCandidates(transactions){
   });
   return pairs;
 }
+function bankReversalCreatedExpensePlan(s,draft,pair){
+  const rowIds=new Set(pair&&pair.bankRowIds||[]),active=Object.values(s.expenses||{}).filter(expense=>{
+    const source=expense&&expense.reconciliationSource;
+    return source&&source.draftId===draft.id&&rowIds.has(source.rowId)&&!expense.accountingExcluded;
+  });
+  if(!active.length)return{expenses:[],blocking:[]};
+  const foreignClaims=new Set();
+  Object.values(s.bankReconciliationDrafts||{}).filter(other=>other.id!==draft.id).forEach(other=>Object.values(other.resolutions||{}).forEach(resolution=>resolutionLinkedAppIds(resolution).forEach(id=>foreignClaims.add(id))));
+  Object.values(s.bankStatements||{}).forEach(book=>(book.imports||[]).forEach(record=>[].concat(record.reconciliationRows||[],record.carriedReconciliationRows||[]).forEach(row=>(row.linkedRecordIds||[]).forEach(id=>foreignClaims.add(id)))));
+  const expenses=[],blocking=[];
+  active.forEach(expense=>{
+    const source=expense.reconciliationSource||{},payments=(expense.payments||[]).filter(payment=>!payment.accountingExcluded),payment=payments[0],appId=payment&&expense.id+'/'+payment.id,activeReimbursements=(expense.reimbursementPayments||[]).filter(payment=>!payment.accountingExcluded),activeAdvances=(expense.vendorAdvanceApplications||[]).filter(application=>!application.accountingExcluded&&num(application.amount)>0),sameDraftPayment=payment&&payment.bankReconciliationDraft===draft.id&&payment.bankReconciliationRow===source.rowId,exactAmount=payment&&Math.abs(num(payment.amount)-num(pair.amount))<.005&&Math.abs(num(expense.amount)-num(pair.amount))<.005,exactAccount=payment&&canonicalAccountName(payment.account||expense.account)===canonicalAccountName(draft.account),linkedElsewhere=appId&&(foreignClaims.has(appId)||((s.bankDateOverrides||{})[appId]&&String(s.bankDateOverrides[appId].reconciliationDraft||'')!==String(draft.id))||((s.bankReconciliationLinks||{})[appId]&&String(s.bankReconciliationLinks[appId].reconciliationDraft||'')!==String(draft.id))),dependent=activeReimbursements.length||activeAdvances.length||num(expense.reimbursementAmount)>0||expenseRefunds.hasSource(s,expense.id)||expense.salaryAdvanceId||expense.creditCardId||expense.creditCardStatementId||payment&&(payment.batchPaymentId||payment.creditCardId||payment.personalFunds||payment.provisional);
+    if(source.rowId!==pair.debitRowId||payments.length!==1||!sameDraftPayment||!exactAmount||!exactAccount||linkedElsewhere||dependent){blocking.push({expenseId:expense.id,rowId:source.rowId});return;}
+    expenses.push({expense,payment,appId,rowId:source.rowId});
+  });
+  if(expenses.length!==active.length||expenses.length>1)blocking.push({reason:'ambiguous_or_dependent_expense'});
+  return{expenses,blocking};
+}
+function voidBankReversalCreatedExpense(s,draft,pair,item,reason,by,at,groupId){
+  const expense=item.expense,payment=item.payment,before=JSON.parse(JSON.stringify(expense)),stamp={reason,by,at,draftId:draft.id,bankRowIds:pair.bankRowIds.slice(),reference:pair.reference,amount:pair.amount,groupId};
+  expense.accountingExcluded=true;expense.accountingExclusion=Object.assign({type:'failed_payment_bank_reversal'},stamp);expense.status='voided';expense.voidedAt=at;expense.voidedBy=by;expense.voidReason=reason;expense.paidAmount=0;expense.reversalCorrection=Object.assign({},stamp);
+  payment.accountingExcluded=true;payment.accountingExclusion=Object.assign({type:'failed_payment_bank_reversal'},stamp);
+  if((s.bankDateOverrides||{})[item.appId]&&String(s.bankDateOverrides[item.appId].reconciliationDraft||'')===String(draft.id))delete s.bankDateOverrides[item.appId];
+  if((s.bankReconciliationLinks||{})[item.appId]&&String(s.bankReconciliationLinks[item.appId].reconciliationDraft||'')===String(draft.id))delete s.bankReconciliationLinks[item.appId];
+  audit(s,null,'BANK_REVERSAL_SOURCE_EXPENSE_VOIDED','expense',expense.id,{user:by,device:'Bank reconciliation',nature:expense.nature,account:draft.account,paymentId:payment.id,before,after:JSON.parse(JSON.stringify(expense)),note:reason,draftId:draft.id,bankRowIds:pair.bankRowIds.slice(),bankReference:pair.reference});
+  return{expenseId:expense.id,paymentId:payment.id,rowId:item.rowId,before,after:{status:expense.status,accountingExcluded:true,paidAmount:0}};
+}
 function resolutionLinkedAppIds(resolution){
   if(!resolution)return[];
   if(['link_multiple_existing','link_with_rounding','vendor_advance_split'].includes(resolution.action))return resolution.appIds||[];
@@ -6857,7 +6884,7 @@ function repairOrphanedReconciliationExpenses(s,draft){
   // cache every time an operator opened or refreshed a statement.
   const candidates=Object.values(s.expenses||{}).filter(expense=>{
     const source=expense&&expense.reconciliationSource;
-    if(!source||source.draftId!==draft.id||!source.rowId||draft.resolutions[source.rowId])return false;
+    if(!source||expense.accountingExcluded||source.draftId!==draft.id||!source.rowId||draft.resolutions[source.rowId])return false;
     return !!((expense.payments||[]).find(x=>x.bankReconciliationDraft===draft.id&&x.bankReconciliationRow===source.rowId)||(expense.payments||[])[0]);
   });
   if(!candidates.length)return 0;
@@ -8179,15 +8206,17 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
     if(!pair)return res.status(400).json({success:false,error:'Choose an unambiguous failed debit and reversal credit with the same reference and exact amount.'});
     const selected=pair.bankRowIds.map(id=>view.rows.find(x=>x.id===id));
     const isPairRecord=record=>record&&((record.reconciliationDraft===draft.id&&pair.bankRowIds.includes(record.bankRowId))||(record.bankReconciliationEvidence&&record.bankReconciliationEvidence.draftId===draft.id&&pair.bankRowIds.includes(record.bankReconciliationEvidence.rowId)));
-    const posted=[].concat(s.transfers||[],s.adjustments||[],s.receipts||[],s.vendorAdvances||[]).some(isPairRecord)||Object.values(s.expenses||{}).some(e=>e.reconciliationSource&&e.reconciliationSource.draftId===draft.id&&pair.bankRowIds.includes(e.reconciliationSource.rowId));
+    const expensePlan=bankReversalCreatedExpensePlan(s,draft,pair),correctableExpenseRows=new Set(expensePlan.expenses.map(item=>item.rowId)),posted=[].concat(s.transfers||[],s.adjustments||[],s.receipts||[],s.vendorAdvances||[]).some(record=>!record.accountingExcluded&&isPairRecord(record));
     const replaceable=['bank_reversal_pair','accept_match','link_existing','linked_existing_counterpart','create_internal_transfer'];
-    if(posted||selected.some(x=>!x||x.status==='already_reconciled')||pair.bankRowIds.some(id=>{const current=(draft.resolutions||{})[id];return current&&!replaceable.includes(current.action);} ))return res.status(409).json({success:false,error:'This pair already has a posted or finalized record. Correct that record through its audited workflow before pairing the reversal.'});
+    const unsafeDecision=pair.bankRowIds.some(id=>{const current=(draft.resolutions||{})[id];return current&&!replaceable.includes(current.action)&&!(current.action==='create_expense'&&correctableExpenseRows.has(id));});
+    if(posted||expensePlan.blocking.length||selected.some(x=>!x||x.status==='already_reconciled')||unsafeDecision)return res.status(409).json({success:false,error:'This pair has another posted, finalized or dependent record. Correct that source through its audited workflow before pairing the reversal.'});
     draft.resolutions=draft.resolutions||{};const previous={},appIds=new Set(),now=new Date().toISOString(),groupId='REV-'+Date.now()+'-'+crypto.randomBytes(3).toString('hex');
     pair.bankRowIds.forEach(id=>{const current=draft.resolutions[id];if(current){previous[id]=current;resolutionLinkedAppIds(current).forEach(appId=>appIds.add(appId));const counterpart=current.linkedRowId,linked=counterpart&&draft.resolutions[counterpart];if(linked&&linked.action==='linked_existing_counterpart'&&linked.linkedRowId===id){previous[counterpart]=linked;delete draft.resolutions[counterpart];}}delete draft.resolutions[id];});
+    const correctedExpenses=expensePlan.expenses.map(item=>voidBankReversalCreatedExpense(s,draft,pair,item,reason,req.user.username,now,groupId));
     pair.bankRowIds.forEach(id=>{draft.resolutions[id]={action:'bank_reversal_pair',groupId,bankRowIds:pair.bankRowIds,reference:pair.reference,amount:pair.amount,particulars,reason,remark:String(b.remark||reason).trim(),by:req.user.username,at:now};});
     appIds.forEach(appId=>{if(Object.values(draft.resolutions).some(r=>resolutionLinkedAppIds(r).includes(appId)))return;const override=(s.bankDateOverrides||{})[appId];if(override&&override.reconciliationDraft===draft.id)delete s.bankDateOverrides[appId];const group=(s.bankReconciliationLinks||{})[appId];if(group&&group.reconciliationDraft===draft.id)delete s.bankReconciliationLinks[appId];});
-    draft.decisionAudit=Array.isArray(draft.decisionAudit)?draft.decisionAudit:[];draft.decisionAudit.push({action:'bank_reversal_pair',bankRowIds:pair.bankRowIds,previous,reference:pair.reference,amount:pair.amount,reason,by:req.user.username,at:now});
-    audit(s,req,'BANK_REVERSAL_PAIR_CONFIRMED','bank_reconciliation',draft.id,{nature:draft.nature,account:draft.account,bankRowIds:pair.bankRowIds,before:previous,after:{reference:pair.reference,amount:pair.amount,net:0},note:reason});saveStore(s);return res.json(draftReconciliation(s,draft));
+    draft.decisionAudit=Array.isArray(draft.decisionAudit)?draft.decisionAudit:[];draft.decisionAudit.push({action:'bank_reversal_pair',bankRowIds:pair.bankRowIds,previous,correctedExpenses,reference:pair.reference,amount:pair.amount,reason,by:req.user.username,at:now});
+    audit(s,req,'BANK_REVERSAL_PAIR_CONFIRMED','bank_reconciliation',draft.id,{nature:draft.nature,account:draft.account,bankRowIds:pair.bankRowIds,before:previous,after:{reference:pair.reference,amount:pair.amount,net:0,correctedExpenses:correctedExpenses.map(item=>item.expenseId)},note:reason});saveStore(s);return res.json(draftReconciliation(s,draft));
   }
   if(row.bank&&row.reversalReviewRequired&&b.action!=='unmatch_suggestion')return res.status(409).json({success:false,error:'This transaction belongs to bank reversal evidence. Review and confirm its exact pair instead of creating a transfer, expense or duplicate payment.'});
   if(b.action==='unmatch_suggestion'){
