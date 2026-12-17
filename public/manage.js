@@ -16,7 +16,7 @@
   }
   function createApp(doc, win, injectedRequest) {
     var state = { config: null, catalog: [], groups: [], revision: '', selected: new Set(), selectedCategories: new Set(), busy: false, loading: 0, tool: '', editAction: '', editSources: [], preview: null, operationId: '' };
-    var openingController, transactionController, classificationController;
+    var openingController, transactionController, classificationController, accountLedgerController;
     function el(id) { return doc.getElementById(id); }
     function message(id, text, bad) { el(id).textContent = text || ''; el(id).className = 'message ' + (bad ? 'error' : 'success'); }
     function request(url, options) {
@@ -57,7 +57,7 @@
         var items = head.items.filter(function (item) { return !query || (head.title + ' ' + item.title + ' ' + item.description + ' ' + item.actions.join(' ')).toLowerCase().includes(query); });
         if (!items.length) return '';
         return '<section class="manage-head"><button type="button" class="head-toggle" data-head="' + esc(head.key) + '" aria-expanded="false" aria-controls="manage-head-' + esc(head.key) + '"><span>' + esc(head.title) + '</span><span aria-hidden="true">＋</span></button><div class="head-items" id="manage-head-' + esc(head.key) + '" hidden>' + items.map(function (item) {
-          return '<article class="manage-item"><h3>' + esc(item.title) + '</h3><p class="muted">' + esc(item.description) + '</p><ul>' + item.actions.map(function (action) { return '<li>' + esc(action) + '</li>'; }).join('') + '</ul><a class="button" href="' + esc(item.href) + '"' + (['groups','categories','opening-balances'].includes(item.key) || item.key === 'transactions' && item.href === '/manage.html?section=transactions' ? ' data-tool="' + esc(item.key) + '"' : '') + '>Open ' + esc(item.title.replace(/^Manage /i, '').toLowerCase()) + ' →</a></article>';
+          return '<article class="manage-item"><h3>' + esc(item.title) + '</h3><p class="muted">' + esc(item.description) + '</p><ul>' + item.actions.map(function (action) { return '<li>' + esc(action) + '</li>'; }).join('') + '</ul><a class="button" href="' + esc(item.href) + '"' + (['groups','categories','opening-balances','account-ledgers'].includes(item.key) || item.key === 'transactions' && item.href === '/manage.html?section=transactions' ? ' data-tool="' + esc(item.key) + '"' : '') + '>Open ' + esc(item.title.replace(/^Manage /i, '').toLowerCase()) + ' →</a></article>';
         }).join('') + '</div></section>';
       }).join('') || '<p class="muted">No permitted tools match this search.</p>';
     }
@@ -225,13 +225,14 @@
       }).catch(function (error) { message('categoryMessage', error.message, true); return false; }).finally(function () { setBusy(false); });
     }
     function showTool(section, updateUrl) {
-      if (state.busy || !['groups', 'categories', 'opening-balances', 'transactions'].includes(section) || !allItems().some(function (item) { return item.key === section; })) return Promise.resolve(false);
+      if (state.busy || !['groups', 'categories', 'opening-balances', 'transactions', 'account-ledgers'].includes(section) || !allItems().some(function (item) { return item.key === section; })) return Promise.resolve(false);
       if (section === 'transactions' && !(state.config.isAdmin === true && state.config.claimantOnly === false && state.config.canEditLedgerTransactions === true)) return Promise.resolve(false);
       state.tool = section; el('manageHome').hidden = true; el('manageTool').hidden = false; el('groupWorkspace').hidden = section !== 'groups'; el('categoryWorkspace').hidden = section !== 'categories';
       el('openingWorkspace').hidden = section !== 'opening-balances';
       el('transactionWorkspace').hidden = section !== 'transactions';
-      el('toolTitle').textContent = section === 'groups' ? 'Manage groups' : section === 'opening-balances' ? 'Manage opening balances' : 'Manage categories';
-      el('toolDescription').textContent = section === 'groups' ? 'Organize shared expense groups with a reviewed, audited rename or merge.' : section === 'opening-balances' ? 'Account-ledger openings: stage first, then explicit Owner review. Nothing is posted on opening this screen.' : 'Set up approved categories, or review the entity, category, vendor and narration behind your reports.';
+      el('accountLedgerWorkspace').hidden = section !== 'account-ledgers';
+      el('toolTitle').textContent = section === 'groups' ? 'Manage groups' : section === 'opening-balances' ? 'Manage opening balances' : section === 'account-ledgers' ? 'Ledger setup' : 'Manage categories';
+      el('toolDescription').textContent = section === 'groups' ? 'Organize shared expense groups with a reviewed, audited rename or merge.' : section === 'opening-balances' ? 'Account-ledger openings: stage first, then explicit Owner review. Nothing is posted on opening this screen.' : section === 'account-ledgers' ? 'Create your own bank, cash, wallet, clearing or other account ledger and control where it is available.' : 'Set up approved categories, or review the entity, category, vendor and narration behind your reports.';
       if (updateUrl !== false) { var url = new URL(win.location.href); url.searchParams.set('section', section); win.history.replaceState(null, '', url.pathname + url.search + url.hash); }
       if (section === 'transactions') {
         el('toolTitle').textContent = 'Manage transactions';
@@ -244,6 +245,11 @@
         if (!openingController && win.SankiOpeningBalances) openingController = win.SankiOpeningBalances.create(doc,win,state.config,request,function(value){state.busy=value;el('backToManage').disabled=value;});
         if (!openingController) { message('pageMessage','Opening-balance tools could not load. Refresh this page.',true); return Promise.resolve(false); }
         return openingController.load();
+      }
+      if (section === 'account-ledgers') {
+        if (!accountLedgerController && win.SankiManageAccountLedgers) accountLedgerController = win.SankiManageAccountLedgers.create(doc,win,state.config,request,function(value){state.busy=value;el('backToManage').disabled=value;});
+        if (!accountLedgerController) { message('pageMessage','Ledger setup could not load. Refresh this page.',true); return Promise.resolve(false); }
+        return accountLedgerController.init();
       }
       return loadGroups().then(function () {
         if (state.tool === 'categories') {

@@ -47,6 +47,14 @@ function harness({ cfg, modules, route, url = 'https://sanki.example/manage.html
   return { app, nodes, calls, config, win, events, async init(section) { await app.init(); if (section) await app.showTool(section); } };
 }
 
+test('Ledger setup mounts only through its exact capability and stays read-only until its controller acts', async () => {
+  const h = harness({ cfg: { canManageAccountLedgers: true }, url: 'https://sanki.example/manage.html?section=account-ledgers' }); let loaded = 0;
+  h.win.SankiManageAccountLedgers = { create(_doc, _win, config) { assert.equal(config.canManageAccountLedgers, true); return { init() { loaded++; return Promise.resolve(true); } }; } };
+  await h.init(); assert.equal(loaded, 1); assert.equal(h.nodes.accountLedgerWorkspace.hidden, false); assert.equal(h.nodes.groupWorkspace.hidden, true); assert.equal(h.nodes.toolTitle.textContent, 'Ledger setup');
+  assert.equal(h.calls.some(call => call.options && call.options.method), false);
+  for (const value of [undefined, false, 'true']) { const denied = harness({ cfg: { canManageAccountLedgers: value } }); await denied.init(); assert.equal(await denied.app.showTool('account-ledgers'), false); assert.equal(denied.nodes.accountLedgerWorkspace.hidden, true); }
+});
+
 test('transaction workspace opens directly only with exact Manage capability, without loading or changing transactions', async () => {
   const h=harness({cfg:{canEditLedgerTransactions:true},url:'https://sanki.example/manage.html?section=transactions'});let loaded=0;
   h.win.SankiManageTransactions={create(_doc,_win,config,_request,onBusy){assert.equal(config.canEditLedgerTransactions,true);return{load(){loaded++;return Promise.resolve(true);}};}};

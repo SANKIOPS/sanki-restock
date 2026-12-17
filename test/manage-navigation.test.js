@@ -48,6 +48,13 @@ test('category and group tools are inline while existing financial workflows ret
   assert.equal(byKey.creditcards.href, '/expenses.html?tab=creditcards');
 });
 
+test('self-service ledger setup appears only with the exact server capability', () => {
+  const enabled = items(catalog(owner, { ...config, canManageAccountLedgers: true })).find(item => item.key === 'account-ledgers');
+  assert.equal(enabled.href, '/manage.html?section=account-ledgers');
+  assert.deepEqual(enabled.actions, ['Create account ledger', 'Choose entity and type', 'Edit or archive safely']);
+  for (const value of [undefined, false, 'true', 1]) assert.equal(keys(catalog(owner, { ...config, canManageAccountLedgers: value })).includes('account-ledgers'), false);
+});
+
 test('financial maintenance fails closed when expense config is absent, failed or claimant-only', () => {
   for (const expenseConfig of [undefined, null, {}, { success: false }, { ...config, claimantOnly: true }]) {
     const heads = buildCatalog({ modules: visibleFor(owner), user: owner, expenseConfig });
