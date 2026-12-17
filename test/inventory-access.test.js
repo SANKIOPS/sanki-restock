@@ -3,43 +3,32 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const source = file => fs.readFileSync(path.join(__dirname, '../public', file), 'utf8');
 async function accessFor(user, ok = true) {
-  const elements = Object.fromEntries(['careShortcut','moveShortcut','categorizationPanel'].map(id => [id,{hidden:true}]));
   const window = {};
   vm.runInNewContext(source('inventory-access.js'), {
-    window, document: { getElementById: id => elements[id] },
+    window,
     fetch: async () => ({ok,json:async()=>user})
   });
   const access = await window.sankiInventoryAccess;
-  await Promise.resolve();
-  return {access,elements};
+  return access;
 }
-test('Stylist and sales dashboard controls exclude cleaning, movements and editing', async () => {
+test('Stylist and sales inventory access excludes cleaning, movements and private costs', async () => {
   for (const role of ['stocksearch','sales']) {
-    const {access,elements} = await accessFor({success:true,roles:[role],allowedPages:['/inventory.html']});
+    const access = await accessFor({success:true,roles:[role],allowedPages:['/inventory.html']});
     assert.deepEqual(JSON.parse(JSON.stringify(access)),{care:false,movements:false,costs:false,categorization:false});
-    assert.ok(Object.values(elements).every(el=>el.hidden));
   }
 });
-test('Inventory access keeps cleaning visible only with page permission and retains existing admin controls', async () => {
+test('Inventory access keeps cleaning private to authorised pages and retains private costs', async () => {
   const inventory = await accessFor({success:true,roles:['inventory'],allowedPages:['/inventory.html','/inventory-care.html']});
-  assert.equal(inventory.elements.careShortcut.hidden,false);
-  assert.equal(inventory.elements.moveShortcut.hidden,false);
-  assert.equal(inventory.elements.categorizationPanel.hidden,true);
-  assert.equal(inventory.access.costs,true);
+  assert.equal(inventory.care,true);
+  assert.equal(inventory.costs,true);
   const removed = await accessFor({success:true,roles:['inventory'],allowedPages:['/inventory.html']});
-  assert.equal(removed.elements.careShortcut.hidden,true);
+  assert.equal(removed.care,false);
   const admin = await accessFor({success:true,roles:['admin'],allowedPages:'*'});
-  assert.ok(Object.values(admin.elements).every(el=>!el.hidden));
+  assert.deepEqual(JSON.parse(JSON.stringify(admin)),{care:true,movements:true,costs:true,categorization:true});
 });
-test('Failed permission lookup stays closed; view-only pages never start operational requests', async () => {
+test('Failed permission lookup stays closed and operational tools are not loaded on inventory', async () => {
   const failed = await accessFor({},false);
-  assert.ok(Object.values(failed.elements).every(el=>el.hidden));
-  for (const file of ['inventory-movements.js','inventory-shopify.js']) {
-    vm.runInNewContext(source(file), {
-      window:{sankiInventoryAccess:Promise.resolve(failed.access)},
-      document:{getElementById(){assert.fail('Operational UI booted for view-only user');}},
-      fetch(){assert.fail('Operational request sent for view-only user');}
-    });
-    await Promise.resolve();
-  }
+  assert.deepEqual(JSON.parse(JSON.stringify(failed)),{care:false,movements:false,costs:false,categorization:false});
+  const html=source('inventory.html');
+  assert.doesNotMatch(html,/inventory-movements\.js|inventory-shopify\.js|stock-movements|Shopify categorization/);
 });

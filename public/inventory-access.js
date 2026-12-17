@@ -18,9 +18,4 @@
   }).catch(function () {
     return { care: false, movements: false, costs: false, categorization: false };
   });
-  window.sankiInventoryAccess.then(function (access) {
-    document.getElementById('careShortcut').hidden = !access.care;
-    document.getElementById('moveShortcut').hidden = !access.movements;
-    document.getElementById('categorizationPanel').hidden = !access.categorization;
-  });
 })();
