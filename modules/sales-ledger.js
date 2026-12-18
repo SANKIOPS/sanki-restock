@@ -56,7 +56,7 @@ function settlementBatches(orders,options={}){
   for(const batch of options.paymentBatches||[]){
     const id=clean(batch.id)||'Paytm batch without reference',row=get('Paytm',id,id);
     row.amountPaise=paise(batch.gross);row.bankPaise=batch.statusCode==='posted'?paise(batch.net):0;row.deductionPaise=paise(batch.fees)+paise(batch.otherDeductions);row.evidence.push(...batchEvidence(batch));if(batch.settlementDate)row.dates.add(String(batch.settlementDate).slice(0,10));row.statuses.push(clean(batch.status));row.totalParts=Math.max(1,(batch.payments||[]).length);row.verifiedParts=batch.statusCode==='posted'?row.totalParts:0;
-    for(const payment of batch.payments||[]){paytmTransactionIds.add(String(payment.transactionId||''));if(payment.orderId)row.orderIds.add(String(payment.orderId));else row.unlinkedCount++;}
+    for(const payment of batch.payments||[]){paytmTransactionIds.add(String(payment.transactionId||''));if(payment.orderId)row.orderIds.add(String(payment.orderId));else if(payment.linkRequired!==false)row.unlinkedCount++;}
   }
   for(const order of orders||[]){
     const day=indiaDay(order.createdAt);

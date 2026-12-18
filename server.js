@@ -2897,6 +2897,7 @@ app.listen(PORT, async () => {
   // back to Shopify.
   try {
     // Settlement polling is bounded and must run independently of heavy provider scans.
+    require('./modules/orders').startVelocityPayoutSync();
     require('./modules/orders').startGoKwikSync();
     if(providerPollersEnabled){require('./modules/orders').startAutoSync();}
     else {
@@ -2957,11 +2958,7 @@ app.listen(PORT, async () => {
     setTimeout(autoSyncRemittance, startupDelay('VELOCITY_FINANCE_STARTUP_MINUTES', production ? 30 : 0.5));
   }
 
-  const syncVelocityPayouts=()=>{if(!process.env.VELOCITY_MCP_ACCESS_TOKEN||!process.env.VELOCITY_MCP_UID)return;require('./modules/orders').syncVelocityPayouts().then(r=>console.log('[velocity-payouts] Synced '+r.batches+' batches; '+r.allocationIssues+' allocation issues')).catch(e=>console.error('[velocity-payouts] '+e.message));};
-  if(providerPollersEnabled){
-    setInterval(syncVelocityPayouts, interval('VELOCITY_PAYOUT_SYNC_MINUTES', 60));
-    setTimeout(syncVelocityPayouts, startupDelay('VELOCITY_PAYOUT_STARTUP_MINUTES', production ? 1 : 0.67));
-  }
+  // Velocity payout polling has its own scheduler, independent of bulk scans.
 
   // Self-ping every 14 min to keep Render free tier alive
   setInterval(async () => {

@@ -67,3 +67,8 @@ test('a provider batch predating the start stays historical even when an old ord
  const ledger=build([],{accountingStartDate:'2026-08-22',paymentBatches:[{id:'HIST',settlementDate:'2026-08-21',gross:100,net:98,payments:[{transactionId:'OLD',amount:100}]}]});
  assert.equal(ledger.batches.length,0);assert.equal(ledger.concerns.length,0);
 });
+
+test('reviewed adjustments and exclusions do not become missing customer-order links',()=>{
+ const ledger=build([],{paymentBatches:[{id:'DONE',statusCode:'posted',status:'Reconciled',gross:100,net:98,fees:2,settlementDate:'2026-12-01',payments:[{transactionId:'ADJUSTMENT',linkRequired:false},{transactionId:'EXCLUDED',linkRequired:false},{transactionId:'RETURN',linkRequired:false}]}]});
+ assert.equal(ledger.batches[0].unlinkedCount,0);assert.equal(ledger.batches[0].reconciled,true);assert.equal(ledger.concerns.length,0);
+});

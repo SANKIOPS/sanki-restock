@@ -557,6 +557,7 @@ router.post('/api/orders-ledger/velocity-payouts/sync', async(req,res)=>{
 });
 
 function syncVelocityPayouts(){return require('./velocity-payout-sync').sync({file:path.join(path.dirname(ORDERS_PATH),'velocity_payout_evidence.json'),write:atomicWrite});}
+function startVelocityPayoutSync(){return require('./velocity-payout-sync').startScheduler({file:path.join(path.dirname(ORDERS_PATH),'velocity_payout_evidence.json'),write:atomicWrite});}
 router.get('/api/orders-ledger/integrated', (req, res) => {
   try {
     const store = loadStore();
@@ -660,4 +661,4 @@ function startAutoSync() {
   setInterval(tick, every);
 }
 
-module.exports = { router, startAutoSync, runSync, normalizeOrder, enrichOrdersWithTransactions, incrementalSyncStart, syncVelocityEvidence, syncFinance, syncVelocityPayouts, syncLogistics, syncGoKwik, startGoKwikSync, refreshAccountingCustomerEvidence };
+module.exports = { router, startAutoSync, runSync, normalizeOrder, enrichOrdersWithTransactions, incrementalSyncStart, syncVelocityEvidence, syncFinance, syncVelocityPayouts, syncLogistics, syncGoKwik, startGoKwikSync, startVelocityPayoutSync, refreshAccountingCustomerEvidence };
