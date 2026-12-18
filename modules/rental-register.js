@@ -175,7 +175,7 @@ function rentalReceipt(r,receipt){
   // Tenant fees are separate from rent, security and advances.
   if(['rental_dealer_commission','rental_documentation_fee'].includes(receipt.receiptType)||['dealer_commission','documentation_fee'].includes(receipt.rentalKind)||receipt.rentalFeeId||(Array.isArray(r.fees)?r.fees:[]).some(f=>f.receiptId===receipt.id))return false;
   if(receipt.tenancyId&&!r.tenancies.some(t=>t.id===receipt.tenancyId))return false;
-  return receipt.nature==='PERSONAL'||receipt.nature==='SAMAST'&&['rental_income','rental_security'].includes(receipt.receiptType)&&!!receipt.tenancyId;
+  return receipt.nature==='PERSONAL'||receipt.nature==='SAMAST'&&['rental_income','rental_security'].includes(receipt.receiptType)&&(!!receipt.tenancyId||active(r.allocations).some(a=>a.kind==='receipt'&&a.receiptId===receipt.id&&r.tenancies.some(t=>t.id===a.tenancyId)));
 }
 function securityTimelineValid(r,tid){
   const events=[...active(r.deposits).filter(x=>x.tenancyId===tid).map(x=>({date:x.date,amount:x.amount})),...active(r.allocations).filter(x=>x.tenancyId===tid&&x.kind==='security').map(x=>({date:x.date,amount:-x.amount}))];

@@ -6,7 +6,7 @@ function fixture(){return {receipts:[{id:'REC-00196',date:'2026-09-12',amount:75
 test('September repair links both real receipts once, preserves bank records, and closes the basement charge',()=>{
  const s=fixture(),bank=JSON.stringify([s.receipts,s.bankStatements]),now='2026-12-18T16:00:00Z';
  assert.equal(applyLujSeptemberRepair(s,now),true);assert.equal(applyLujSeptemberRepair(s,now),false);assert.equal(JSON.stringify([s.receipts,s.bankStatements]),bank);
- assert.equal(s.rentals.credits[0].reversedAt,now);assert.equal(s.rentals.allocations.length,2);
+ assert.deepEqual(require('../modules/rental-register').snapshot(s,'2026-09-30').integrity,[]);assert.equal(s.rentals.credits[0].reversedAt,now);assert.equal(s.rentals.allocations.length,2);
  const report=reports.build(s,{from:'2026-09-01',to:'2026-09-30',today:'2026-12-18'}),p=report.parties.find(p=>p.tenant==='Luj O Fab'),m=p.months.find(m=>m.month==='2026-09');
  assert.deepEqual([m.expectedBase,m.expectedGst,m.expectedTds,m.expectedNet,m.bankReceived,m.ledgerDue],[166687,30003.66,16668.7,180021.96,78813,101208.96]);
  assert.deepEqual(m.charges.map(c=>[c.floor,c.baseRent,c.netRent]),[['1st Floor',93712,101208.96],['Basement',72975,78813]]);
