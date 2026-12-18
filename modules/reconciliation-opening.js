@@ -116,6 +116,46 @@ function reconciliationRecordSupersedes(candidate = {}, earlier = {}, options = 
   return Array.from(earlierIds).every(id => candidateIds.has(id));
 }
 
+// Banks can issue more than one independently validated statement part on the
+// same calendar day. Those parts are not competing versions when the later
+// part's physical opening exactly equals the earlier part's physical closing.
+// Treat the terminal part as the day's closing anchor, while retaining every
+// import and row in history/coverage. This proof is intentionally stricter
+// than timestamp ordering: both reports must be successfully reconciled,
+// explicitly cover complete and disjoint physical-bank rows, and meet at the
+// same statement date and balance. A missing field, overlap or branch remains
+// an ordinary ambiguous-anchor conflict.
+function reconciliationRecordContinuesSameDay(candidate = {}, earlier = {}, options = {}) {
+  if (candidate === earlier || reconciliationRecordBalanceFailed(candidate, options)
+    || reconciliationRecordBalanceFailed(earlier, options)
+    || !(candidate.balanceReconciled === true || candidate.reconciled === true)
+    || !(earlier.balanceReconciled === true || earlier.reconciled === true)
+    || candidate.reconciliationBankCoverageComplete !== true
+    || earlier.reconciliationBankCoverageComplete !== true) return false;
+  const candidateSummary = candidate.statementSummary || {};
+  const earlierSummary = earlier.statementSummary || {};
+  if (candidateSummary.validated !== true || earlierSummary.validated !== true) return false;
+  const candidateFrom = calendarDate(candidateSummary.from || candidate.from);
+  const candidateTo = calendarDate(candidateSummary.to || candidate.to);
+  const earlierTo = calendarDate(earlierSummary.to || earlier.to);
+  if (!candidateFrom || candidateFrom !== candidateTo || candidateFrom !== earlierTo) return false;
+
+  const finite = value => ['number', 'string'].includes(typeof value) && String(value).trim() !== ''
+    && Number.isFinite(Number(value)) ? cents(Number(value)) / 100 : null;
+  const candidateOpening = finite(candidateSummary.openingBalance);
+  const candidatePhysicalClosing = finite(candidateSummary.closingBalance);
+  const earlierPhysicalClosing = finite(earlierSummary.closingBalance);
+  if (candidateOpening == null || candidatePhysicalClosing == null || earlierPhysicalClosing == null
+    || cents(candidateOpening) !== cents(earlierPhysicalClosing)
+    || cents(reconciliationRecordClosing(candidate)) !== cents(candidatePhysicalClosing)
+    || cents(reconciliationRecordClosing(earlier)) !== cents(earlierPhysicalClosing)) return false;
+
+  const candidateIds = reconciliationBankCoverageIds(candidate);
+  const earlierIds = reconciliationBankCoverageIds(earlier);
+  if (!candidateIds.size || !earlierIds.size) return false;
+  return Array.from(candidateIds).every(id => !earlierIds.has(id));
+}
+
 // Historical finalization used to relabel lastReconciliation.through with the
 // furthest book cutoff. The associated import's actual period is stronger
 // evidence than that label, including when selecting an older opening anchor.
@@ -166,9 +206,14 @@ function verifiedEarlierReconciliationAnchor(book = {}, beforeValue, options = {
     return conflict('The saved last reconciliation conflicts with its own historical closing evidence. Review that historical balance before finalizing.');
   }
   const extendsCutoffDay = createCutoffDayExtensionProof(book);
-  const remaining = atCutoff.filter(item => !atCutoff.some(other => other !== item
+  let remaining = atCutoff.filter(item => !atCutoff.some(other => other !== item
     && (reconciliationRecordSupersedes(other.record, item.record, options)
       || extendsCutoffDay(other.record, item.record))));
+  const sameDayChainPredecessors = new Set(remaining.filter(item => remaining.some(other => other !== item
+    && reconciliationRecordContinuesSameDay(other.record, item.record, options))));
+  if (sameDayChainPredecessors.size) {
+    remaining = remaining.filter(item => !sameDayChainPredecessors.has(item));
+  }
   // A stale last snapshot can refer to a proven superseded partial import. It
   // must not defeat the complete statement, even if its timestamp is newer.
   const lastSuperseded = lastMatches.length > 0 && lastMatches.every(item => !remaining.includes(item));
@@ -194,6 +239,7 @@ function verifiedEarlierReconciliationAnchor(book = {}, beforeValue, options = {
   return { cutoffDate, previousClosing: amounts[0],
     anchorSource: considerLast && lastClosing != null ? 'last_reconciliation' : 'finalized_import',
     anchorRecordId: String(selected && selected.record.id || ''),
+    ...(sameDayChainPredecessors.size ? { sameDayStatementChain: true } : {}),
     ...(bankContinuityRecords.length || lastBankContinuity ? { historicalLedgerGapIsolated: true } : {}) };
 }
 

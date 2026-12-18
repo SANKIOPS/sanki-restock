@@ -284,6 +284,54 @@ test('different same-day closes without supersession evidence stay a genuine con
   assert.match(result.anchorConflict.message, /different closing balances/);
 });
 
+function sequentialSameDayBook() {
+  const first = { id: 'BST-DEC08-FIRST', draftId: 'BRD-DEC08-FIRST',
+    from: '2026-12-07', to: '2026-12-08', balanceReconciled: true, balanceDifference: 0,
+    reconciliationBankCoverageComplete: true,
+    reconciliationBankTransactionIds: ['BTX-FIRST-1', 'BTX-FIRST-2'],
+    statementSummary: { from: '2026-12-07', to: '2026-12-08', openingBalance: 541.01,
+      closingBalance: 188.65, totalDebits: 1352.36, totalCredits: 1000, validated: true } };
+  const second = { id: 'BST-DEC08-SECOND', draftId: 'BRD-DEC08-SECOND',
+    from: '2026-12-08', to: '2026-12-08', balanceReconciled: true, balanceDifference: 0,
+    reconciliationBankCoverageComplete: true,
+    reconciliationBankTransactionIds: ['BTX-SECOND-1', 'BTX-SECOND-2'],
+    statementSummary: { from: '2026-12-08', to: '2026-12-08', openingBalance: 188.65,
+      closingBalance: 5497.65, totalDebits: 6968, totalCredits: 12277, validated: true } };
+  return { reconciledThrough: '2026-12-08', imports: [first, second], lastReconciliation: {
+    draftId: second.draftId, through: '2026-12-08', closingBalance: 5497.65,
+    balanceReconciled: true, balanceDifference: 0,
+  } };
+}
+
+test('complete disjoint statement parts form one deterministic same-day closing chain', () => {
+  const book = sequentialSameDayBook(), before = JSON.stringify(book);
+  assert.deepEqual(verifiedReconciliationAnchor(book, { before: '2026-12-09' }), {
+    cutoffDate: '2026-12-08', previousClosing: 5497.65,
+    anchorSource: 'last_reconciliation', anchorRecordId: 'BST-DEC08-SECOND',
+    sameDayStatementChain: true,
+  });
+  assert.equal(JSON.stringify(book), before, 'both finalized statement parts and all row evidence remain unchanged');
+  book.imports.reverse();
+  assert.equal(verifiedReconciliationAnchor(book, { before: '2026-12-09' }).previousClosing, 5497.65,
+    'selection does not depend on import order');
+});
+
+test('same-day chain proof fails closed unless physical balances and row coverage are exact', () => {
+  const mutations = [
+    book => { book.imports[1].statementSummary.openingBalance = 188.66; },
+    book => { book.imports[1].reconciliationBankTransactionIds.push('BTX-FIRST-1'); },
+    book => { book.imports[1].reconciliationBankCoverageComplete = false; },
+    book => { book.imports[1].statementSummary.validated = false; },
+    book => { book.imports[1].balanceDifference = 1; },
+  ];
+  for (const mutate of mutations) {
+    const book = sequentialSameDayBook(); mutate(book);
+    const result = verifiedReconciliationAnchor(book, { before: '2026-12-09' });
+    assert.equal(result.previousClosing, null);
+    assert.equal(result.anchorConflict.type, 'ambiguous_opening_anchor');
+  }
+});
+
 test('equal physical coverage with contradictory closes is not supersession', () => {
   const book = sameDayPartialAndComplete();
   book.imports[1].reconciliationRows = [];
