@@ -33,6 +33,7 @@ test('inventory shows owner-only inactive launch preview without activation acti
   assert.match(html, /id="storeLaunchPlan"/);
   assert.match(js, /Inactive draft/);
   assert.match(js, /Current operations unchanged/);
+  assert.match(js, /zero-stock records/);
   assert.match(js, /No activation controls are connected/);
   assert.doesNotMatch(js, /activateStockly|activate-launch|\/activate/);
 });
