@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "status": "inactive_draft",
+  "active": false,
+  "preparedFor": "Stockly launch",
+  "currentOperationMode": "SANKI only — unchanged",
+  "destinations": [
+    {
+      "name": "SANKI",
+      "collection": "SANKI Casuals"
+    },
+    {
+      "name": "Stockly",
+      "collection": "SANKI Funky"
+    }
+  ],
+  "safeguards": {
+    "shopifyWritesEnabled": false,
+    "inventoryMovesEnabled": false,
+    "posChangesEnabled": false,
+    "receiptChangesEnabled": false,
+    "replenishmentChangesEnabled": false,
+    "explicitOwnerActivationRequired": true
+  }
+}

@@ -10,12 +10,13 @@
     var admin = roles.some(function (r) { return r === 'admin' || r === 'owner'; });
     var operations = admin || roles.some(function (r) { return r === 'inventory' || r === 'warehouse'; });
     return {
+      owner: roles.indexOf('owner') !== -1,
       care: operations && (pages === '*' || Array.isArray(pages) && pages.indexOf('/inventory-care.html') !== -1),
       movements: operations,
       costs: admin || roles.indexOf('inventory') !== -1,
       categorization: admin
     };
   }).catch(function () {
-    return { care: false, movements: false, costs: false, categorization: false };
+    return { owner: false, care: false, movements: false, costs: false, categorization: false };
   });
 })();
