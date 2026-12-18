@@ -129,6 +129,66 @@ test('ordinary statement upload is blocked while the account has an unfinished r
   assert.deepEqual(read().bankReconciliationDrafts, before.bankReconciliationDrafts, 'no existing period or decision is changed');
 });
 
+test('an ordinary cumulative upload may add only a proven uncovered tail while approval stays oldest-first', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0993';
+  const earlier = { ...draft('BRD-CUMULATIVE-UPLOAD-EARLIER', nature, account, '2098-01-01', '2098-01-01'),
+    transactions: [{ date: '2098-01-01', description: 'Protected receipt', reference: 'OLD-100', debit: 0, credit: 100, balance: 100 }],
+    summary: { from: '2098-01-01', to: '2098-01-01', openingBalance: 0, closingBalance: 100, totalDebits: 0, totalCredits: 100, validated: true } };
+  const store = Object.assign(clone(baseline), {
+    expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [], bankTruthMovements: [],
+    vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [],
+    paytmSettlements: [], paytmPayoutPostings: [], bankStatements: {}, bankDateOverrides: {}, bankReconciliationLinks: {},
+    bankReconciliationApprovals: {}, bankReconciliationDrafts: { [earlier.id]: earlier },
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0
+  });
+  write(store);
+  const csv = path.join(tempDir, 'safe-cumulative-tail.csv');
+  fs.writeFileSync(csv, [
+    'Date,Narration,Reference,Debit,Credit,Balance',
+    '2098-01-01,Protected receipt,OLD-100,,100,100',
+    '2098-01-02,Uncovered receipt,NEW-50,,50,150'
+  ].join('\n') + '\n');
+
+  const result = await createBankReconciliationDraft({ filePath: csv, originalName: 'safe-cumulative-tail.csv', account, nature,
+    username: reviewer.username, device: 'Web' });
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.equal(result.separateFromPendingApproval, true);
+  assert.equal(result.cumulativeStatementTrim.retainedRows, 1);
+  const saved = read(), continuation = saved.bankReconciliationDrafts[result.draft.id];
+  assert.deepEqual(saved.bankReconciliationDrafts[earlier.id], earlier, 'the protected preview remains byte-for-byte unchanged');
+  assert.deepEqual(continuation.transactions.map(row => row.reference), ['NEW-50']);
+  assert.deepEqual(continuation.queuedAfterApprovalDraftIds, [earlier.id]);
+  assert.deepEqual(saved.bankStatements, {}, 'a safe supplemental upload never posts accounting');
+});
+
+test('an ordinary cumulative upload cannot revise the protected cutoff while approval is pending', async () => {
+  const nature = 'PERSONAL', account = 'ICICI Bank 0993';
+  const earlier = { ...draft('BRD-CUMULATIVE-CONFLICT-EARLIER', nature, account, '2098-01-01', '2098-01-01'),
+    transactions: [{ date: '2098-01-01', description: 'Protected receipt', reference: 'OLD-100', debit: 0, credit: 100, balance: 100 }],
+    summary: { from: '2098-01-01', to: '2098-01-01', openingBalance: 0, closingBalance: 100, totalDebits: 0, totalCredits: 100, validated: true } };
+  const store = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [], reconciliationExpenses: [],
+    bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {}, loanRepayments: [], salesRefunds: [],
+    bankStatements: {}, bankDateOverrides: {}, bankReconciliationLinks: {}, bankReconciliationApprovals: {},
+    bankReconciliationDrafts: { [earlier.id]: earlier }, openingBalances: { [account]: 0 },
+    openingBalancesByNature: { [nature]: { [account]: 0 } }, physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0 });
+  write(store);
+  const csv = path.join(tempDir, 'unsafe-cumulative-cutoff.csv');
+  fs.writeFileSync(csv, [
+    'Date,Narration,Reference,Debit,Credit,Balance',
+    '2098-01-01,Revised protected receipt,OLD-100,,90,90',
+    '2098-01-02,Uncovered receipt,NEW-50,,50,140'
+  ].join('\n') + '\n');
+
+  const result = await createBankReconciliationDraft({ filePath: csv, originalName: 'unsafe-cumulative-cutoff.csv', account, nature,
+    username: reviewer.username, device: 'Web' });
+  assert.equal(result.success, false, JSON.stringify(result));
+  assert.equal(result.approvalRequired, true);
+  assert.match(result.error, /changes the protected cutoff balance/i);
+  assert.equal(fs.existsSync(csv), false);
+  assert.deepEqual(read().bankReconciliationDrafts, { [earlier.id]: earlier });
+});
+
 test('same-day saved periods also require oldest-created-first approval', async () => {
   const nature = 'SANKI', account = 'IndusInd Bank 8181', { earlier, later } = seed(nature, account), store = read();
   later.summary.from = earlier.summary.from; later.summary.to = earlier.summary.to;
@@ -908,6 +968,40 @@ test('8181 accepts exact later transactions on the same cutoff date without reop
   assert.deepEqual(uploaded.summary, { format: 'IndusInd mobile PDF', from: '2026-12-08', to: '2026-12-08',
     openingBalance: 200, closingBalance: 250, totalDebits: 0, totalCredits: 50, validated: true });
   assert.deepEqual(earlier, before, 'the protected 8 December rows must remain byte-for-byte unchanged');
+});
+
+test('8181 uses the last closing of an exact same-day saved chain when a cumulative statement reveals a missing bank row', () => {
+  const first = { ...draft('BRD-8181-DEC9-FIRST', 'SANKI', 'IndusInd Bank 8181', '2026-12-09', '2026-12-09'),
+    createdAt: '2026-12-09T10:00:00.000Z',
+    transactions: [{ date: '2026-12-09', description: 'First saved payment', reference: '8181-OLD-100', debit: 100, credit: 0, balance: 900 }],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09', openingBalance: 1000,
+      closingBalance: 900, totalDebits: 100, totalCredits: 0, validated: true } };
+  const second = { ...draft('BRD-8181-DEC9-SECOND', 'SANKI', 'IndusInd Bank 8181', '2026-12-09', '2026-12-09'),
+    createdAt: '2026-12-09T11:00:00.000Z',
+    transactions: [{ date: '2026-12-09', description: 'Second saved receipt', reference: '8181-OLD-38', debit: 0, credit: 38, balance: 938 }],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09', openingBalance: 900,
+      closingBalance: 938, totalDebits: 0, totalCredits: 38, validated: true } };
+  const beforeFirst = clone(first), beforeSecond = clone(second), uploaded = { ...draft('BRD-8181-DEC10-CUMULATIVE', 'SANKI', 'IndusInd Bank 8181', '2026-12-09', '2026-12-10'),
+    // The IndusInd PDF is newest first. The ₹250 row was not present in either
+    // saved 9 December part but is now exact physical bank evidence.
+    transactions: [
+      { date: '2026-12-10', description: 'Next day payment', reference: '8181-NEXT-50', debit: 50, credit: 0, balance: 1138 },
+      { date: '2026-12-09', description: 'Recovered receipt', reference: '8181-MISSING-250', debit: 0, credit: 250, balance: 1188 },
+      { date: '2026-12-09', description: 'Second saved receipt', reference: '8181-OLD-38', debit: 0, credit: 38, balance: 938 },
+      { date: '2026-12-09', description: 'First saved payment', reference: '8181-OLD-100', debit: 100, credit: 0, balance: 900 }
+    ],
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-10', openingBalance: 1000,
+      closingBalance: 1138, totalDebits: 150, totalCredits: 288, validated: true } };
+
+  const result = trimCumulativeDraftAfterPendingApproval(uploaded, [first, second]);
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.equal(result.repeatedMatchBasis, 'late_cutoff_bank_rows');
+  assert.equal(result.lateCutoffRows, 1);
+  assert.deepEqual(uploaded.transactions.map(row => row.reference), ['8181-MISSING-250', '8181-NEXT-50']);
+  assert.deepEqual(uploaded.summary, { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-10',
+    openingBalance: 938, closingBalance: 1138, totalDebits: 50, totalCredits: 250, validated: true });
+  assert.deepEqual(first, beforeFirst);
+  assert.deepEqual(second, beforeSecond);
 });
 
 test('8181 rejects an unchanged same-day cumulative re-upload instead of counting rows twice', () => {

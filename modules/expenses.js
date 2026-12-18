@@ -7285,11 +7285,27 @@ function cumulativeStatementRowsInLedgerOrder(draft,sourceSummary){
   if(sourceSummary&&sourceSummary.validated===true&&/^IndusInd (?:mobile|Privilege savings) PDF$/i.test(format))return rows.reverse();
   return rows.sort((a,b)=>String(a.row&&a.row.date||'').localeCompare(String(b.row&&b.row.date||''))||String(a.row&&a.row.timestamp||'').localeCompare(String(b.row&&b.row.timestamp||''))||a.index-b.index);
 }
+function protectedPendingCutoffClosing(pendingDrafts,cutoff){
+  const sameCutoff=(pendingDrafts||[]).filter(item=>String(item&&item.summary&&item.summary.to||'')===cutoff&&item.summary&&item.summary.validated===true&&item.summary.openingBalance!=null&&item.summary.openingBalance!==''&&Number.isFinite(Number(item.summary.openingBalance))&&item.summary.closingBalance!=null&&item.summary.closingBalance!==''&&Number.isFinite(Number(item.summary.closingBalance))).sort((a,b)=>String(a.createdAt||'').localeCompare(String(b.createdAt||''))||String(a.id||'').localeCompare(String(b.id||'')));
+  if(!sameCutoff.length)return null;
+  let closing=roundMoney(num(sameCutoff[0].summary.closingBalance));
+  for(let index=1;index<sameCutoff.length;index++){
+    const opening=roundMoney(num(sameCutoff[index].summary.openingBalance)),nextClosing=roundMoney(num(sameCutoff[index].summary.closingBalance));
+    // More than one saved period may end on the same date when the bank exposes
+    // later transactions in a regenerated intraday statement.  Those records
+    // are one protected physical chain only when every later opening equals the
+    // preceding closing exactly.  Use the final physical closing in that proven
+    // chain; conflicting same-day snapshots remain deliberately ambiguous.
+    if(Math.abs(opening-closing)>.01)return null;
+    closing=nextClosing;
+  }
+  return closing;
+}
 function trimCumulativeDraftAfterPendingApproval(draft,pendingDrafts){
   const sourceSummary=Object.assign({},draft&&draft.summary||{}),sourceFrom=String(sourceSummary.from||''),sourceTo=String(sourceSummary.to||''),cutoff=pendingDrafts.map(item=>String(item.summary&&item.summary.to||'')).sort().at(-1)||'';
   if(!draft||!cutoff||!sourceTo||sourceTo<cutoff)return{success:false,error:'This upload does not contain a later uncovered statement period.'};
   const ordered=cumulativeStatementRowsInLedgerOrder(draft,sourceSummary),covered=ordered.filter(item=>String(item.row&&item.row.date||'')<=cutoff).map(item=>item.row),tail=ordered.filter(item=>String(item.row&&item.row.date||'')>cutoff).map(item=>item.row),pendingCovered=pendingDrafts.flatMap(item=>(item.transactions||[]).filter(row=>(!sourceFrom||String(row&&row.date||'')>=sourceFrom)&&String(row&&row.date||'')<=cutoff));
-  const protectedClosings=Array.from(new Set(pendingDrafts.filter(item=>String(item.summary&&item.summary.to||'')===cutoff&&item.summary&&item.summary.validated===true&&item.summary.closingBalance!=null&&item.summary.closingBalance!==''&&Number.isFinite(Number(item.summary.closingBalance))).map(item=>roundMoney(num(item.summary.closingBalance))))),protectedClosing=protectedClosings.length===1?protectedClosings[0]:null,coveredLast=covered.at(-1),coveredClosing=coveredLast&&coveredLast.balance!=null&&coveredLast.balance!==''&&Number.isFinite(Number(coveredLast.balance))?roundMoney(num(coveredLast.balance)):null;
+  const protectedClosing=protectedPendingCutoffClosing(pendingDrafts,cutoff),coveredLast=covered.at(-1),coveredClosing=coveredLast&&coveredLast.balance!=null&&coveredLast.balance!==''&&Number.isFinite(Number(coveredLast.balance))?roundMoney(num(coveredLast.balance)):null;
   let retained=tail,opening=tail.length?roundMoney(num(tail[0].balance)+num(tail[0].debit)-num(tail[0].credit)):protectedClosing,repeatedMatchBasis=repeatedBankRowMatchBasis(pendingCovered,covered),cutoffConflict=null,lateCutoffRows=[],cutoffBoundaryNormalization=null;
   if(!tail.length){
     // IndusInd cumulative statements can gain more transactions later on the
@@ -7341,20 +7357,19 @@ function trimCumulativeDraftAfterPendingApproval(draft,pendingDrafts){
 }
 createBankReconciliationDraft=async function(input){
   const before=loadStore(),existing=Object.values(before.bankReconciliationDrafts||{}).filter(x=>x.account===String(input.account||'')&&normalizedNature(x.nature)===normalizedNature(input.nature)).sort((a,b)=>String(a.summary&&a.summary.from||'').localeCompare(String(b.summary&&b.summary.from||''))||String(a.summary&&a.summary.to||'').localeCompare(String(b.summary&&b.summary.to||''))||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
-  // Normal daily reconciliation is deliberately approval-first: one unfinished
-  // statement per physical account. Historical source-repair tests can still
-  // exercise the old cumulative-statement parser through an explicit flag.
-  if(existing.length&&!input.historicalContinuationRepair){
-    const blocking=existing[0],summary=blocking.summary||{},state=bankReconciliationApprovalState(before,blocking.id);
-    try{if(input.filePath&&fs.existsSync(input.filePath))fs.unlinkSync(input.filePath);}catch{}
-    return{success:false,approvalRequired:true,draftId:blocking.id,workflowStatus:state.status,error:'Approve and finalize the existing reconciliation from '+String(summary.from||'its opening date')+' to '+String(summary.to||'its closing date')+' before uploading the next statement. The existing review is unchanged.'};
-  }
   const created=await createSingleBankReconciliationDraft(input);if(!created.success)return created;const s=loadStore(),drafts=Object.values(s.bankReconciliationDrafts||{}).filter(x=>x.account===String(input.account||'')&&normalizedNature(x.nature)===normalizedNature(input.nature)),createdDraft=s.bankReconciliationDrafts&&s.bankReconciliationDrafts[created.draft.id],otherDrafts=drafts.filter(draft=>draft.id!==created.draft.id),pendingDrafts=otherDrafts.filter(draft=>bankReconciliationApprovalState(s,draft.id).pending);
-  // Explicit historical repair keeps every saved record intact while proving
-  // the uncovered tail. Ordinary uploads never enter this branch.
+  // Normal daily reconciliation remains approval-first.  The one exception is
+  // a cumulative bank statement which repeats the saved physical rows and adds
+  // an exactly balance-validated uncovered tail (including a later same-day
+  // bank row).  Parsing must happen before we can prove that exception.  An
+  // unrelated next-period upload is removed again and the existing preview is
+  // left byte-for-byte unchanged.
   if(otherDrafts.length){
     const newFrom=String(createdDraft&&createdDraft.summary&&createdDraft.summary.from||''),overlap=otherDrafts.find(draft=>!newFrom||String(draft.summary&&draft.summary.to||'')>=newFrom),trim=overlap?trimCumulativeDraftAfterPendingApproval(createdDraft,otherDrafts):{success:true,trimmed:false};
-    if(!trim.success){removeUncommittedBankDraft(s,createdDraft);saveStore(s);return{success:false,error:trim.error+' The reconciliation awaiting Owner approval remains unchanged.'};}
+    const blocking=existing[0]||otherDrafts[0],blockingSummary=blocking&&blocking.summary||{},blockingState=blocking?bankReconciliationApprovalState(s,blocking.id):{status:'in_progress'};
+    const discardCreated=()=>{removeUncommittedBankDraft(s,createdDraft);try{if(input.filePath&&fs.existsSync(input.filePath))fs.unlinkSync(input.filePath);}catch{}saveStore(s);};
+    if(!input.historicalContinuationRepair&&!overlap){discardCreated();return{success:false,approvalRequired:true,draftId:blocking&&blocking.id||'',workflowStatus:blockingState.status,error:'Approve and finalize the existing reconciliation from '+String(blockingSummary.from||'its opening date')+' to '+String(blockingSummary.to||'its closing date')+' before uploading the next statement. The existing review is unchanged.'};}
+    if(!trim.success||!input.historicalContinuationRepair&&trim.cutoffConflict){discardCreated();return{success:false,approvalRequired:!input.historicalContinuationRepair,draftId:blocking&&blocking.id||'',workflowStatus:blockingState.status,error:(trim.error||'The cumulative statement changes the protected cutoff balance instead of proving an exact uncovered continuation.')+' The reconciliation awaiting Owner approval remains unchanged.'};}
     createdDraft.queuedAfterApprovalDraftIds=otherDrafts.map(draft=>draft.id);createdDraft.queuedAt=new Date().toISOString();
     audit(s,null,'BANK_RECONCILIATION_DRAFT_QUEUED_AFTER_APPROVAL','account',createdDraft.account,{user:input.username||'system',device:input.device||'Web',nature:createdDraft.nature,account:createdDraft.account,after:{draftId:createdDraft.id,from:createdDraft.summary&&createdDraft.summary.from||'',to:createdDraft.summary&&createdDraft.summary.to||'',waitingForDraftIds:createdDraft.queuedAfterApprovalDraftIds,cumulativeStatementTrim:createdDraft.cumulativeStatementTrim||null},note:trim.repeatedMatchBasis==='cutoff_balance_conflict'?'Saved the uncovered statement tail for review with an explicit unresolved cutoff balance difference; no adjustment or change to the waiting draft was made':trim.repeatedMatchBasis==='cutoff_closing_continuity'?'Verified the protected cutoff closing and new-period running balance, then saved only the uncovered statement tail':trim.trimmed?'Verified the repeated cumulative rows and saved only the uncovered statement tail':'Saved the next statement separately while earlier reconciliation periods await Owner approval'});
     saveStore(s);return Object.assign({success:true,draft:createdDraft,merged:false,separateFromPendingApproval:true,cumulativeStatementTrim:createdDraft.cumulativeStatementTrim||null,waitingForDraftIds:createdDraft.queuedAfterApprovalDraftIds},draftReconciliation(s,createdDraft));
