@@ -228,3 +228,6 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 .content-ledger .posting-status-cell>button{margin-bottom:3px}
 .content-ledger .posting-schedule,.content-ledger .posting-owner{margin-top:1px;line-height:1.2!important}
 .content-ledger .inline-row input,.content-ledger .inline-row select,.content-ledger .inline-row textarea{max-width:100%;min-width:0}
+
+#stats{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:750px){#stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
