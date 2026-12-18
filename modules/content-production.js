@@ -162,6 +162,7 @@ function createRouter(store=createStore(),options={}){
  r.post(BASE+'/items/:id/review',run(req=>store.decemberPlan.review(req.body,req.user,req.params.id)));
  r.get(BASE+'/posting-calendar/requirements',run(req=>require('./content-calendar-requirements').requirements(store.load(),req.query)));
  r.get(BASE+'/posting-calendar',run(req=>store.postingCalendar.view(req.user,req.query.month)));
+ r.post(BASE+'/posting-calendar/remove',run(req=>store.postingCalendar.remove(req.body,req.user)));
  r.post(BASE+'/posting-calendar/posted',run(req=>store.postingCalendar.markPosted(req.body,req.user)));
  r.post(BASE+'/posting-calendar/weekly',run(req=>store.postingCalendar.saveWeekly(req.body,req.user)));
  r.post(BASE+'/posting-calendar/reset',run(req=>store.postingCalendar.reset(req.body,req.user)));
