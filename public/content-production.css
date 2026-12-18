@@ -196,3 +196,35 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 .model-search-picker{min-width:120px}.model-search-picker>input{width:100%;font-size:11px;padding:7px}.model-chips{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:4px}.model-chips button{font-size:10px;padding:3px 5px;background:#e5f0e7;color:var(--green)}.model-search-results[popover]{position:fixed;inset:auto;margin:0;padding:6px;max-height:250px;overflow:auto;border:1px solid var(--line);border-radius:7px;background:#fffdf7;box-shadow:0 7px 24px #173e3430}.model-search-results button{display:block;width:100%;text-align:left;border:0;font-size:12px;padding:8px}.model-search-results button[aria-selected=true],.model-search-results button:hover{background:#e5f0e7}.model-search-results p{font-size:12px;margin:6px}.content-table:has(.col-file) th.col-script{width:65px!important}.content-table:has(.col-file) th.col-model{width:160px!important}
 #rowLinksDialog,#scriptShootDialog,#searchAddModelDialog{width:min(550px,calc(100vw - 32px));max-height:85vh}#rowLinksDialog label,#scriptShootDialog label,#searchAddModelDialog label{display:block;margin:10px 0}#rowLinksDialog input,#scriptShootDialog input,#searchAddModelDialog input{width:100%}#scriptReadDialog{width:min(900px,94vw);max-height:88vh}.script-read-meta{font-size:12px}.script-full{overflow-wrap:anywhere}.simple-toolbar>#add{white-space:nowrap;font-size:12px}
  .content-table.script-workflow-table{table-layout:fixed;min-width:1350px}.content-table.script-workflow-table th{width:100px!important}.content-table.script-workflow-table th:nth-child(1){width:55px!important}.content-table.script-workflow-table th:nth-child(2){width:115px!important}.content-table.script-workflow-table th:nth-child(3){width:75px!important}.content-table.script-workflow-table th:nth-child(4){width:155px!important}.content-table.script-workflow-table th:nth-child(5){width:100px!important}.content-table.script-workflow-table th:nth-child(6){width:160px!important}.content-table.script-workflow-table th:nth-child(7){width:90px!important}.content-table.script-workflow-table th:nth-child(8){width:auto!important}.content-table.script-workflow-table th:nth-child(9){width:115px!important}.script-workflow-table textarea{min-width:0;width:100%;min-height:250px}.script-workflow-table input,.script-workflow-table select{font-size:11px;width:100%;min-width:0}.script-workflow-table input[type=checkbox]{width:auto}.script-workflow-table small{display:block;font-size:10px}.script-workflow-table label{font-size:10px;margin-bottom:7px}.script-workflow-table .script-preview{max-height:380px;min-width:260px}.script-toolbar label{font-size:11px;margin:0}.script-toolbar select{font-size:12px;padding:6px}
+
+/* Compact video ledger with explicit column widths and bounded controls. */
+.content-table.content-ledger{table-layout:fixed;width:2320px;min-width:2320px;font-size:12px}
+.content-table.content-ledger:has(.col-file) th{width:90px!important}
+.content-table.content-ledger:has(.col-file) th.col-number{width:76px!important}
+.content-table.content-ledger:has(.col-file) th.col-script{width:76px!important}
+.content-table.content-ledger:has(.col-file) th.col-file{width:92px!important}
+.content-table.content-ledger:has(.col-file) th.col-approval{width:142px!important}
+.content-table.content-ledger:has(.col-file) th.col-poa,.content-table.content-ledger:has(.col-file) th.col-edited,.content-table.content-ledger:has(.col-file) th.col-shoot{width:82px!important}
+.content-table.content-ledger:has(.col-file) th.col-account{width:108px!important}
+.content-table.content-ledger:has(.col-file) th.col-type{width:120px!important}
+.content-table.content-ledger:has(.col-file) th.col-model{width:105px!important}
+.content-table.content-ledger:has(.col-file) th.col-title{width:225px!important}
+.content-table.content-ledger:has(.col-file) th.col-products{width:140px!important}
+.content-table.content-ledger:has(.col-file) th.col-editing{width:90px!important}
+.content-table.content-ledger:has(.col-file) th.col-posting{width:160px!important}
+.content-table.content-ledger:has(.col-file) th.col-use{width:112px!important}
+.content-table.content-ledger:has(.col-file) th:last-child{width:160px!important}
+.content-table.content-ledger>thead>tr>th{padding:7px 6px;line-height:1.25}
+.content-table.content-ledger>tbody>tr.video-row>td{padding:5px 6px;vertical-align:top;line-height:1.3;height:auto;overflow-wrap:break-word}
+.content-ledger td.content-entry-number{white-space:nowrap}
+.content-ledger td>button,.content-ledger .row-actions button{font-size:10px;padding:3px 5px;min-height:23px;line-height:1.25;margin:1px 2px 1px 0;max-width:100%;white-space:normal}
+.content-ledger .content-entry-number .delete-row{display:block;margin-top:3px!important;font-size:9px;min-height:20px;padding:2px 4px}
+.content-ledger .approval-cell select{width:100%;min-width:0;max-width:100%;font-size:11px;padding:4px;min-height:27px;line-height:1.2}
+.content-ledger .approval-cell>button{display:inline-block}
+.content-ledger .row-actions{white-space:normal}
+.content-ledger .posting-status-cell .account-post-status{display:block;margin:3px 0;line-height:1.2}
+.content-ledger .account-post-status>small:first-child{display:inline;margin-right:4px}
+.content-ledger .posting-status-cell button.posting-state{padding:2px 4px;font-size:10px;min-height:20px;line-height:1.2}
+.content-ledger .posting-status-cell>button{margin-bottom:3px}
+.content-ledger .posting-schedule,.content-ledger .posting-owner{margin-top:1px;line-height:1.2!important}
+.content-ledger .inline-row input,.content-ledger .inline-row select,.content-ledger .inline-row textarea{max-width:100%;min-width:0}
