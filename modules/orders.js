@@ -598,6 +598,12 @@ router.get('/api/orders-ledger/integrated', (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: 'Unable to read integrated order sources: ' + e.message }); }
 });
 
+router.get('/api/orders-ledger/product-images',async(req,res)=>{
+ try{const order=loadStore().orders[String(req.query.orderId||'')];if(!order)return res.status(404).json({success:false,error:'Order not found.'});
+  const images=await require('./order-product-images').load(order.lineItems||[],shopifyClient);res.set('Cache-Control','private, no-store');res.json({success:true,images});
+ }catch(error){res.status(502).json({success:false,error:error.message});}
+});
+
 router.get('/api/orders-ledger/:id', (req, res) => {
   const store = loadStore();
   const o = store.orders[String(req.params.id)];
