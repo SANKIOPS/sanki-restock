@@ -38,3 +38,10 @@ test('settlement detail shows its source blocker without opening products or cus
  assert.equal(h.ui.settlementLabel(o),'Report missing');const html=h.ui.focusedDetails(o,'settlement');assert.match(html,/2026-12-06/);assert.doesNotMatch(html,/Test street|class="product"|dispatch-form/);
  assert.match(h.ui.focusedDetails(o,'customer'),/tel:\+919999999999/);
 });
+
+
+test('paid Shopify status without receipt evidence stays unknown, while confirmed unpaid orders show zero',()=>{
+ const h=harness();h.ui.seed(data());const o={...order('2'),financialStatus:'paid',received:0,balance:100,payments:[]};
+ let html=h.ui.summary(o);assert.match(html,/Customer payments for #2: Unknown/);assert.doesNotMatch(html,/Customer payments for #2: ₹0\.00/);
+ o.financialStatus='pending';html=h.ui.summary(o);assert.match(html,/Customer payments for #2: ₹0\.00/);
+});
