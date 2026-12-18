@@ -116,6 +116,35 @@ function applyHistoricalRentRegisterMigration(s,now){
   r.activity.push({at:now,by:'gaganlambasanki',action:'historical_rent_register_imported',detail:'Added five proof-backed August 2026 rent rows and the missing Only Supplements October 2026 row. This reporting register does not create or alter bank movements.'});
   r.revision++;s.rentals=r;s.oneTimeMigrations[historicalRentRegisterMigrationKey]={appliedAt:now,result:'six_historical_rows_imported',rowIds:rows.map(row=>row.id),bankMovementsChanged:false,currentTenanciesChanged:false};return true;
 }
+// Owner's 18 Dec September register identifies both instalments as basement rent.
+function applyLujSeptemberRepair(s,now){
+  const key='owner-luj-september-basement-receipts-2026-v1';
+  if(s.oneTimeMigrations?.[key]||!s.rentals)return false;
+  const draft=structuredClone(s),r=state(draft),tenant=r.tenancies.find(t=>t.id==='sheet-basement'),first=r.tenancies.find(t=>t.id==='sheet-first');
+  if(!tenant||!first)return false;
+  const manager=require('./samast-receipt-management'),specs=[['REC-00196','2026-09-12',75060],['REC-00207','2026-09-18',3753]],reason='Owner screenshot 18 Dec 2026: both September receipts settle Luj O Fab basement rent; agreed base 72975, net 78813.';
+  for(const [rid,date,amount] of specs){
+    const receipt=(draft.receipts||[]).find(x=>x.id===rid);
+    if(!receipt||!manager.eligible(draft,receipt)||receipt.date!==date||Number(receipt.amount)!==amount)return false;
+    const parts=manager.catalog(draft).find(x=>x.id===rid).parts;
+    if(parts.length&&parts.every(p=>p.kind==='rent'&&p.tenancyId===tenant.id&&p.month==='2026-09')&&sum(parts)===amount)continue;
+    // Only unassigned money or an unused tenant advance may be repaired automatically.
+    if(parts.some(p=>p.kind!=='advance')||active(r.allocations).some(a=>a.receiptId===rid||r.credits.some(c=>c.receiptId===rid&&c.id===a.creditId)))return false;
+    let invoice=active(r.invoices).find(i=>i.tenancyId===tenant.id&&i.month==='2026-09'&&!i.opening);
+    if(!invoice)invoice=makeInvoice(r,tenant,'2026-09',72975,reason,now);
+    if(invoice.bankDue!==78813||outstanding(r,invoice)<amount)return false;
+    for(const c of active(r.credits).filter(c=>c.receiptId===rid))Object.assign(c,{reversedAt:now,reversedBy:'owner instruction',reversalReason:reason});
+    r.allocations.push({id:id('RA'),kind:'receipt',invoiceId:invoice.id,tenancyId:tenant.id,receiptId:rid,amount,date,reason,source:'samast_receipt_management',createdAt:now,createdBy:'owner instruction'});
+  }
+  for(const [tenancyId,baseRent,floor] of [[first.id,93712,'1st Floor'],[tenant.id,72975,'Basement']]){
+    const current=r.leaseMonths.find(x=>!x.voidedAt&&x.tenancyId===tenancyId&&x.month==='2026-09');
+    const value={status:'leased',baseRent,floor,reason,updatedAt:now,updatedBy:'owner instruction'};
+    if(current){r.activity.push({at:now,action:'september_charge_review',tenancyId,before:structuredClone(current)});Object.assign(current,value);}
+    else r.leaseMonths.push({id:id('LEASE-MONTH'),tenancyId,month:'2026-09',...value});
+  }
+  r.activity.push({at:now,by:'owner instruction',action:'luj_september_receipts_corrected',detail:reason,receiptIds:specs.map(x=>x[0])});r.revision++;
+  s.rentals=r;s.oneTimeMigrations={...s.oneTimeMigrations,[key]:{appliedAt:now,bankRecordsChanged:false,receiptIds:specs.map(x=>x[0])}};return true;
+}
 const lujOFabCanonicalMigrationKey='canonical-luj-o-fab-and-kotak-alias-v1';
 function applyLujOFabCanonicalMigration(s,now){
   s.oneTimeMigrations=s.oneTimeMigrations||{};if(s.oneTimeMigrations[lujOFabCanonicalMigrationKey])return false;
@@ -233,7 +262,7 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
   require('./samast-tenant-report').register(router,{loadStore,saveStore,isOwner,audit,clock});
   const deny=(res,error,status=400)=>res.status(status).json({success:false,error});
   const canManageRentals=req=>isOwner(req)||String(req.user&&req.user.username||'').trim().toLowerCase()==='prashant';
-  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),migrated=applyMonthlyControlMigration(s,now),duplicateRepaired=applyOnlySupplementsDuplicateRepair(s,now),historicalImported=applyHistoricalRentRegisterMigration(s,now),canonicalized=applyLujOFabCanonicalMigration(s,now),ajaybirRepaired=applyAjaybirAgreementRepair(s,now),r=state(s),count=generate(r,today,now);if(imported||migrated||duplicateRepaired||historicalImported||canonicalized||ajaybirRepaired||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
+  function tick(){const now=clock().toISOString(),today=indiaDate(clock()),s=loadStore(),imported=applySourceOverride(s,now),migrated=applyMonthlyControlMigration(s,now),duplicateRepaired=applyOnlySupplementsDuplicateRepair(s,now),historicalImported=applyHistoricalRentRegisterMigration(s,now),canonicalized=applyLujOFabCanonicalMigration(s,now),ajaybirRepaired=applyAjaybirAgreementRepair(s,now),lujSeptemberRepaired=applyLujSeptemberRepair(s,now),r=state(s),count=generate(r,today,now);if(imported||migrated||duplicateRepaired||historicalImported||canonicalized||ajaybirRepaired||lujSeptemberRepaired||count||r.automation.lastCheckedDate!==today){r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};if(count)r.activity.push({at:now,by:'system',action:'automatic_dues',detail:count+' monthly charge(s) generated.'});r.revision++;s.rentals=r;saveStore(s);}return count;}
   let timer;
   function start(){if(timer)return;const run=()=>{try{tick();}catch(e){console.error('[rentals] scheduler failed:',e.message);try{const s=loadStore(),r=state(s);r.automation.error='Automatic dues could not be saved. Retry from Rental income.';s.rentals=r;saveStore(s);}catch{}}};run();timer=setInterval(run,15*60*1000);timer.unref();}
   router.get('/api/expenses/rentals',(req,res)=>{if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);res.json(snapshot(loadStore(),indiaDate(clock())));});
@@ -399,4 +428,4 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     r.activity.push({at:now,by:actor,action:b.action,tenancyId:t&&t.id,detail:reason||'Updated rental register.'});r.revision++;s.rentals=r;audit(s,req,'RENTAL_'+String(b.action).toUpperCase(),'rental',t?t.id:'register',openingCorrection?{before:openingCorrection.before,after:openingCorrection.after,note:reason,correctionId:openingCorrection.id}:{after:b});saveStore(s);res.json(openingCorrection?{...snapshot(s,today),tenancyId:t.id}:{success:true,tenancyId:t&&t.id,revision:r.revision});
   });return {tick,start};
 }
-module.exports={register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,securityTimelineValid,snapshot,generate,termsAt,indiaDate,applySourceOverride,applyMonthlyControlMigration,applyOnlySupplementsDuplicateRepair,applyHistoricalRentRegisterMigration,applyLujOFabCanonicalMigration,applyAjaybirAgreementRepair};
+module.exports={applyLujSeptemberRepair,register,state,depositBalance,outstanding,creditBalance,receiptUsage,receiptRemovalError,securityTimelineValid,snapshot,generate,termsAt,indiaDate,applySourceOverride,applyMonthlyControlMigration,applyOnlySupplementsDuplicateRepair,applyHistoricalRentRegisterMigration,applyLujOFabCanonicalMigration,applyAjaybirAgreementRepair};
