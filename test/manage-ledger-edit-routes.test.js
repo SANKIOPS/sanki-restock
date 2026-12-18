@@ -76,6 +76,11 @@ test('description and date corrections require reason but never require changing
   p=preview('receipt');r=apply(p.body.fingerprint,{...intent('receipt'),date:'2098-04-18',note:'Corrected note',source:'Verified payer'});assert.equal(r.status,200,JSON.stringify(r));assert.equal(read().receipts[0].date,'2098-04-18');assert.equal(read().receipts[0].source,'Verified payer');
 });
 test('same-value edit does not append audit or save',()=>{seed();const p=preview(),before=raw(),r=apply(p.body.fingerprint,{amount:100,note:'Original transfer note'});assert.equal(r.status,200);assert.equal(r.body.unchanged,true);assert.equal(raw(),before);});
+test('a transfer reason cannot be cleared or bypassed by editing another field',()=>{
+  seed();let p=preview(),before=raw();noWrite(before,apply(p.body.fingerprint,{note:'   '}),400);
+  seed(s=>{s.transfers[0].note='';});p=preview();before=raw();noWrite(before,apply(p.body.fingerprint,{amount:125}),400);
+  p=preview();const corrected=apply(p.body.fingerprint,{note:'Reason restored before correction'});assert.equal(corrected.status,200,JSON.stringify(corrected));assert.equal(read().transfers[0].note,'Reason restored before correction');
+});
 test('full old audit history is retained beyond the legacy ten-thousand-event cap',()=>{
   const before=seed(s=>{s.auditLog=Array.from({length:10001},(_,i)=>({id:'OLD-'+i}));s.auditSeq=10001;});const p=preview();assert.equal(apply(p.body.fingerprint,{amount:101}).status,200);assert.deepEqual(read().auditLog.slice(0,10001),before.auditLog);assert.equal(read().auditLog.length,10002);
 });

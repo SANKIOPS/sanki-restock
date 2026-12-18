@@ -541,8 +541,9 @@ test('historical PERSONAL bulk controls expose the five credit choices and appro
 });
 
 test('Prashant personal funding is linked to repayments without creating income or an expense',()=>{
-  const fundingBody={account:'IndusInd Bank 8181',amount:5000,date:'2026-09-16',reference:'PF-TEST-IN-001',bankName:'Test Bank',last4:'4321',proof:'/api/expenses/photo/funding-test.jpg'};
+  const fundingBody={account:'IndusInd Bank 8181',amount:5000,date:'2026-09-16',reference:'PF-TEST-IN-001',bankName:'Test Bank',last4:'4321',note:'Temporary business funding',proof:'/api/expenses/photo/funding-test.jpg'};
   assert.equal(invoke('POST','/api/expenses/prashant-funding',{role:'claimant',body:fundingBody}).status,403);
+  assert.equal(invoke('POST','/api/expenses/prashant-funding',{role:'owner',body:{...fundingBody,note:'   '}}).status,400);
   const created=invoke('POST','/api/expenses/prashant-funding',{role:'owner',body:fundingBody});assert.equal(created.status,200);
   const id=created.body.funding.id;assert.equal(created.body.funding.due,5000);
   assert.equal(invoke('POST','/api/expenses/prashant-funding',{role:'admin',body:fundingBody}).status,409);
@@ -550,8 +551,9 @@ test('Prashant personal funding is linked to repayments without creating income 
   assert.equal(prashantFunding.status,200);
   const incoming=invoke('GET','/api/expenses/account-ledger',{role:'owner',query:{nature:'SANKI',account:'IndusInd Bank 8181',from:'2026-09-16',to:'2026-09-17'}}).body;
   assert.equal(incoming.entries.find(x=>x.id===id).credit,5000);
-  const repaymentBody={account:'Prashant Axis 3645',amount:3000,date:'2026-09-17',reference:'PF-TEST-OUT-001',proof:'/api/expenses/photo/repay-test.jpg'};
+  const repaymentBody={account:'Prashant Axis 3645',amount:3000,date:'2026-09-17',reference:'PF-TEST-OUT-001',note:'Repayment of temporary funding',proof:'/api/expenses/photo/repay-test.jpg'};
   assert.equal(invoke('POST','/api/expenses/prashant-funding/:id/repay',{role:'claimant',params:{id},body:repaymentBody}).status,403);
+  assert.equal(invoke('POST','/api/expenses/prashant-funding/:id/repay',{role:'owner',params:{id},body:{...repaymentBody,note:'   '}}).status,400);
   const repaid=invoke('POST','/api/expenses/prashant-funding/:id/repay',{role:'owner',params:{id},body:repaymentBody});assert.equal(repaid.status,200);assert.equal(repaid.body.due,2000);
   const prashantRepayment=invoke('POST','/api/expenses/prashant-funding/:id/repay',{role:'admin',params:{id},body:{...repaymentBody,amount:500,reference:'PF-TEST-OUT-003'}});
   assert.equal(prashantRepayment.status,200);assert.equal(prashantRepayment.body.due,1500);
@@ -1249,6 +1251,23 @@ test('account transfers create equal debit and credit ledger entries', () => {
   assert.equal(personalBlocked.status, 403);
 });
 
+test('manual transfer routes reject a blank reason without changing the ledgers',()=>{
+  const storePath=path.join(path.dirname(process.env.DATA_PATH),'expenses.json');
+  const before=fs.readFileSync(storePath,'utf8');
+  const result=invoke('POST','/api/expenses/transfers',{role:'owner',body:{
+    nature:'SANKI',fromAccount:'Counter Cash',toAccount:'Tiana 0425',amount:250,
+    date:'2026-08-22',proof:'/api/expenses/photo/transfer-reason.jpg',note:'   '
+  }});
+  assert.equal(result.status,400);assert.match(result.body.error,/why this transfer/i);
+  assert.equal(fs.readFileSync(storePath,'utf8'),before);
+  assert.equal(telegramRecordTransfer('gaganlambasanki',{fromAccount:'3448',toAccount:'1919',amount:500,date:'2026-08-26',proof:'/api/expenses/photo/no-reason.jpg'}).success,false);
+  assert.equal(telegramRecordNamitaTransfer('gaganlambasanki',{fromAccount:'7883',toAccount:'5464',amount:500,date:'2026-08-26',proof:'/api/expenses/photo/no-namita-reason.jpg'}).success,false);
+  const html=fs.readFileSync(path.join(__dirname,'..','public','expenses.html'),'utf8');
+  assert.match(html,/Reason for transfer — required/);assert.match(html,/if\(x\.kind==='transfer'&&!note\.trim\(\)\)/);
+  const telegram=fs.readFileSync(path.join(__dirname,'..','modules','telegram.js'),'utf8');
+  assert.doesNotMatch(telegram,/raw\|\|'Personal transfer'/);assert.match(telegram,/reason for the transfer as its caption/);
+});
+
 test('a historical transfer already included in an opening balance remains auditable without being counted twice',()=>{
   const before=invoke('GET','/api/expenses/balances',{query:{nature:'SANKI'},role:'owner'}).body.accounts.find(a=>a.name==='Axis Bank 3448').balance;
   const made=invoke('POST','/api/expenses/transfers',{role:'owner',body:{nature:'SANKI',fromAccount:'Counter Cash',toAccount:'Axis Bank 3448',amount:21000,date:'2026-08-12',proof:'/api/expenses/photo/opening-absorbed.jpg',note:'Included in opening balance'}});
@@ -1281,7 +1300,7 @@ test('claimant accounts are valid transfer endpoints in the app and Telegram', (
   const appTransfer=invoke('POST','/api/expenses/transfers',{role:'owner',body:{fromNature:'SANKI',fromAccount:'Axis Bank 3448',toNature:'SANKI',toAccount:'Arshpreet 1919',amount:1000,date:'2026-08-26',note:'Funds transferred to claimant account',proof:'/api/expenses/photo/claimant-transfer.jpg'}});
   assert.equal(appTransfer.status,200);
   assert.equal(appTransfer.body.transfer.toAccount,'Arshpreet 1919');
-  const telegramTransfer=telegramRecordTransfer('gaganlambasanki',{fromAccount:'3448',toAccount:'1919',amount:500,date:'2026-08-26',proof:'/api/expenses/photo/claimant-transfer-tg.jpg'});
+  const telegramTransfer=telegramRecordTransfer('gaganlambasanki',{fromAccount:'3448',toAccount:'1919',amount:500,date:'2026-08-26',note:'Claimant account funding',proof:'/api/expenses/photo/claimant-transfer-tg.jpg'});
   assert.equal(telegramTransfer.success,true);
   assert.equal(telegramTransfer.transfer.fromNature,'SANKI');
   assert.equal(telegramTransfer.transfer.toNature,'SANKI');
@@ -2074,19 +2093,21 @@ test('Prashant can reconcile transfers from the four managed accounts to 1919 ex
 });
 
 test('money exchange posts equal bank and cash movements without recording income or expense',()=>{
+  const missingReason=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'transfer_to_cash',bankAccount:'Axis Bank 3448',cashAccount:'Counter Cash',source:'SB Enterprises',amount:2500,date:'2099-05-01',proof:'/api/expenses/photo/exchange.jpg'}});
+  assert.equal(missingReason.status,400);assert.match(missingReason.body.error,/reason for transfer/i);
   const made=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'transfer_to_cash',bankAccount:'Axis Bank 3448',cashAccount:'Counter Cash',source:'SB Enterprises',amount:2500,date:'2099-05-01',proof:'/api/expenses/photo/exchange.jpg',note:'Cash exchange'}});
   assert.equal(made.status,200,JSON.stringify(made.body));assert.equal(made.body.transfer.classification,'money_exchange');assert.equal(made.body.transfer.fromAccount,'Axis Bank 3448');assert.equal(made.body.transfer.toAccount,'Counter Cash');assert.equal(made.body.transfer.exchangeSource,'SB Enterprises');
   const ledger=invoke('GET','/api/expenses/account-ledger',{role:'owner',query:{nature:'SANKI',account:'Counter Cash',from:'2099-05-01',to:'2099-05-01'}}).body,row=ledger.entries.find(x=>x.id===made.body.transfer.id);assert.equal(row.classification,'money_exchange');assert.equal(row.exchangeSource,'SB Enterprises');assert.equal(row.fromAccount,'Axis Bank 3448');assert.equal(row.toAccount,'Counter Cash');assert.equal(row.transferAmount,2500);assert.equal(row.by,'owner-user');
-  const reverse=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'cash_to_transfer',bankAccount:'Axis Bank 3448',cashAccount:'Counter Cash',source:'SB Enterprises',amount:900,date:'2099-05-02',proof:'/api/expenses/photo/exchange-2.jpg'}});assert.equal(reverse.status,200);assert.equal(reverse.body.transfer.fromAccount,'Counter Cash');assert.equal(reverse.body.transfer.toAccount,'Axis Bank 3448');
+  const reverse=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'cash_to_transfer',bankAccount:'Axis Bank 3448',cashAccount:'Counter Cash',source:'SB Enterprises',amount:900,date:'2099-05-02',note:'Return exchanged cash to bank',proof:'/api/expenses/photo/exchange-2.jpg'}});assert.equal(reverse.status,200);assert.equal(reverse.body.transfer.fromAccount,'Counter Cash');assert.equal(reverse.body.transfer.toAccount,'Axis Bank 3448');
   const invalid=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'cash_to_transfer',bankAccount:'Axis Bank 3448',cashAccount:'Prashant Axis 3645',source:'SB Enterprises',amount:900,date:'2099-05-02',proof:'/proof.jpg'}});assert.equal(invalid.status,400);
   const denied=invoke('POST','/api/expenses/exchanges',{role:'admin',body:{nature:'SANKI',direction:'transfer_to_cash',bankAccount:'Axis Bank 3448',cashAccount:'Counter Cash',source:'SB Enterprises',amount:100,date:'2099-05-02',proof:'/proof.jpg'}});assert.equal(denied.status,403);
   const html=fs.readFileSync(path.join(__dirname,'..','public','expenses.html'),'utf8');assert.match(html,/<option value="exchange">Exchange<\/option>/);assert.match(html,/SB Enterprises/);assert.match(html,/Transfer given → cash received/);assert.match(html,/Cash given → transfer received/);assert.match(html,/View exchange details/);assert.match(html,/Open full proof/);
 });
 
 test('money exchange records unequal received cash as an explicit historical-ledger adjustment and supports audited owner edits',()=>{
-  const missingLedger=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'transfer_to_cash',bankAccount:'Axis Bank 3448',cashAccount:'Gagan Sir Cash',source:'SB Enterprises',amount:320000,receivedAmount:300000,date:'2099-06-01',proof:'/api/expenses/photo/exchange-split.jpg'}});
+  const missingLedger=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'transfer_to_cash',bankAccount:'Axis Bank 3448',cashAccount:'Gagan Sir Cash',source:'SB Enterprises',amount:320000,receivedAmount:300000,date:'2099-06-01',note:'Receive cash against bank transfer',proof:'/api/expenses/photo/exchange-split.jpg'}});
   assert.equal(missingLedger.status,400);assert.match(missingLedger.body.error,/previous-balance ledger/i);
-  const made=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'transfer_to_cash',bankAccount:'Axis Bank 3448',cashAccount:'Gagan Sir Cash',source:'SB Enterprises',amount:320000,receivedAmount:300000,adjustmentLedger:'SB Enterprises old balance',adjustmentNote:'Adjusted against pending historical hisaab',date:'2099-06-01',proof:'/api/expenses/photo/exchange-split.jpg'}});
+  const made=invoke('POST','/api/expenses/exchanges',{role:'owner',body:{nature:'SANKI',direction:'transfer_to_cash',bankAccount:'Axis Bank 3448',cashAccount:'Gagan Sir Cash',source:'SB Enterprises',amount:320000,receivedAmount:300000,adjustmentLedger:'SB Enterprises old balance',adjustmentNote:'Adjusted against pending historical hisaab',date:'2099-06-01',note:'Receive cash against bank transfer',proof:'/api/expenses/photo/exchange-split.jpg'}});
   assert.equal(made.status,200,JSON.stringify(made.body));assert.equal(made.body.transfer.adjustmentAmount,20000);
   const source=invoke('GET','/api/expenses/account-ledger',{role:'owner',query:{nature:'SANKI',account:'Axis Bank 3448',from:'2099-06-01',to:'2099-06-01'}}).body.entries.find(x=>x.id===made.body.transfer.id);
   const destination=invoke('GET','/api/expenses/account-ledger',{role:'owner',query:{nature:'SANKI',account:'Gagan Sir Cash',from:'2099-06-01',to:'2099-06-01'}}).body.entries.find(x=>x.id===made.body.transfer.id);

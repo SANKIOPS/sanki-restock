@@ -143,6 +143,7 @@ function create(deps) {
           changes[field] = b[field];
           if (field === 'source' && !b[field].trim() && text(record.source)) fail('Receipt source cannot be cleared.', 400);
         }
+        if (selected.kind === 'transfer' && !text(has(changes, 'note') ? changes.note : record.note)) fail('Reason for transfer is required.', 400);
         if (!Object.keys(changes).length) fail('Choose a transaction field to change.', 400);
         protect(s, selected, snapshot.external, changes.date || record.date,preparedEvidence);
         if (!Object.entries(changes).some(([field, value]) => value !== (record[field] == null && ['source', 'note'].includes(field) ? '' : record[field]))) return res.json({ success: true, unchanged: true, entry: clone(record) });
