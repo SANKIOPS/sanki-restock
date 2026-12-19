@@ -149,7 +149,8 @@ test('claimant plus an operational role can navigate its tools but not finance m
   const user = person('claimant', 'inventory');
   assert.equal(userCanAccessPath(user, '/manage.html'), true);
   const actual = keys(catalog(user, { ...config, claimantOnly: true }));
-  assert.ok(actual.includes('inventory'));
+  assert.equal(actual.includes('inventory'), false);
+  assert.ok(actual.includes('inventory-care'));
   assert.ok(actual.includes('purchases'));
   for (const key of ['vendors', 'categories', 'groups', 'expenses', 'transactions']) assert.equal(actual.includes(key), false, key);
 });

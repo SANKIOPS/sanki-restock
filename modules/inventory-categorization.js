@@ -24,6 +24,10 @@ function canViewInventoryCosts(req) {
   const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role].filter(Boolean);
   return roles.some(role => ['owner', 'admin', 'inventory'].includes(String(role).toLowerCase()));
 }
+function canViewInventoryVendors(req) {
+  const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role].filter(Boolean);
+  return roles.some(role => String(role).toLowerCase() === 'owner');
+}
 require('./inventory-visual-search').register(router, async () => {
   if (!visualCatalog.products || Date.now()-visualCatalog.at>30*60*1000) {
     if (!visualCatalogInflight) visualCatalogInflight = fetchProducts(catalogClient).then(live => {
@@ -215,7 +219,7 @@ router.post('/api/inventory-costs/set', async (req, res) => {
 router.get('/api/inventory-categorization/catalog', async (req, res) => {
   try {
     const { snapshot: live, ...refresh } = inventoryState.readSnapshot(req.query.refresh === '1');
-    const options = { includeCosts: canViewInventoryCosts(req) };
+    const options = { includeCosts: canViewInventoryCosts(req), includeVendors: canViewInventoryVendors(req) };
     res.json({ success: true, source: 'Shopify quantities', at: live?.at || null, products: live && live.at !== req.query.knownAt ? inventoryState.catalog(live, DATA, undefined, options) : null, ...refresh });
   } catch (error) { res.status(502).json({ success: false, error: String(error.message || error) }); }
 });

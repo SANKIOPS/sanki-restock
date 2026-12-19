@@ -131,14 +131,23 @@ test('shared authenticated endpoints remain available to all roles', () => {
   assert.equal(apiAllowedForUser(user('claimant'), '/api/stock-search/refresh', 'GET'), false);
 });
 
-test('Stylists browse Stock Search and Inventory Dashboard without cleaning access', () => {
+test('Stylists browse only Stock Search without Control Centre or cleaning access', () => {
   assert.deepEqual(
     visibleFor(user('stocksearch')).map(module => module.key),
-    ['stock-search', 'inventory-dashboard']
+    ['stock-search']
   );
-  assert.deepEqual(allowedPagesForUser(user('stocksearch')).sort(), ['/inventory.html', '/rack-locations.html']);
-  assert.equal(userCanAccessPath(user('stocksearch'), '/inventory.html'), true);
+  assert.deepEqual(allowedPagesForUser(user('stocksearch')), ['/rack-locations.html']);
+  assert.equal(userCanAccessPath(user('stocksearch'), '/inventory.html'), false);
   assert.equal(userCanAccessPath(user('stocksearch'), '/inventory-care.html'), false);
+});
+
+test('Inventory Control Centre is Owner-only even for broad or operational roles', () => {
+  assert.equal(userCanAccessPath(user('owner'), '/inventory.html'), true);
+  for (const role of ['admin', 'inventory', 'warehouse', 'sales', 'stocksearch']) {
+    assert.equal(userCanAccessPath(user(role), '/inventory.html'), false, role);
+    assert.equal(visibleFor(user(role)).some(module => module.key === 'inventory-dashboard'), false, role);
+  }
+  assert.equal(visibleFor(user('owner')).some(module => module.key === 'inventory-dashboard'), true);
 });
 
 test('Stylist catalogue access supports galleries and temporary photo search but excludes stock writes', () => {
@@ -172,7 +181,7 @@ test('Stylists page permission cannot be broadened from the admin editor', () =>
   const usersSource = fs.readFileSync(path.join(__dirname, '..', 'modules', 'auth-users.js'), 'utf8');
   const adminSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin-users.html'), 'utf8');
   assert.match(usersSource, /role === 'stocksearch'[\s\S]*?fixed to read-only Stock Search/);
-  assert.match(adminSource, /r\.id === 'stocksearch'[\s\S]*?Locked — Stock Search & Inventory Dashboard, view-only/);
+  assert.match(adminSource, /r\.id === 'stocksearch'[\s\S]*?Locked — Stock Search only, view-only/);
 });
 
 test('safe PWA update assets remain public so expired sessions can recover', () => {
@@ -267,15 +276,15 @@ test('Prashant sees only the requested operational workspace even with an Admin 
   const p={username:'Prashant',role:'admin',roles:['admin']};
   assert.deepEqual(visibleFor(p).map(module=>module.key),[
     'manage',
-    'inventory-dashboard','inventory-care',
+    'inventory-care',
     'procurement','fresh-proc','size-tracker',
     'compact-reports','pl','rentals','expenses','salary','incentives',
     'model-calendar','content-production','daily-sop'
   ]);
-  for(const page of ['/inventory.html','/inventory-care.html','/procurement.html','/fresh-procurement.html','/size-tracker.html','/pnl.html','/rentals.html','/expenses.html','/salary.html','/incentives.html','/model-calendar.html']){
+  for(const page of ['/inventory-care.html','/procurement.html','/fresh-procurement.html','/size-tracker.html','/pnl.html','/rentals.html','/expenses.html','/salary.html','/incentives.html','/model-calendar.html']){
     assert.equal(userCanAccessPath(p,page),true,page);
   }
-  for(const page of ['/dashboard.html','/rack-locations.html','/orders.html','/seo-control.html','/meta-ads.html','/catalogue-images.html','/admin-users.html']){
+  for(const page of ['/inventory.html','/dashboard.html','/rack-locations.html','/orders.html','/seo-control.html','/meta-ads.html','/catalogue-images.html','/admin-users.html']){
     assert.equal(userCanAccessPath(p,page),false,page);
   }
   assert.equal(apiAllowedForUser(p,'/api/expenses/list','GET'),true);

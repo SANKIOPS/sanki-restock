@@ -114,15 +114,22 @@ function catalog(s, physical, purchases = metadata.loadPurchases(), options = {}
     const p = item.product, base = old.get(p.handle) || {};
     if (!products.has(p.handle)) {
       const posted = postedByHandle.get(p.handle) || [];
-      products.set(p.handle, { ...base, ...metadata.resolveMetadata(p, base, posted), handle: p.handle, title: p.title, updatedAt: p.updatedAt || base.updatedAt || '', image: p.featuredImage?.url || base.image || null, images: p.featuredImage?.url ? [p.featuredImage.url] : (base.images || []), variants: [] });
+      const vendorDetails = options.includeVendors ? { vendors: metadata.resolveVendors(posted) } : {};
+      products.set(p.handle, { ...base, ...metadata.resolveMetadata(p, base, posted), ...vendorDetails, handle: p.handle, title: p.title, updatedAt: p.updatedAt || base.updatedAt || '', image: p.featuredImage?.url || base.image || null, images: p.featuredImage?.url ? [p.featuredImage.url] : (base.images || []), variants: [] });
     }
     const previous = (base.variants || []).find(v => String(v.sku).trim().toUpperCase() === item.sku) || {};
     const q = quantities(item, s.mapping), racks = rackFor(item.sku);
     const cost = options.includeCosts ? { unitCost: item.unitCost ?? null } : {};
-    products.get(p.handle).variants.push({ ...previous, sku: item.sku, variant: item.variant, selectedOptions: item.selectedOptions || [], colour: item.colour || previous.colour || '', size: item.size || previous.size || '', price: item.price ?? null, ...cost, inventoryItemId: item.id, ...q, ...racks, rackReferenceNeedsVerification: racks.rackReferenceNeedsVerification || (q.warehouseQty > 0 && !racks.warehouseRacks.length) });
+    const purchaseRows = purchases.get(item.sku) || [];
+    const vendorDetails = options.includeVendors ? { vendors: metadata.resolveVendors(purchaseRows), wasReceived: purchaseRows.some(row => Number(row.receivedQty) > 0) } : {};
+    products.get(p.handle).variants.push({ ...previous, sku: item.sku, variant: item.variant, selectedOptions: item.selectedOptions || [], colour: item.colour || previous.colour || '', size: item.size || previous.size || '', price: item.price ?? null, ...cost, ...vendorDetails, inventoryItemId: item.id, ...q, ...racks, rackReferenceNeedsVerification: racks.rackReferenceNeedsVerification || (q.warehouseQty > 0 && !racks.warehouseRacks.length) });
   }
   return [...products.values()].map(p => {
     for (const k of Object.keys(quantities({ levels: [] }))) p[k] = p.variants.reduce((n, v) => n + v[k], 0);
+    if (!options.includeVendors) {
+      delete p.vendor; delete p.vendors;
+      for (const variant of p.variants) { delete variant.vendor; delete variant.vendors; delete variant.wasReceived; }
+    }
     return p;
   });
 }

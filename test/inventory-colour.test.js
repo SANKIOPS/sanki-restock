@@ -74,6 +74,29 @@ test('size-only Shopify colour values are excluded while valid fallback colours 
   assert.equal(view.variantColour({selectedOptions:[{name:'Shade',value:'L'}],colour:'Olive Green',variant:'L'},{}),'Olive Green','a valid legacy shade survives a misnamed size option');
 });
 
+test('compact size matrix distinguishes available, sourced-zero and never-sourced standard sizes',()=>{
+  const c={filters:{},view};
+  vm.runInNewContext(ui.slice(ui.indexOf('function standardSize('),ui.indexOf('function addSizeSummaries(')),c);
+  const p=product('size-matrix',[
+    variant('26','Black',1,{size:'26',wasReceived:true}),
+    variant('28','Black',0,{size:'28',wasReceived:true,totalQty:0}),
+    variant('34','Black',0,{size:'34',wasReceived:false,totalQty:0})
+  ]);
+  const matrix=Array.from(c.sizeMatrix(p),item=>({...item}));
+  assert.deepEqual(matrix.map(item=>item.size),['26','28','30','32','34','36']);
+  assert.deepEqual(matrix.map(item=>item.value),['1','0','—','—','—','—']);
+  assert.deepEqual(matrix.map(item=>item.state),['available','zero','never','never','never','never']);
+});
+
+test('vendor directory labels casual, funky and common vendors without artificial choices',()=>{
+  const c={activeStore:'sanki',products:[
+    product('casual',[variant('C','Black',1,{vendors:['CASUAL HOUSE']})],{vendors:['CASUAL HOUSE','COMMON CO']}),
+    product('funky',[variant('F','Black',1,{vendors:['FUNKY HOUSE']})],{collection:'SANKI Funky',vendors:['FUNKY HOUSE','COMMON CO']})
+  ]};
+  vm.runInNewContext(ui.slice(ui.indexOf('function storeDefinition('),ui.indexOf('function inMode(')),c);
+  assert.deepEqual(Array.from(c.vendorDirectory(),v=>[v.name,v.kind]),[['CASUAL HOUSE','Casual'],['COMMON CO','Casual + Funky'],['FUNKY HOUSE','Funky']]);
+});
+
 test('custom shade names and numbers within real colour labels are preserved',()=>{
   for(const value of ['Petrol','Mauve','Dusty Rose','Blue 2','Navy 19','Pantone 19-4052','Black / White']){
     const expected=view.colourLabel(value);
@@ -149,11 +172,11 @@ test('image result opens the selected article in the correct availability view a
 });
 test('colour filter restores from URL navigation and is retained alongside existing collection/category filters',()=>{
   const urlValues={filter_colour:' black ',filter_collection:'SANKI Casuals',filter_category:'Trousers'},saved=[];
-  const c={filters:{},SankiNavigation:{text:(key,pattern,fallback)=>urlValues[key]||fallback,set:context=>saved.push(context)},view,mode:'all',page:2,q:''};
+  const c={filters:{},SankiNavigation:{text:(key,pattern,fallback)=>urlValues[key]||fallback,set:context=>saved.push(context)},view,mode:'all',page:2,q:'',renderStoreTabs(){}};
   vm.runInNewContext(ui.slice(ui.indexOf('var fields='),ui.indexOf("document.getElementById('search').value=q;")),c);
   vm.runInNewContext(ui.slice(ui.indexOf('function normalizeFilters('),ui.indexOf('function buildFilters(')),c);
   c.normalizeFilters();assert.equal(c.filters.Colour,'Black');assert.equal(c.filters.Collection,'SANKI Casuals');assert.equal(c.filters.Category,'Trousers');
-  const start=ui.indexOf(' var context={view:mode,page:page,search:q};');
+  const start=ui.indexOf(' var context={store:');
   vm.runInNewContext(ui.slice(start,ui.indexOf("\n if(mode==='attention'",start)),c);
   assert.equal(saved[0].filter_colour,'Black');assert.equal(saved[0].filter_collection,'SANKI Casuals');assert.equal(saved[0].filter_category,'Trousers');assert.equal(saved[0].page,2);
 });

@@ -42,12 +42,19 @@ function loadPurchases(file = process.env.PROCUREMENT_PATH || path.join(process.
       for (const line of po.lines || []) {
         const sku = String(line.sku || '').trim().toUpperCase();
         if (!sku) continue;
-        const values = { category: line.category || line.productType, productType: line.productType, fit: line.fit, gender: line.audience, collection: po.line, design: line.designName, fabric: line.fabric, season: line.season, sleeves: line.sleeves };
+        const values = { category: line.category || line.productType, productType: line.productType, fit: line.fit, gender: line.audience, collection: po.line, design: line.designName, fabric: line.fabric, season: line.season, sleeves: line.sleeves, vendor: line.vendor || po.vendor, receivedQty: Number(line.qty) || 0 };
         bySku.set(sku, (bySku.get(sku) || []).concat(values));
       }
     }
   } catch (_) { /* Catalogue reads must still work without a purchase register. */ }
   return bySku;
+}
+function resolveVendors(purchases = []) {
+  const ignored = /^(unknown|unrecorded|not recorded|vendor not recorded|multiple vendors|n\/a|-)$/i;
+  const vendors = purchases.map(p => String(p && p.vendor || '').trim()).filter(v => v && !ignored.test(v));
+  const unique = new Map();
+  for (const vendor of vendors) if (!unique.has(vendor.toLowerCase())) unique.set(vendor.toLowerCase(), vendor);
+  return [...unique.values()].sort((a, b) => a.localeCompare(b));
 }
 function resolveMetadata(product, physical = {}, purchases = []) {
   const tags = Array.isArray(product.tags) ? product.tags : String(product.tags || '').split(',');
@@ -70,4 +77,4 @@ function resolveMetadata(product, physical = {}, purchases = []) {
   for (const field of ['category', 'collection', 'fit', 'gender']) if (!clean(values[field])) issues.push('Missing ' + tagNames[field].toLowerCase());
   return { ...values, classificationIssues: issues };
 }
-module.exports = { graphqlFields, normalize, loadPurchases, resolveMetadata, createMetadataReader };
+module.exports = { graphqlFields, normalize, loadPurchases, resolveMetadata, resolveVendors, createMetadataReader };

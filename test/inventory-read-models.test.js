@@ -48,7 +48,7 @@ test('posted purchasing records fill missing fields, unposted records do not, an
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sanki-metadata-')),file=path.join(dir,'purchases.json');
   try{
     fs.writeFileSync(file,JSON.stringify({pos:{one:{status:'posted',line:'casuals',lines:[{sku:'sa1',productType:'SHIRT',fit:'Regular',audience:'Women'}]},two:{status:'received',line:'funky',lines:[{sku:'sa1',fit:'Baggy'},{sku:'sa2',productType:'Jeans'}]}}}));
-    const purchases=loadPurchases(file);assert.equal(purchases.has('SA2'),false);
+    const purchases=loadPurchases(file);assert.equal(purchases.has('SA2'),false);assert.equal(purchases.get('SA1')[0].receivedQty,0);
     const result=resolveMetadata({productType:'Shirt'},{},purchases.get('SA1'));assert.equal(result.category,'Shirts');assert.equal(result.fit,'Regular');assert.equal(result.gender,'Women');assert.equal(result.collection,'SANKI Casuals');
     const conflicting=resolveMetadata({productType:'Shirt'},{},[{fit:'Baggy'},{fit:'Oversized'}]);assert.equal(conflicting.fit,'');assert.ok(conflicting.classificationIssues.some(x=>x.startsWith('Conflicting fit')));
   }finally{fs.rmSync(dir,{recursive:true});}
@@ -115,4 +115,15 @@ test('inventory catalogue exposes landed cost only when the caller is authorised
   const privateProducts=inventory.catalog(snapshot,[],new Map(),{includeCosts:true});
   assert.equal(Object.hasOwn(publicProducts[0].variants[0],'unitCost'),false);
   assert.equal(privateProducts[0].variants[0].unitCost,321.5);
+});
+test('inventory catalogue exposes real purchase vendors and received history only to the Owner view',()=>{
+  const snapshot=live(),purchases=new Map([['SA1',[{vendor:'CHAOUFI',receivedQty:2},{vendor:'chaoufi',receivedQty:0},{vendor:'Vendor not recorded',receivedQty:1}]]]);
+  const legacy=[{handle:'tee',vendors:['SHOULD NOT LEAK'],variants:[{sku:'SA1',vendors:['SHOULD NOT LEAK'],wasReceived:true}]}];
+  const publicProducts=inventory.catalog(snapshot,legacy,purchases);
+  const ownerProducts=inventory.catalog(snapshot,legacy,purchases,{includeVendors:true});
+  assert.equal(Object.hasOwn(publicProducts[0],'vendors'),false);
+  assert.equal(Object.hasOwn(publicProducts[0].variants[0],'vendors'),false);
+  assert.deepEqual(ownerProducts[0].vendors,['CHAOUFI']);
+  assert.deepEqual(ownerProducts[0].variants[0].vendors,['CHAOUFI']);
+  assert.equal(ownerProducts[0].variants[0].wasReceived,true);
 });

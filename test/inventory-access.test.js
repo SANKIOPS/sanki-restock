@@ -14,7 +14,7 @@ async function accessFor(user, ok = true) {
 test('Stylist and sales inventory access excludes cleaning, movements and private costs', async () => {
   for (const role of ['stocksearch','sales']) {
     const access = await accessFor({success:true,roles:[role],allowedPages:['/inventory.html']});
-    assert.deepEqual(JSON.parse(JSON.stringify(access)),{care:false,movements:false,costs:false,categorization:false});
+    assert.deepEqual(JSON.parse(JSON.stringify(access)),{owner:false,care:false,movements:false,costs:false,categorization:false});
   }
 });
 test('Inventory access keeps cleaning private to authorised pages and retains private costs', async () => {
@@ -24,11 +24,11 @@ test('Inventory access keeps cleaning private to authorised pages and retains pr
   const removed = await accessFor({success:true,roles:['inventory'],allowedPages:['/inventory.html']});
   assert.equal(removed.care,false);
   const admin = await accessFor({success:true,roles:['admin'],allowedPages:'*'});
-  assert.deepEqual(JSON.parse(JSON.stringify(admin)),{care:true,movements:true,costs:true,categorization:true});
+  assert.deepEqual(JSON.parse(JSON.stringify(admin)),{owner:false,care:true,movements:true,costs:true,categorization:true});
 });
 test('Failed permission lookup stays closed and operational tools are not loaded on inventory', async () => {
   const failed = await accessFor({},false);
-  assert.deepEqual(JSON.parse(JSON.stringify(failed)),{care:false,movements:false,costs:false,categorization:false});
+  assert.deepEqual(JSON.parse(JSON.stringify(failed)),{owner:false,care:false,movements:false,costs:false,categorization:false});
   const html=source('inventory.html');
   assert.doesNotMatch(html,/inventory-movements\.js|inventory-shopify\.js|stock-movements|Shopify categorization/);
 });

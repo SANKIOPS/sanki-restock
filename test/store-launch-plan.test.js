@@ -27,13 +27,12 @@ test('every current product is assigned to exactly SANKI or Stockly', () => {
   ]);
 });
 
-test('inventory shows owner-only inactive launch preview without activation action', () => {
+test('inventory exposes read-only SANKI and STOCKLY selectors without activation action', () => {
   const html = fs.readFileSync(require.resolve('../public/inventory.html'), 'utf8');
   const js = fs.readFileSync(require.resolve('../public/inventory-enhancements.js'), 'utf8');
-  assert.match(html, /id="storeLaunchPlan"/);
-  assert.match(js, /Inactive draft/);
-  assert.match(js, /Current operations unchanged/);
-  assert.match(js, /zero-stock records/);
-  assert.match(js, /No activation controls are connected/);
+  assert.match(html, /id="storeTabs"/);
+  assert.match(js, /name:'SANKI',line:'Casuals',collection:'SANKI Casuals'/);
+  assert.match(js, /name:'STOCKLY',line:'Funky',collection:'SANKI Funky'/);
+  assert.match(js, /activeStore=SankiNavigation\.choice\('store',\['sanki','stockly'\].*'sanki'/);
   assert.doesNotMatch(js, /activateStockly|activate-launch|\/activate/);
 });

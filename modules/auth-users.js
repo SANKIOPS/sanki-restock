@@ -41,7 +41,7 @@ const OWNER_USER = process.env.OWNER_USER || 'gaganlambasanki';
 const PRASHANT_USER = 'prashant';
 const PRASHANT_PAGES = [
   '/daily-sop.html',
-  '/inventory.html', '/inventory-care.html',
+  '/inventory-care.html',
   '/procurement.html', '/purchase-image-review.html', '/fresh-procurement.html', '/size-tracker.html',
   '/pnl.html', '/compact-reports.html', '/rentals.html', '/expenses.html', '/salary.html', '/incentives.html',
   '/model-calendar.html', '/content-production.html'
@@ -112,7 +112,7 @@ const ROLES = [
   { id: 'special_access', label: 'Special access only', assignmentHidden: true },
   // Keep the stable role id so existing assigned users continue to work, but
   // present the role by its operational name in Users & Roles.
-  { id: 'stocksearch', label: 'Stylists (Stock Search & Inventory — view only)' }
+  { id: 'stocksearch', label: 'Stylists (Stock Search — view only)' }
 ];
 const ROLE_IDS = ROLES.map(r => r.id);
 
@@ -154,7 +154,7 @@ const DEFAULT_ROLE_PAGES = {
   claimant:    ['/expenses.html'],
   revenue:     ['/orders.html', '/coming-soon.html'],
   warehouse:   ['/orders.html', '/rack-locations.html'],
-  stocksearch: ['/rack-locations.html', '/inventory.html'],
+  stocksearch: ['/rack-locations.html'],
   special_access: ['/dashboard.html']
 };
 
@@ -193,7 +193,7 @@ function getRolePages() {
     // Stylists have a fixed browsing allow-list, including existing accounts.
     // Stored overrides cannot grant cleaning or other operational pages.
     if (r === 'image_reviewer') { out[r] = ['/image-review.html']; return; }
-    if (r === 'stocksearch') { out[r] = ['/rack-locations.html', '/inventory.html']; return; }
+    if (r === 'stocksearch') { out[r] = ['/rack-locations.html']; return; }
     out[r] = Array.isArray(overrides[r]) ? overrides[r] : seedPagesForRole(r);
   });
   return out;
@@ -261,6 +261,10 @@ function roleCanAccessPath(role, p) {
 // Union access across all of a user's roles.
 function isPrashant(user) { return String(user && user.username || '').trim().toLowerCase() === PRASHANT_USER; }
 function userCanAccessPath(user, p) {
+  // The Inventory Control Centre contains the complete commercial inventory
+  // picture. Keep the route Owner-only even if an Admin role or a persisted
+  // role-page override would otherwise grant broad access.
+  if (p === '/inventory.html') return rolesOf(user).includes('owner');
   if (p === '/daily-sop.html') return isPrashant(user) || rolesOf(user).includes('owner');
   if(rolesOf(user).length===1&&rolesOf(user)[0]==='image_reviewer')return p==='/image-review.html';
   if(rolesOf(user).length===1&&rolesOf(user)[0]==='content_team')return p==='/content-production.html';
@@ -294,7 +298,7 @@ function allowedPagesForUser(user) {
 // Prefer Stock Search only when this exact user is already allowed to use it.
 // Otherwise preserve the role's existing home instead of widening access.
 function landingForUser(user) {
-  if (isPrashant(user)) return '/inventory.html';
+  if (isPrashant(user)) return '/daily-sop.html';
   if (userCanAccessPath(user, '/rack-locations.html')) return '/rack-locations.html';
   const fallback = landingFor(user && user.role);
   if (userCanAccessPath(user, fallback)) return fallback;
