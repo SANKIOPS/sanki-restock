@@ -187,7 +187,7 @@ function samastMoneyDetails(kind){
 function reportCategory(row){const value=[row.category,row.ledger,row.appRecord?.category,row.appReceipt?.category,row.appExpense?.ledger,row.appExpense?.category].find(value=>typeof value==='string'&&value.trim());return value?value.trim().replaceAll('_',' '):'Unclassified';}
 function openSamastBankMovement(key,data,labels){
  detailGeneration++;const body=$('detailRows');body.replaceChildren();$('detailTitle').textContent=(labels[key]||({'opening':'Opening bank balance',closing:'Closing bank balance'})[key]||'Bank movement')+' · '+data.account;showDialog();
- const back=()=>openSamastBankMovement(key,data,labels);
+ const back=()=>{if(key==='attention-entry'){$('detail').close();window.SamastTenantLedgers.panel('attention');return;}openSamastBankMovement(key,data,labels);};
  if(key==='opening'||key==='closing'){
   const value=key==='opening'?data.opening:data.closing;
   table(body,['Field','Details'],[['Account',data.account],['Period',data.from+' to '+data.to],['Balance',value==null?'Not available':money(value)],['Bank evidence through',key==='opening'?data.openingEvidence.through||'Not available':data.reconciledThrough||'Not available'],['Calculated closing from movements',data.calculatedClosing==null?'Not available':money(data.calculatedClosing)],['Difference from bank closing',data.difference==null?'Not available':money(data.difference)],['Notes',(data.warnings||[]).join(' · ')||'Balances follow the existing account ledger.']],{search:false});return;
@@ -197,10 +197,11 @@ function openSamastBankMovement(key,data,labels){
  }
  const rows=data.groups[key]||[],showRecord=row=>{
   const fields=document.createElement('div');table(fields,['Field','Details'],[['Date paid / received',row.date],['Account',row.account],['Entity',row.entity||'Unclassified'],['Payer / vendor',row.party||'Not provided'],['App particulars',row.description||'Not provided'],['Category',reportCategory(row)],['App reference',row.appReference||'Not provided'],['Included amount',money(row.amount)],['Purpose',row.purpose||'Not provided'],['From account',row.fromAccount||'—'],['To account',row.toAccount||'—']],{search:false});
-  body.replaceChildren(drill('← Back to bank entries',back),fields,proofLinks([row.proof,row.proofs||[]]));
+  body.replaceChildren(drill(key==='attention-entry'?'← Back to Needs attention':'← Back to bank entries',back),fields,proofLinks([row.proof,row.proofs||[]]));
   if(row.expenseId){restoreDetailList=back;body.append(drill('Open connected app expense →',()=>openExpense(row.expenseId,[row])));}
   const evidence=document.createElement('details'),details=document.createElement('div');evidence.append(text('summary','Supporting bank evidence'));table(details,['Bank field','Saved evidence'],[['Bank entry',row.bankId||'Not provided'],['Bank date',row.bankDate||row.date],['Bank reference',row.bankReference||'Not provided'],['Bank narration',row.bankDescription||'Not provided'],['Debit',money(row.bankDebit||0)],['Credit',money(row.bankCredit||0)],['Statement status',row.statementPreview?'Validated statement; finalization pending':'Existing account ledger evidence']],{search:false});evidence.append(details);body.append(evidence);
  };
+ if(key==='attention-entry'&&rows.length===1){showRecord(rows[0]);return;}
  table(body,['Date','Entity','Category','App particulars','Reference','Amount'],rows.map(row=>[row.date,row.entity||'Unclassified',drill(reportCategory(row),()=>showRecord(row)),drill(row.description||'Not provided',()=>showRecord(row)),drill(row.appReference||row.bankId||row.id,()=>showRecord(row)),drill(money(row.amount),()=>showRecord(row))]),{search:true,label:'Search bank entries'});
  body.append(text('p','Total: '+money(rows.reduce((sum,row)=>sum+Number(row.amount||0),0)),'muted'));
 }
