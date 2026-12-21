@@ -15,7 +15,7 @@ function node(id) {
 function harness() {
   const ids = ['accountLedgerMessage', 'showAccountLedgerAdd', 'refreshAccountLedgers', 'saveAccountLedger', 'cancelAccountLedger', 'accountLedgerTable', 'accountLedgerForm', 'accountLedgerFormTitle', 'accountLedgerNature', 'accountLedgerType', 'accountLedgerName', 'accountLedgerNote', 'accountLedgerTeamAccess', 'accountLedgerProtectionNote'];
   const nodes = Object.fromEntries(ids.map(id => [id, node(id)])), calls = [];
-  const ledgers = [{ id: 'legacy-SANKI', name: '<Built in>', nature: 'SANKI', type: 'bank', typeLabel: 'Bank account', active: true, teamAccess: true, managed: false, usageCount: 0 }, { id: 'ACL-0001', name: 'Linked Bank', nature: 'SAMAST', type: 'bank', typeLabel: 'Bank account', active: true, teamAccess: true, managed: true, usageCount: 2, canArchive: true, note: 'Original note' }];
+  const ledgers = [{ id: 'legacy-SANKI', name: '<Built in>', nature: 'SANKI', type: 'bank', typeLabel: 'Bank account', active: true, teamAccess: true, managed: false, originKind: 'system_setup', createdAt: '2026-08-22T13:39:03+05:30', createdBy: 'SANKI', usageCount: 0 }, { id: 'ACL-0001', name: 'Linked Bank', nature: 'SAMAST', type: 'bank', typeLabel: 'Bank account', active: true, teamAccess: true, managed: true, originKind: 'user_created', createdAt: '2026-12-21T22:52:23+05:30', createdBy: '<owner-test>', usageCount: 2, canArchive: true, note: 'Original note' }];
   const types = [{ value: 'bank', label: 'Bank account' }, { value: 'cash', label: 'Cash account' }, { value: 'other', label: 'Other account ledger' }];
   const request = async (url, options = {}) => { const body = options.body && JSON.parse(options.body); calls.push({ url, options, body }); if (!options.method) return { success: true, ledgers, types }; return { success: true, ledgers, ledger: body }; };
   const controller = ui.create({ getElementById(id) { return nodes[id]; } }, { confirm: () => true }, { approvalNatures: ['SANKI', 'SAMAST', 'PERSONAL'] }, request, () => {});
@@ -27,6 +27,10 @@ test('ledger manager renders protected history and creates a typed ledger with e
   assert.match(h.nodes.accountLedgerTable.innerHTML, /&lt;Built in&gt;/);
   assert.match(h.nodes.accountLedgerTable.innerHTML, /Built-in · protected/);
   assert.match(h.nodes.accountLedgerTable.innerHTML, /2 linked records/);
+  assert.match(h.nodes.accountLedgerTable.innerHTML, /System ledger added 22 Aug 2026/);
+  assert.match(h.nodes.accountLedgerTable.innerHTML, /Setup record: SANKI/);
+  assert.match(h.nodes.accountLedgerTable.innerHTML, /Created 21 Dec 2026/);
+  assert.match(h.nodes.accountLedgerTable.innerHTML, /By &lt;owner-test&gt;/);
   h.controller.form(null); h.nodes.accountLedgerName.value = 'Front Desk Cash'; h.nodes.accountLedgerNature.value = 'SAMAST'; h.nodes.accountLedgerType.value = 'cash'; h.nodes.accountLedgerTeamAccess.value = 'team'; h.nodes.accountLedgerNote.value = 'Daily counter';
   assert.equal(await h.controller.save(), true);
   const call = h.calls.at(-1); assert.equal(call.url, '/api/expenses/account-ledgers');

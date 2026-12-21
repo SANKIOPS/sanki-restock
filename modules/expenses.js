@@ -336,6 +336,31 @@ const ENTITY_ACCOUNTS = {
   SAMAST: ['IndusInd Bank 7883','ICICI Bank 0993','ICICI Bank 0992','Kirti Nagar Cash'],
   PERSONAL: ['IndusInd Bank 7883','ICICI Bank 0993','ICICI Bank 0992','Gagan Personal Cash','Namita 5464','Namita Cash']
 };
+// Built-in ledgers pre-date the self-service ledger registry. These timestamps
+// identify when each ledger was introduced into the application, not when a
+// bank account was opened or physical cash was first held. New self-service
+// ledgers retain their exact creator and creation timestamp on the record.
+const BUILT_IN_ACCOUNT_LEDGER_ORIGINS = {
+  'SANKI\u0000Axis Bank 3448': { createdAt:'2026-08-21T17:20:53+05:30', createdBy:'SANKI' },
+  'SANKI\u0000Tiana 0425': { createdAt:'2026-08-20T15:27:28+05:30', createdBy:'SANKI' },
+  'SANKI\u0000Tiana Traders IndusInd 0437': { createdAt:'2026-09-25T16:02:48+05:30', createdBy:'SANKI' },
+  'SANKI\u0000Prashant Axis 3645': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'SANKI\u0000IndusInd Bank 8181': { createdAt:'2026-09-05T18:45:56+05:30', createdBy:'SANKI' },
+  'SANKI\u0000Counter Cash': { createdAt:'2026-08-21T17:20:53+05:30', createdBy:'SANKI' },
+  'SANKI\u0000Gagan Sir Cash': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'SANKI\u0000Prashant Cash': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'SANKI\u0000Services': { createdAt:'2026-10-03T18:00:35+05:30', createdBy:'SANKI' },
+  'SAMAST\u0000IndusInd Bank 7883': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'SAMAST\u0000ICICI Bank 0993': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'SAMAST\u0000ICICI Bank 0992': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'SAMAST\u0000Kirti Nagar Cash': { createdAt:'2026-08-23T16:36:56+05:30', createdBy:'SANKI' },
+  'PERSONAL\u0000IndusInd Bank 7883': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'PERSONAL\u0000ICICI Bank 0993': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'PERSONAL\u0000ICICI Bank 0992': { createdAt:'2026-08-22T13:39:03+05:30', createdBy:'SANKI' },
+  'PERSONAL\u0000Gagan Personal Cash': { createdAt:'2026-08-23T16:36:56+05:30', createdBy:'SANKI' },
+  'PERSONAL\u0000Namita 5464': { createdAt:'2026-08-25T12:26:56+05:30', createdBy:'SANKI' },
+  'PERSONAL\u0000Namita Cash': { createdAt:'2026-08-25T12:20:31+05:30', createdBy:'SANKI' }
+};
 const CLAIMANT_ACCOUNTS = {
   arshpreet: ['Arshpreet 1919','Arshpreet Cash'],
   shivam: ['Shivam 4807','Shivam Cash'],
@@ -380,9 +405,10 @@ function accountLedgerRecords(s) {
   Object.entries(ENTITY_ACCOUNTS).forEach(([nature,names])=>names.forEach(name=>{
     const canonical=canonicalAccountName(name),key=nature+'\u0000'+canonical.toLowerCase();
     if(customKeys.has(key))return;
-    legacy.push({id:'legacy-'+nature+'-'+Buffer.from(canonical).toString('base64url'),name:canonical,nature,type:inferredAccountLedgerType(canonical),typeLabel:accountLedgerTypeLabel(inferredAccountLedgerType(canonical)),active:true,teamAccess:true,managed:false,protected:true,note:'Built-in account ledger'});
+    const origin=BUILT_IN_ACCOUNT_LEDGER_ORIGINS[nature+'\u0000'+canonical]||{};
+    legacy.push({id:'legacy-'+nature+'-'+Buffer.from(canonical).toString('base64url'),name:canonical,nature,type:inferredAccountLedgerType(canonical),typeLabel:accountLedgerTypeLabel(inferredAccountLedgerType(canonical)),active:true,teamAccess:true,managed:false,protected:true,note:'Built-in account ledger',originKind:'system_setup',createdAt:origin.createdAt||'',createdBy:origin.createdBy||'System'});
   }));
-  return legacy.concat(custom.map(record=>Object.assign({},record,{name:canonicalAccountName(record.name),typeLabel:accountLedgerTypeLabel(record.type),active:record.active!==false,teamAccess:record.teamAccess!==false,managed:true,protected:false}))).sort((a,b)=>a.nature.localeCompare(b.nature)||a.name.localeCompare(b.name));
+  return legacy.concat(custom.map(record=>Object.assign({},record,{name:canonicalAccountName(record.name),typeLabel:accountLedgerTypeLabel(record.type),active:record.active!==false,teamAccess:record.teamAccess!==false,managed:true,protected:false,originKind:'user_created'}))).sort((a,b)=>a.nature.localeCompare(b.nature)||a.name.localeCompare(b.name));
 }
 function accountLedgerRecord(s,name,nature) {
   const key=canonicalAccountName(name).toLowerCase(),wanted=nature&&normalizedNature(nature);

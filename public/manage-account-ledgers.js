@@ -6,6 +6,12 @@
 })(typeof window!=='undefined'?window:this,function(){
   'use strict';
   function esc(value){return String(value==null?'':value).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+  function formatWhen(value){
+    var raw=String(value||'').trim(),date=raw&&new Date(raw);
+    if(!raw||!date||Number.isNaN(date.getTime()))return 'Date not recorded';
+    try{return new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).format(date);}
+    catch(error){return raw;}
+  }
   function create(doc,win,config,request,onBusy){
     var state={rows:[],types:[],editing:'',busy:false,bound:false};
     function el(id){return doc.getElementById(id);}
@@ -17,8 +23,9 @@
       el('accountLedgerTable').innerHTML=state.rows.map(function(row){
         var status=row.active?'Active':'Archived',history=row.usageCount?row.usageCount+' linked record'+(row.usageCount===1?'':'s'):'No linked records';
         var action=row.managed?'<button type="button" class="compact" data-edit-ledger="'+esc(row.id)+'">Edit</button> <button type="button" class="compact" data-toggle-ledger="'+esc(row.id)+'"'+(!row.active||row.canArchive?'':' disabled')+'>'+(row.active?'Archive':'Restore')+'</button>':'<span class="tag">Built-in · protected</span>';
-        return'<tr><td><b>'+esc(row.name)+'</b>'+(row.note?'<div class="hint">'+esc(row.note)+'</div>':'')+'</td><td>'+esc(row.nature==='PERSONAL'?'Gagan Sir Personal':row.nature)+'</td><td>'+esc(row.typeLabel||row.type)+'</td><td>'+esc(row.teamAccess?'Accounting team':'Owner only')+'</td><td><b>'+esc(status)+'</b><div class="hint">'+esc(history)+(row.unfinishedReconciliation?' · reconciliation pending':'')+'</div></td><td>'+action+'</td></tr>';
-      }).join('')||'<tr><td colspan="6">No account ledgers are available.</td></tr>';
+        var origin=row.managed?'<b>Created '+esc(formatWhen(row.createdAt))+'</b><div class="hint">By '+esc(row.createdBy||'Unknown user')+'</div>':'<b>System ledger added '+esc(formatWhen(row.createdAt))+'</b><div class="hint">Setup record: '+esc(row.createdBy||'System')+'</div>';
+        return'<tr><td><b>'+esc(row.name)+'</b>'+(row.note?'<div class="hint">'+esc(row.note)+'</div>':'')+'</td><td>'+esc(row.nature==='PERSONAL'?'Gagan Sir Personal':row.nature)+'</td><td>'+esc(row.typeLabel||row.type)+'</td><td>'+origin+'</td><td>'+esc(row.teamAccess?'Accounting team':'Owner only')+'</td><td><b>'+esc(status)+'</b><div class="hint">'+esc(history)+(row.unfinishedReconciliation?' · reconciliation pending':'')+'</div></td><td>'+action+'</td></tr>';
+      }).join('')||'<tr><td colspan="7">No account ledgers are available.</td></tr>';
     }
     function form(row){
       state.editing=row&&row.id||'';el('accountLedgerForm').hidden=false;el('accountLedgerFormTitle').textContent=row?'Edit '+row.name:'Create account ledger';
@@ -50,5 +57,5 @@
     function init(){bind();return load();}
     return{init:init,load:load,save:save,toggle:toggle,form:form,close:close,state:state};
   }
-  return{create:create,esc:esc};
+  return{create:create,esc:esc,formatWhen:formatWhen};
 });

@@ -32,6 +32,11 @@ test('Owner can create a typed entity ledger that becomes usable across account 
   assert.equal(created.body.ledger.name, 'HDFC Bank 4321');
   assert.equal(created.body.ledger.nature, 'SAMAST');
   assert.equal(created.body.ledger.type, 'bank');
+  assert.equal(created.body.ledger.createdBy, 'owner-test');
+  assert.match(created.body.ledger.createdAt, /^\d{4}-\d{2}-\d{2}T/);
+  const listed = created.body.ledgers.find(item => item.name === 'HDFC Bank 4321');
+  assert.equal(listed.originKind, 'user_created');
+  assert.equal(listed.createdBy, 'owner-test');
   const saved = JSON.parse(fs.readFileSync(file));
   assert.deepEqual(saved.expenses, before.expenses);
   assert.deepEqual(saved.transfers, before.transfers);
@@ -41,6 +46,18 @@ test('Owner can create a typed entity ledger that becomes usable across account 
   const config = await request('GET', '/api/expenses/config');
   for (const key of ['accountsByNature', 'bankAccountsByNature', 'reconciliationAccountsByNature', 'ledgerAccountsByNature', 'transferAccountsByNature', 'payingAccountsByNature']) assert.ok(config.body[key].SAMAST.includes('HDFC Bank 4321'), key);
   assert.equal(config.body.accountTypesByName['HDFC Bank 4321'], 'bank');
+});
+
+test('ledger catalog identifies built-in setup provenance without presenting it as a user-created ledger', async () => {
+  const catalog = await request('GET', '/api/expenses/account-ledgers');
+  const gaganCash = catalog.body.ledgers.find(item => item.nature === 'SANKI' && item.name === 'Gagan Sir Cash');
+  const personalCash = catalog.body.ledgers.find(item => item.nature === 'PERSONAL' && item.name === 'Gagan Personal Cash');
+  assert.equal(gaganCash.originKind, 'system_setup');
+  assert.equal(gaganCash.createdAt, '2026-08-22T13:39:03+05:30');
+  assert.equal(gaganCash.createdBy, 'SANKI');
+  assert.equal(personalCash.originKind, 'system_setup');
+  assert.equal(personalCash.createdAt, '2026-08-23T16:36:56+05:30');
+  assert.equal(personalCash.createdBy, 'SANKI');
 });
 
 test('explicit cash type works even when the name does not contain the word cash', async () => {
