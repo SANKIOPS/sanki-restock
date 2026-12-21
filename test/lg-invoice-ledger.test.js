@@ -25,6 +25,42 @@ test('owner-confirmed 14 August LG payment reduces vendor dues without naming an
   assert.equal(applyLgHistoricalPayment20260814(state,proc),false,'migration is idempotent');
 });
 
+test('historical LG settlement repairs missing rows even when the legacy marker survived', () => {
+  const source=fs.readFileSync(path.join(__dirname,'../modules/expenses.js'),'utf8'),start=source.indexOf('function procurementPayables('),end=source.indexOf('function ledgerMeta(',start);
+  const makePo=(id,date,historical)=>({id,vendor:'China supplier',billNo:id,datePurchase:date,origin:'china',historical:!!historical,lines:[]});
+  const proc={settings:{},pos:{P1:makePo('P1','2026-08-02'),P2:makePo('P2','2026-09-09'),P3:makePo('P3','2026-10-07')},combinedVendorInvoices:{
+    C1:{id:'C1',poIds:['P1'],vendors:['LG'],lgBillNumber:'LGfirstbill',lgDate:'2026-08-02',finalized:{amountInr:342661,allocations:{P1:342661}}},
+    C2:{id:'C2',poIds:['P2'],vendors:['LG'],lgBillNumber:'LG-001',lgDate:'2026-09-09',finalized:{amountInr:119794,allocations:{P2:119794}}},
+    C3:{id:'C3',poIds:['P3'],vendors:['LG'],lgBillNumber:'00001',lgDate:'2026-10-07',finalized:{amountInr:18909,allocations:{P3:18909}}}
+  }};
+  proc.pos.P1.historical=true;
+  const context={procurementAccounting:s=>s.procurementAccounting,loadProcurementStore:()=>proc,finalizedByPo,purchaseBillingAmount,round0:Math.round,roundMoney:x=>Math.round(Number(x)*100)/100,num:x=>Number(x)||0,poCostBreakdown:po=>({origin:po.origin,lines:[]}),proofList:(many,one)=>many||one&&[one]||[],sharedVendorIdentityKey:x=>String(x).toLowerCase(),vendorSearchRank:()=>0,audit:(s,_req,action,type,id,details)=>{s.audit.push({action,type,id,details});},Date,Object,Array,String,Math,Number,Map,Set};
+  const apply=vm.runInNewContext(source.slice(start,end)+'\napplyLgHistoricalPayment20260814;',context);
+  const state={procurementAccounting:{mediator:'LG',paymentsByPo:{P1:{payments:[{id:'PPAY-001',batchPaymentId:'PPB-SEP',amount:190000,account:'Gagan Sir Cash',date:'2026-09-18'}]}}},oneTimeMigrations:{'lg-historical-payment-2026-08-14-290000-v1':{amount:290000,appliedAt:'2026-12-01T00:00:00.000Z'}},audit:[]};
+  assert.equal(apply(state,proc),true);
+  const historical=Object.values(state.procurementAccounting.paymentsByPo).flatMap(row=>row.payments||[]).filter(payment=>payment.batchPaymentId==='HIST-LG-20260814-290000');
+  assert.equal(historical.reduce((sum,payment)=>sum+payment.amount,0),290000);
+  assert.ok(historical.some(payment=>payment.combinedInvoiceId==='C1'),'the finalized LG bill can retain payment allocations against historical child purchases');
+  assert.equal(state.oneTimeMigrations['lg-historical-payment-2026-08-14-290000-v2'].result,'restored_missing_records');
+  assert.ok(historical.every(payment=>payment.accountingExcluded===true&&payment.account===''));
+  assert.equal(apply(state,proc),false,'repair marker makes the restoration idempotent');
+});
+
+test('China sourcing ledger shows the bill and payment instead of only an opening balance', () => {
+  const source=fs.readFileSync(path.join(__dirname,'../modules/expenses.js'),'utf8'),start=source.indexOf('function procurementPayables('),end=source.indexOf('function applyLgHistoricalPayment20260814',start);
+  const proc={settings:{exRate:12,freightPerGram:1},pos:{P1:{id:'P1',vendor:'China supplier',billNo:'CN-1',datePurchase:'2026-08-02',origin:'china',lines:[{qty:1,perPcsYuan:10,weightGrams:2}]}},combinedVendorInvoices:{C1:{id:'C1',poIds:['P1'],vendors:['China supplier'],lgBillNumber:'LG-1',lgDate:'2026-08-03',finalized:{amountInr:500,allocations:{P1:500}}}}};
+  const state={procurementAccounting:{mediator:'LG',paymentsByPo:{P1:{payments:[{id:'PAY-1',batchPaymentId:'BATCH-1',amount:100,date:'2026-08-04',account:'Axis Bank 3448',reference:'UTR-1'}]}}}};
+  const context={procurementAccounting:s=>s.procurementAccounting,loadProcurementStore:()=>proc,finalizedByPo,purchaseBillingAmount,round0:Math.round,roundMoney:x=>Math.round(Number(x)*100)/100,num:x=>Number(x)||0,poCostBreakdown:po=>({origin:po.origin,lines:[]}),proofList:(many,one)=>many||one&&[one]||[],sharedVendorIdentityKey:x=>String(x).toLowerCase(),vendorSearchRank:()=>0,Date,Object,Array,String,Math,Number,Map,Set};
+  const project=vm.runInNewContext(source.slice(start,end)+'\nprocurementSourcingVendorBooks;',context),result=project(state,{from:'2026-08-01',to:'2026-12-21',procurementStore:proc});
+  assert.equal(result.vendors.length,1);
+  assert.equal(result.totalDue,400);
+  assert.equal(result.vendors[0].ledgerOpeningBalance,0);
+  assert.equal(result.vendors[0].ledgerRows.length,2);
+  assert.equal(result.vendors[0].ledgerRows[0].type,'China purchase bill');
+  assert.equal(result.vendors[0].ledgerRows[1].in,100);
+  assert.deepEqual(Array.from(result.vendors[0].tags),['China purchase bills']);
+});
+
 test('finalized LG bill appears once in sourcing ledger projection with its LG date and chosen amount', () => {
   const source = fs.readFileSync(path.join(__dirname, '../modules/expenses.js'), 'utf8');
   const start = source.indexOf('function procurementPayables('), end = source.indexOf('function ledgerMeta(', start);

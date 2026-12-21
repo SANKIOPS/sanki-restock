@@ -2083,9 +2083,9 @@ function poCostBreakdown(po, defaults) {
   const lines=(po.lines||[]).map(l=>{const qty=num(l.qty),unitPrice=num(l.perPcsYuan),weightGrams=num(l.weightGrams),goodsPerPc=india?unitPrice:unitPrice*exRate,freightPerPc=india?transportPerPc:weightGrams*freightPerGram,landedPerPc=goodsPerPc+freightPerPc;return{sku:l.sku||'',designName:l.designName||'',qty,unitPrice:roundMoney(unitPrice),weightGrams:roundMoney(weightGrams),goodsPerPc:roundMoney(goodsPerPc),freightPerPc:roundMoney(freightPerPc),landedPerPc:roundMoney(landedPerPc),lineTotal:roundMoney(landedPerPc*qty)};});
   return{origin:india?'india':'china',exRate:roundMoney(exRate),freightPerGram:roundMoney(freightPerGram),transportTotal:roundMoney(transportTotal),totalQty,goodsTotal:roundMoney(lines.reduce((n,l)=>n+l.goodsPerPc*l.qty,0)),freightTotal:roundMoney(lines.reduce((n,l)=>n+l.freightPerPc*l.qty,0)),landedTotal:roundMoney(lines.reduce((n,l)=>n+l.lineTotal,0)),formula:india?'Landed/pc = INR price/pc + (total transport / total quantity)':'Landed/pc = (Yuan price/pc x exchange rate) + (weight g/pc x freight rate/g)',lines};
 }
-function procurementPayables(s, includePaid, procurementStore) {
+function procurementPayables(s, includePaid, procurementStore, includeHistorical) {
   const cfg = procurementAccounting(s), proc = procurementStore || loadProcurementStore(), finalized = finalizedByPo(proc);
-  return Object.values(proc.pos || {}).filter(po => !po.historical)
+  return Object.values(proc.pos || {}).filter(po => !po.historical || includeHistorical)
     .map(po => {
       const state = cfg.paymentsByPo[po.id] || {}, payments = Array.isArray(state.payments) ? state.payments : [];
       const amount = finalized[po.id] ? finalized[po.id].amount : purchaseBillingAmount(po, proc.settings || {}), paidAmount = round0(payments.reduce((n, p) => n + num(p.amount), 0));
@@ -2097,7 +2097,7 @@ function procurementPayables(s, includePaid, procurementStore) {
     }).filter(x => includePaid || x.balanceDue > 0).sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 function procurementLedgerPayables(s, includePaid, procurementStore) {
-  const proc = procurementStore || loadProcurementStore(), children = procurementPayables(s, true, proc);
+  const proc = procurementStore || loadProcurementStore(), children = procurementPayables(s, true, proc, true);
   // Draft and unlinked POs are not debts in the Logistics Mediator ledger.
   // Only an explicitly finalized LG bill creates a payable here.
   const grouped = Object.values(proc.combinedVendorInvoices || {}).filter(invoice => invoice.finalized).map(invoice => {
@@ -2131,21 +2131,47 @@ function procurementLedgerPayables(s, includePaid, procurementStore) {
   return grouped.filter(item => includePaid || item.balanceDue > 0)
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
+function procurementSourcingVendorBooks(s, options) {
+  options=options||{};
+  const from=String(options.from||''),to=String(options.to||''),search=String(options.search||'').trim().toLowerCase(),detailKey=String(options.detailKey||'').trim(),summaryOnly=!!options.summaryOnly;
+  const payables=procurementLedgerPayables(s,true,options.procurementStore),vendor=procurementAccounting(s).mediator,sharedKey=sharedVendorIdentityKey(vendor);
+  if(detailKey&&detailKey!==sharedKey)return{vendors:[],totalOutstanding:0,totalDue:0,totalAdvance:0};
+  const items=[];
+  payables.forEach(payable=>{
+    const allChina=(payable.purchaseBills||[]).length>0&&(payable.purchaseBills||[]).every(bill=>bill.costBreakdown&&bill.costBreakdown.origin==='china');
+    items.push({nature:'SANKI',date:String(payable.date||''),particulars:payable.particulars,type:allChina?'China purchase bill':'Purchase bill',reference:String(payable.billNo||payable.id||''),in:0,out:roundMoney(payable.amount),entryId:payable.id,expenseId:'',editableExpense:false,kind:'expense',source:'procurement_lg',order:10});
+    (payable.payments||[]).forEach(payment=>{const proofs=proofList(payment.proofs,payment.proof);items.push({nature:'SANKI',date:String(payment.date||payable.date||''),particulars:String(payment.note||('Payment for '+payable.particulars))+(payment.account?' · '+payment.account:''),type:payment.historicalSettlement?'Historical payment':'Payment',reference:String(payment.bankReference||payment.reference||payment.id||''),in:roundMoney(payment.amount),out:0,entryId:payable.id,expenseId:'',paymentId:payment.id||'',editableExpense:false,proof:proofs[0]||'',proofs,paymentProofAvailable:proofs.length>0,kind:'payment',source:'procurement_lg',order:20});});
+  });
+  const opening=roundMoney(items.filter(item=>from&&item.date<from).reduce((sum,item)=>sum+num(item.out)-num(item.in),0));
+  const period=items.filter(item=>(!from||item.date>=from)&&(!to||item.date<=to)).sort((a,b)=>String(a.date).localeCompare(String(b.date))||num(a.order)-num(b.order)||String(a.reference).localeCompare(String(b.reference)));
+  let balance=opening;const ledgerRows=period.map(item=>{balance=roundMoney(balance+num(item.out)-num(item.in));return Object.assign({},item,{balance});});
+  const visiblePayables=payables.filter(payable=>(!from||String(payable.date||'')>=from)&&(!to||String(payable.date||'')<=to));
+  const book={sharedKey,name:vendor,nature:'SANKI',entities:['SANKI'],entityBalances:[{nature:'SANKI',count:visiblePayables.length,ledgerTransactionCount:ledgerRows.length,ledgerClosingBalance:balance}],count:visiblePayables.length,billed:round0(visiblePayables.reduce((sum,payable)=>sum+num(payable.amount),0)),paid:round0(visiblePayables.reduce((sum,payable)=>sum+num(payable.paidAmount),0)),outstanding:round0(payables.reduce((sum,payable)=>sum+num(payable.balanceDue),0)),notes:'Advanced Purchases mediator',tags:['China purchase bills'],entries:summaryOnly?[]:visiblePayables.sort((a,b)=>String(b.date+b.id).localeCompare(String(a.date+a.id))),ledgerOpeningBalance:opening,ledgerRows:summaryOnly?[]:ledgerRows,ledgerClosingBalance:balance,ledgerTransactionCount:ledgerRows.length};
+  const searchBook=summaryOnly&&search?Object.assign({},book,{ledgerRows}):book;
+  if(!Number.isFinite(vendorSearchRank(searchBook,search)))return{vendors:[],totalOutstanding:0,totalDue:0,totalAdvance:0};
+  const totalDue=Math.max(0,roundMoney(balance)),totalAdvance=Math.max(0,roundMoney(-balance));
+  return{vendors:[book],totalOutstanding:book.outstanding,totalDue,totalAdvance};
+}
 function applyLgHistoricalPayment20260814(s, procurementStore) {
-  const migrationKey='lg-historical-payment-2026-08-14-290000-v1',batchPaymentId='HIST-LG-20260814-290000';
+  const migrationKey='lg-historical-payment-2026-08-14-290000-v1',repairKey='lg-historical-payment-2026-08-14-290000-v2',batchPaymentId='HIST-LG-20260814-290000',amount=290000;
   s.oneTimeMigrations=s.oneTimeMigrations||{};
-  if(s.oneTimeMigrations[migrationKey])return false;
+  if(s.oneTimeMigrations[repairKey])return false;
   const proc=procurementStore||loadProcurementStore(),invoices=Object.values(proc.combinedVendorInvoices||{});
   const anchor=invoices.find(invoice=>invoice.finalized&&String(invoice.lgBillNumber||'').toLowerCase()==='lgfirstbill'&&String(invoice.lgDate||'').slice(0,10)==='2026-08-02'&&round0(invoice.finalized.amountInr)===342661);
   if(!anchor)return false;
   const cfg=procurementAccounting(s),payables=procurementLedgerPayables(s,true,proc).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.billNo||'').localeCompare(String(b.billNo||'')));
   const existing=Object.values(cfg.paymentsByPo||{}).flatMap(state=>state.payments||[]);
-  if(existing.some(payment=>payment.batchPaymentId===batchPaymentId))return false;
-  const totalPaid=round0(existing.reduce((sum,payment)=>sum+num(payment.amount),0)),beforeDue=round0(payables.reduce((sum,payable)=>sum+num(payable.balanceDue),0));
-  // Exact identity checks prevent a later deployment from applying this owner-
-  // confirmed correction to a changed set of books.
-  if(totalPaid!==190000||beforeDue!==291364)return false;
-  const amount=290000,allocations=[];let left=amount;
+  const historical=existing.filter(payment=>payment.batchPaymentId===batchPaymentId||(payment.historicalSettlement&&String(payment.date||'').slice(0,10)==='2026-08-14'&&round0(payment.amount)>0&&String(payment.reference||'').toLowerCase().includes('historical lg payment'))),historicalTotal=round0(historical.reduce((sum,payment)=>sum+num(payment.amount),0));
+  if(historicalTotal===amount){s.oneTimeMigrations[repairKey]={appliedAt:new Date().toISOString(),result:'already_recorded',batchPaymentId,date:'2026-08-14',amount,accountLedgerEffect:0};return true;}
+  // A partial or differently-valued historical record must be reviewed rather
+  // than silently topped up. This prevents duplicate or inferred accounting.
+  if(historicalTotal!==0)return false;
+  const beforeDue=round0(payables.reduce((sum,payable)=>sum+num(payable.balanceDue),0)),legacy=s.oneTimeMigrations[migrationKey];
+  // The exact first LG bill anchors this repair. It may run either against the
+  // owner-confirmed pre-settlement balance or to restore rows lost after the v1
+  // marker was written. No unrelated payment total is used as an identity key.
+  if(beforeDue!==291364&&!(legacy&&round0(legacy.amount)===amount&&beforeDue>=amount))return false;
+  const allocations=[];let left=amount;
   for(const payable of payables){
     if(left<=0)break;
     for(const bill of payable.purchaseBills||[]){
@@ -2162,7 +2188,8 @@ function applyLgHistoricalPayment20260814(s, procurementStore) {
     state.payments.push(payment);
     audit(s,null,'PROCUREMENT_HISTORICAL_PAYMENT_RECORDED','procurement',bill.id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SANKI',account:'',batchPaymentId,paymentId:payment.id,after:payment,note:payment.note});
   });
-  s.oneTimeMigrations[migrationKey]={appliedAt:now,batchPaymentId,date:'2026-08-14',amount,beforeDue,afterDue:beforeDue-amount,accountLedgerEffect:0,allocations:allocations.map(({payable,bill,amount:allocation})=>({lgBillId:payable.id,lgBillNumber:payable.billNo,poId:bill.id,amount:allocation}))};
+  const result={appliedAt:now,result:legacy?'restored_missing_records':'recorded',batchPaymentId,date:'2026-08-14',amount,beforeDue,afterDue:beforeDue-amount,accountLedgerEffect:0,allocations:allocations.map(({payable,bill,amount:allocation})=>({lgBillId:payable.id,lgBillNumber:payable.billNo,poId:bill.id,amount:allocation}))};
+  s.oneTimeMigrations[migrationKey]=Object.assign({},legacy||{},result);s.oneTimeMigrations[repairKey]=result;
   return true;
 }
 function ledgerMeta(s, name) {
@@ -4717,6 +4744,10 @@ router.get('/api/expenses/vendors', (req, res) => {
     return res.json({ success: true, source, asOf, from, vendors: [], lenders, loans,
       totals: { borrowed: sum('borrowed'), repaid: sum('repaid'), outstanding: sum('outstanding') }, totalDue: sum('outstanding'), totalAdvance: 0 });
   }
+  if(source==='sourcing'){
+    if((nature&&nature!=='SANKI')||!approvalNatures(req).includes('SANKI'))return res.json({success:true,summaryOnly,vendors:[],totalOutstanding:0,totalDue:0,totalAdvance:0});
+    return res.json({success:true,summaryOnly,...procurementSourcingVendorBooks(s,{from,to,search,detailKey,summaryOnly})});
+  }
   const books = {};
   // These projections are expensive on a large accounting history. Build each
   // once per request; never mutate or re-normalize the shared read snapshot.
@@ -4798,7 +4829,6 @@ router.get('/api/expenses/vendors', (req, res) => {
       if(r&&row.expenseId)b.paid-=row.out;
     }
   });
-  if(source==='sourcing'){Object.keys(books).forEach(k=>delete books[k]);if((!nature||nature==='SANKI')&&natures.includes('SANKI'))procurementLedgerPayables(s,true).forEach(p=>{const b=ensureBook('SANKI',p.vendor,{notes:'Advanced Purchases mediator'});if(!b)return;addLedgerEntry(b,p,'Procurement expense');if(from&&String(p.date||'')<from)return;if(to&&String(p.date||'')>to)return;b.billed+=p.amount;b.paid+=p.paidAmount;b.count+=1;b.entries.push(p);});}
   const finalizeBook=b=>{
     const opening=roundMoney(b.ledgerItems.filter(x=>from&&x.date<from).reduce((n,x)=>n+num(x.out)-num(x.in),0)),period=b.ledgerItems.filter(x=>(!from||x.date>=from)&&(!to||x.date<=to));
     if(summaryOnly){const balance=roundMoney(opening+period.reduce((n,x)=>n+num(x.out)-num(x.in),0));return {sharedKey:b.sharedKey,name:b.name,nature:b.nature,entities:b.entities||[b.nature],entityBalances:b.entityBalances||[],count:b.count,billed:round0(b.billed),paid:round0(b.paid),outstanding:round0(b.billed-b.paid),notes:b.notes,tags:b.tags||[],entries:[],ledgerOpeningBalance:opening,ledgerRows:[],_searchRows:search?period:[],ledgerClosingBalance:balance,ledgerTransactionCount:period.length};}
@@ -9623,7 +9653,7 @@ router.use((error,req,res,next)=>{
   res.status(500).json({success:false,error:'The accounting change could not be saved safely. Please retry once; if it continues, contact support.'});
 });
 
-module.exports = { router, summaryForPL, telegramAccountingSummary, createTelegramPersonalExpense, createTelegramPersonalReceipt, createTelegramBusinessPaidExpense, telegramBusinessCategories, telegramSuggestBusinessCategory, telegramExpense, telegramApproveExpense, telegramRejectExpense, telegramRecordPayment, telegramRecordProvisionalPayment, telegramPayingAccounts, telegramResolveAccount, telegramRecordTransfer, telegramRecordNamitaTransfer, telegramApi, parseBankStatementFile, parseBankStatementText, parseBankStatementUpload, importBankStatementUpload, reconcileBankStatementAccount, applyFinalizedOpeningVendorPayables, applyFinalizedInternalTransfers, applyFinalizedCompositeLinks, applyEx00122CashPaymentCorrection, applyMissingPerfumeSale, applyHistoricalPaytmSettlementSummary, applyOwnerConfirmedAxis3645Cases, mergeVendorRecords, applyKaluFlowersFruitsVendorMerge, applyArunJiiVendorMerge, applyShayamMondalVendorMerge, applyReviewedVendorDecisions20261009, applyEx00120ExactBankAmountCorrection, applyStrictReconciliationIdentityPolicy, applyBalancedDateAmountReconciliationPolicy, resetBankReconciliationData, applyOwnerRequestedBankReconciliationReset, applyOwnerRequestedKaluPaymentRemovals, applyOwnerConfirmedEx00032GrossPayment, applyOwnerConfirmedEx00132GrossPayment, applyVendorOverpaymentDisplayMetadata, applyLgHistoricalPayment20260814, applyEx01931ContractAdvanceRepair, canonicalAccountName, mergeAccountRecords };
+module.exports = { router, summaryForPL, telegramAccountingSummary, createTelegramPersonalExpense, createTelegramPersonalReceipt, createTelegramBusinessPaidExpense, telegramBusinessCategories, telegramSuggestBusinessCategory, telegramExpense, telegramApproveExpense, telegramRejectExpense, telegramRecordPayment, telegramRecordProvisionalPayment, telegramPayingAccounts, telegramResolveAccount, telegramRecordTransfer, telegramRecordNamitaTransfer, telegramApi, parseBankStatementFile, parseBankStatementText, parseBankStatementUpload, importBankStatementUpload, reconcileBankStatementAccount, applyFinalizedOpeningVendorPayables, applyFinalizedInternalTransfers, applyFinalizedCompositeLinks, applyEx00122CashPaymentCorrection, applyMissingPerfumeSale, applyHistoricalPaytmSettlementSummary, applyOwnerConfirmedAxis3645Cases, mergeVendorRecords, applyKaluFlowersFruitsVendorMerge, applyArunJiiVendorMerge, applyShayamMondalVendorMerge, applyReviewedVendorDecisions20261009, applyEx00120ExactBankAmountCorrection, applyStrictReconciliationIdentityPolicy, applyBalancedDateAmountReconciliationPolicy, resetBankReconciliationData, applyOwnerRequestedBankReconciliationReset, applyOwnerRequestedKaluPaymentRemovals, applyOwnerConfirmedEx00032GrossPayment, applyOwnerConfirmedEx00132GrossPayment, applyVendorOverpaymentDisplayMetadata, procurementSourcingVendorBooks, applyLgHistoricalPayment20260814, applyEx01931ContractAdvanceRepair, canonicalAccountName, mergeAccountRecords };
 // A background job must never replace unreadable financial data with blankStore().
 function loadRentalStore(){const raw=JSON.parse(fs.readFileSync(EXP_PATH,'utf8'));if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid accounts store');return loadStore();}
 const rentalJobs=require('./rental-register').register(router,{loadStore:loadRentalStore,saveStore,isOwner,audit});
