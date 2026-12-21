@@ -3,6 +3,21 @@ const {randomUUID}=require('node:crypto');
 const wf=require('./samast-rental-workflow'),{list,active,money}=wf;
 const canonicalTenant=name=>{const raw=String(name||'Tenant not assigned'),key=raw.toLowerCase().replace(/[^a-z0-9]/g,'');return key.includes('lujofab')||key.includes('kkbkh26255869962kkbk0000958')?'Luj O Fab':raw;};
 const identity=name=>canonicalTenant(name).toLowerCase().replace(/private|limited|\bpvt\b|\bltd\b/g,'').replace(/[^a-z0-9]/g,'').replace(/^amty$/, 'amtyglobal');
+// Explain already-recorded receipts separately until their bank statement is
+// finalized. These are evidence metadata, never another ledger credit or profit.
+function pendingRentalReceipts(store,end){
+ const result=[],rowTotals=new Map(),r=store.rentals||{},management=require('./samast-receipt-management');
+ for(const receipt of list(store.receipts)){
+  const evidence=receipt.bankReconciliationEvidence||{},draftId=receipt.bankReconciliationDraft||receipt.reconciliationDraft||evidence.draftId,draft=store.bankReconciliationDrafts?.[draftId],rowId=evidence.rowId||receipt.bankRowId,index=/^bank-\d+$/.test(rowId||'')?Number(rowId.slice(5)):-1,bank=draft?.transactions?.[index],decision=draft?.resolutions?.[rowId];
+  if(!active(receipt)||receipt.historicalOpening||!/^\d{4}-\d{2}-\d{2}$/.test(receipt.date||'')||receipt.date>end||!['rental_income','rental_security'].includes(receipt.receiptType)||!['SAMAST','PERSONAL'].includes(receipt.reportingNature||receipt.nature)||draft?.summary?.validated!==true||!bank||Number(bank.debit||0)>0||bank.date!==receipt.date||draft.account!==receipt.account||Number(receipt.amount)<=0||money(receipt.amount)>money(bank.credit||0)||![decision?.appId,decision?.receiptId,...list(decision?.appIds)].includes(receipt.id))continue;
+  const portions=management.portions(store,receipt,end),allocations=[];
+  for(const part of portions.rows){const original=list(r.tenancies).find(t=>t.id===part.tenancyId),tenancy=list(r.tenancies).find(t=>active(t)&&t.id===(original?.mergedInto||part.tenancyId));if(!tenancy||!wf.month(part.month)||part.amount<=0)continue;allocations.push({tenancyId:tenancy.id,partyId:identity(tenancy.tenant),tenant:canonicalTenant(tenancy.tenant),floor:tenancy.floor||'',month:part.month,amount:money(part.amount)});}
+  if(money(portions.used)>money(receipt.amount))continue;
+  const rowKey=draftId+'|'+rowId;rowTotals.set(rowKey,money((rowTotals.get(rowKey)||0)+Number(receipt.amount)));
+  result.push({_rowKey:rowKey,_bankCredit:money(bank.credit),id:receipt.id,date:receipt.date,amount:money(receipt.amount),account:receipt.account,draftId,rowId,reference:evidence.reference||bank.reference||'',particulars:receipt.particulars||receipt.note||'',allocations,security:portions.security,advance:portions.advance,unassigned:money(receipt.amount-portions.used)});
+ }
+ return result.filter(receipt=>rowTotals.get(receipt._rowKey)<=receipt._bankCredit).map(({_rowKey,_bankCredit,...receipt})=>receipt);
+}
 function build(store,{from,to,scope='selected',today}){
  const r=store.rentals||{},start=scope==='all'?'2026-08-01':from,end=scope==='all'?today:to;
  const history=require('./samast-profit').build(store,{from:'2026-08-01',to:end,receipts:list(store.receipts).filter(x=>require('./samast-receipt-management').eligible(store,x)),costs:[],salary:{},includeCarry:false});
@@ -60,7 +75,9 @@ function build(store,{from,to,scope='selected',today}){
  const unassignedReceipts=catalog.filter(r=>r.unassigned>0||r.advance>0||!r.tenancyId&&r.rent===0&&r.security===0);
  const totals=Object.fromEntries(['baseRent','gstReceived','gstPaid','gstLateFee','gstInterest','tdsAmount','netRent','bankReceived','excessReceipt'].map(key=>[key,money(selected.reduce((n,p)=>n+p[key],0))]));
  totals.gstLateFee=money(gstExpenses.filter(x=>x.kind==='late_fee').reduce((n,x)=>n+x.amount,0));totals.gstInterest=money(gstExpenses.filter(x=>x.kind==='interest').reduce((n,x)=>n+x.amount,0));
- return {success:true,from:start,to:end,scope,revision:Number(r.revision||0),register,unassignedReceipts,parties:selected.sort((a,b)=>a.tenant.localeCompare(b.tenant)),totals,unallocatedGst,gstPayments:taxSources,gstExpenses,approvals:list(r.rentApprovals).filter(a=>a.status==='pending')};
+ const pendingReceipts=pendingRentalReceipts(store,end);
+ for(const p of selected)for(const m of p.months)m.pendingReceipts=pendingReceipts.flatMap(receipt=>receipt.allocations.filter(a=>a.partyId===p.id&&a.month===m.month).map(a=>({...receipt,allocatedAmount:a.amount,floor:a.floor})));
+ return {success:true,from:start,to:end,scope,revision:Number(r.revision||0),register,unassignedReceipts,pendingReceipts,parties:selected.sort((a,b)=>a.tenant.localeCompare(b.tenant)),totals,unallocatedGst,gstPayments:taxSources,gstExpenses,approvals:list(r.rentApprovals).filter(a=>a.status==='pending')};
 }
 function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()}){
  const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''))&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
@@ -93,4 +110,4 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
  });
  router.get('/api/expenses/rentals/security-payments',(req,res)=>{if(!access(req))return res.status(403).json({success:false,error:'Owner or Prashant only.'});const s=loadStore();res.json({success:true,payments:list(s.expenses).filter(e=>active(e)&&e.securityRefund).flatMap(e=>list(e.payments).filter(p=>active(p)&&!s.bankReconciliationDrafts?.[p.bankReconciliationDraft]).map(p=>({expenseId:e.id,paymentId:p.id,date:p.date,amount:p.amount,account:p.account||e.account,proof:p.proof||e.billPhoto||'',tenant:e.securityRefund.tenancyId}))) });});
 }
-module.exports={build,register,identity,canonicalTenant};
+module.exports={build,register,identity,canonicalTenant,pendingRentalReceipts};
