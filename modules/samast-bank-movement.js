@@ -7,6 +7,9 @@ const ids=r=>[r?.id,...list(r?.sourceIds),...list(r?.linkedEntryIds),...list(r?.
 const taxes=/\bgst\b|\btds\b|income tax|tax payment|security refund|security repayment|loan principal|loan repayment|salary advance|vendor advance|credit.card repayment/i;
 function build({ledger,openingLedger,store={},movements=[],from,to,canPrivate=true}){
  const groups={received:[],expenses:[],salaries:[],personal:[],transfers:[],other:[]},sources=new Map(),warnings=[...new Set([...(ledger.balanceWarnings||[]),...(ledger.bankMovementAuthorityConflicts||[]).map(x=>x.message)])];
+ const reviewedLinks=new Map();
+ for(const [appId,link] of Object.entries(store.bankReconciliationLinks||{})){if(!link.reconciliationDraft||!link.bankRowId)continue;const key=link.reconciliationDraft+'|'+link.bankRowId,rows=reviewedLinks.get(key)||[];rows.push(appId);reviewedLinks.set(key,rows);}
+ const savedIds=bank=>{const draftId=bank.reconciliationDraftId||(bank.statementPreview?bank.reconciliation?.reconciliationId:''),rowId=Number.isInteger(bank.reconciliationDraftRowIndex)?'bank-'+bank.reconciliationDraftRowIndex:bank.statementPreview?(String(bank.id).match(/bank-\d+$/)||[])[0]:'';if(!draftId||!rowId)return[];const resolution=store.bankReconciliationDrafts?.[draftId]?.resolutions?.[rowId]||{};return[resolution.appId,...list(resolution.appIds),...(reviewedLinks.get(draftId+'|'+rowId)||[])].filter(Boolean);};
  const put=(id,row)=>{if(id)sources.set(String(id),{...row,id:String(id)});};
  for(const row of movements)put(row.id,row);
  for(const e of list(store.expenses)){
@@ -28,7 +31,7 @@ function build({ledger,openingLedger,store={},movements=[],from,to,canPrivate=tr
   const debit=cents(bank.debit),credit=cents(bank.credit);if(!debit&&!credit)continue;
   if(seen.has(bank.id)){const prior=seen.get(bank.id);if(prior!==[bank.date,debit,credit].join('|'))warnings.push('Conflicting bank movement '+bank.id+'; repeated identity was counted once.');continue;}seen.set(bank.id,[bank.date,debit,credit].join('|'));
   const direction=credit&&!debit?'in':debit&&!credit?'out':'';if(!direction){warnings.push('Bank movement '+bank.id+' has both debit and credit; review its evidence.');continue;}
-  const amount=credit||debit,candidates=ids(bank).map(id=>sources.get(id)).filter(Boolean),unique=[...new Map(candidates.map(row=>[row.id,row])).values()];
+  const amount=credit||debit,candidates=[...ids(bank),...savedIds(bank)].map(id=>sources.get(id)).filter(Boolean),unique=[...new Map(candidates.map(row=>[row.id,row])).values()];
   // Parent expense IDs are metadata, not an extra payment alongside its child.
   const linked=unique.filter(row=>!unique.some(other=>other.id!==row.id&&other.id.startsWith(row.id+'/')));
   if(linked.length===1){output(bank,linked[0],amount,direction);continue;}

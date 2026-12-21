@@ -15,7 +15,7 @@
    ui.table(body,['Particulars','Amount'],[['Opening bank balance',amount('opening',data.opening)],[labels.received,amount('received',data.totals.received)],[labels.samast,amount('samast',data.totals.samast)],[labels.personal,amount('personal',data.totals.personal)],[labels.transfers,amount('transfers',data.totals.transfers)],[labels.other,amount('other',data.totals.other)],['Closing bank balance',amount('closing',data.closing)]],{search:false});
    body.querySelector('tbody tr:last-child')?.classList.add('profit-total');
    for(const warning of data.warnings||[])body.append(ui.text('p',warning,'muted'));
-   body.append(ui.text('p','Opening + money received − all payments = '+(data.calculatedClosing==null?'not available':ui.money(data.calculatedClosing))+'. Bank verified through '+(data.reconciledThrough||'not available')+'.','muted'));
+   body.append(ui.text('p','Opening + money received − all payments = '+(data.calculatedClosing==null?'not available':ui.money(data.calculatedClosing))+'. Bank evidence through '+(data.reconciledThrough||'not available')+'.','muted'));
   }catch(error){if(token!==generation)return;body.replaceChildren(ui.text('p',error.message,'error'),ui.drill('Retry',()=>mount(report,ui)));}
  }
  window.SamastBankMovement={mount,cancel(){generation++;current=null;}};

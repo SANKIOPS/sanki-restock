@@ -189,7 +189,7 @@ function openSamastBankMovement(key,data,labels){
  const back=()=>openSamastBankMovement(key,data,labels);
  if(key==='opening'||key==='closing'){
   const value=key==='opening'?data.opening:data.closing;
-  table(body,['Field','Details'],[['Account',data.account],['Period',data.from+' to '+data.to],['Balance',value==null?'Not available':money(value)],['Bank verified through',key==='opening'?data.openingEvidence.through||'Not available':data.reconciledThrough||'Not available'],['Calculated closing from movements',data.calculatedClosing==null?'Not available':money(data.calculatedClosing)],['Difference from bank closing',data.difference==null?'Not available':money(data.difference)],['Notes',(data.warnings||[]).join(' · ')||'Balances follow the existing account ledger.']],{search:false});return;
+  table(body,['Field','Details'],[['Account',data.account],['Period',data.from+' to '+data.to],['Balance',value==null?'Not available':money(value)],['Bank evidence through',key==='opening'?data.openingEvidence.through||'Not available':data.reconciledThrough||'Not available'],['Calculated closing from movements',data.calculatedClosing==null?'Not available':money(data.calculatedClosing)],['Difference from bank closing',data.difference==null?'Not available':money(data.difference)],['Notes',(data.warnings||[]).join(' · ')||'Balances follow the existing account ledger.']],{search:false});return;
  }
  if(key==='samast'){
   table(body,['Particulars','Paid from this account'],[['Expenses',drill(money(data.totals.expenses),()=>openSamastBankMovement('expenses',data,labels))],['Salaries',drill(money(data.totals.salaries),()=>openSamastBankMovement('salaries',data,labels))]],{search:false});return;
