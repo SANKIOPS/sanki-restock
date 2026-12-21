@@ -252,6 +252,17 @@ test('ICICI verified VartaSet2 digit overlay wins over its stale numeric underla
   assert.deepEqual(cents(rows), [20550, 12050]);
 });
 
+test('ICICI verified VartaSet2 bold digit overlay wins over its stale numeric underlayer', () => {
+  const pdf = fixture();
+  const amount = pdf.pages[0].items.find(cell => cell.str === '125.25');
+  amount.str = '129.99';
+  pdf.pages[0].fonts.numeric = 'VartaSet2_Bold';
+  pdf.pages[0].items.push(item('HIL.IL', amount.transform[4], amount.transform[5], 'numeric'));
+  const rows = parseIciciCreditCardPdf(refreshText(pdf));
+  assert.equal(rows[0].debit, 125.25);
+  assert.deepEqual(cents(rows), [20550, 12050]);
+});
+
 test('ICICI known replacement amount does not inherit a credit marker from the earlier stale layer', () => {
   const pdf = fixture();
   const amount = pdf.pages[0].items.find(cell => cell.str === '125.25');
@@ -513,6 +524,16 @@ test('ICICI PDF upload resolves custom-font metadata before parsing the visible 
   assert.deepEqual(cents(rows), [20550, 12050]);
   assert.equal(rows.statementSummary.validated, true);
   assert.equal(state.operators, 1);
+  assert.deepEqual(state.fonts, ['numeric']);
+  assert.equal(state.destroyed, true);
+  assert.equal(state.fallbacks, 0);
+});
+
+test('ICICI PDF upload accepts its embedded bold custom-digit font without trusting the stale numeric layer', async () => {
+  const { state, parse } = uploadHarness({ fontName: 'VartaSet2_Bold' });
+  const rows = await parse();
+  assert.equal(rows[0].debit, 125.25);
+  assert.deepEqual(cents(rows), [20550, 12050]);
   assert.deepEqual(state.fonts, ['numeric']);
   assert.equal(state.destroyed, true);
   assert.equal(state.fallbacks, 0);

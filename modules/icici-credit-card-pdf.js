@@ -197,7 +197,7 @@ function rowAmount(items, row) {
   for (const item of items) {
     if (/^(CR|DR)$/i.test(item.text)) { marks.push(item); continue; }
     let text = item.text, encoded = false;
-    if (/^(?:[A-Z]{6}\+)?VartaSet2$/i.test(item.font)) {
+    if (/^(?:[A-Z]{6}\+)?VartaSet2(?:[_-]Bold)?$/i.test(item.font)) {
       // This is the documented glyph sequence of VartaSet2, not a guessed
       // substitution for arbitrary alphabetic narration or an unknown font.
       text = text.replace(/[H-Q]/g, char => VARTA_DIGITS[char]); encoded = true;
