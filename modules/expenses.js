@@ -558,7 +558,8 @@ function blankStore() {
     procurementAccounting: {
       mediator: 'LG',
       trackPostedFrom: process.env.PROCUREMENT_ACCOUNTING_FROM || '2026-08-21T00:00:00+05:30',
-      paymentsByPo: {}
+      paymentsByPo: {},
+      paymentsByInvoice: {}
     },
     odConfig: { 'Tiana 0425': { limit: 0, ratePct: 0 } },
     seq: 0, receivableSeq: 0, adjSeq: 0, transferSeq: 0, receiptSeq: 0, salesRefundSeq: 0, reqSeq: 0, auditSeq: 0
@@ -1925,9 +1926,10 @@ function telegramApi(method, routePath, target, input) {
   return Object.assign({status},result||{});
 }
 function procurementAccounting(s) {
-  s.procurementAccounting = Object.assign({ mediator: 'LG', trackPostedFrom: '2026-08-21T00:00:00+05:30', paymentsByPo: {} }, s.procurementAccounting || {});
+  s.procurementAccounting = Object.assign({ mediator: 'LG', trackPostedFrom: '2026-08-21T00:00:00+05:30', paymentsByPo: {}, paymentsByInvoice: {} }, s.procurementAccounting || {});
   if (s.procurementAccounting.mediator === 'Logistics Mediator') s.procurementAccounting.mediator = 'LG';
   s.procurementAccounting.paymentsByPo = s.procurementAccounting.paymentsByPo || {};
+  s.procurementAccounting.paymentsByInvoice = s.procurementAccounting.paymentsByInvoice || {};
   return s.procurementAccounting;
 }
 function loadProcurementStore() {
@@ -2100,22 +2102,28 @@ function procurementLedgerPayables(s, includePaid, procurementStore) {
   // A finalized LG bill can legitimately bundle older imported China POs.
   // Include those child records here so payments can be allocated to the bill,
   // while the finalized-invoice filter below still prevents duplicate debts.
-  const proc = procurementStore || loadProcurementStore(), children = procurementPayables(s, true, proc, true);
+  const proc = procurementStore || loadProcurementStore(), cfg = procurementAccounting(s), children = procurementPayables(s, true, proc, true);
   // Draft and unlinked POs are not debts in the Logistics Mediator ledger.
   // Only an explicitly finalized LG bill creates a payable here.
   const grouped = Object.values(proc.combinedVendorInvoices || {}).filter(invoice => invoice.finalized).map(invoice => {
     const bills = (invoice.poIds || []).map(id => children.find(item => item.id === id)).filter(Boolean);
     const amount = Number(invoice.finalized.amountInr) || 0;
-    const paidAmount = bills.reduce((sum, bill) => sum + bill.paidAmount, 0);
+    const invoiceState = (cfg.paymentsByInvoice || {})[invoice.id] || {}, invoicePayments = Array.isArray(invoiceState.payments) ? invoiceState.payments : [];
+    const paidAmount = bills.reduce((sum, bill) => sum + bill.paidAmount, 0) + invoicePayments.reduce((sum, payment) => sum + num(payment.amount), 0);
     const paymentsByReference = new Map();
+    invoicePayments.forEach(payment => {
+      const key = payment.batchPaymentId || invoice.id + '/' + payment.id;
+      if (paymentsByReference.has(key)) paymentsByReference.get(key).amount += num(payment.amount);
+      else paymentsByReference.set(key, { ...payment, id: payment.batchPaymentId || payment.id, amount: num(payment.amount) });
+    });
     bills.forEach(bill => (bill.payments || []).forEach(payment => {
       const key = payment.batchPaymentId || bill.id + '/' + payment.id;
       if (paymentsByReference.has(key)) paymentsByReference.get(key).amount += num(payment.amount);
       else paymentsByReference.set(key, { ...payment, id: payment.batchPaymentId || payment.id, amount: num(payment.amount) });
     }));
-    return { id: invoice.id, source: 'procurement_lg', nature: 'SANKI', vendor: procurementAccounting(s).mediator,
+    return { id: invoice.id, source: 'procurement_lg', nature: 'SANKI', vendor: cfg.mediator,
       supplier: (invoice.vendors || []).join(', '), billNo: invoice.lgBillNumber, date: invoice.lgDate,
-      particulars: 'LG bill ' + invoice.lgBillNumber + ' · ' + bills.length + ' purchase bill' + (bills.length === 1 ? '' : 's'),
+      particulars: 'LG bill ' + invoice.lgBillNumber + ' · ' + (invoice.poIds || []).length + ' purchase bill' + ((invoice.poIds || []).length === 1 ? '' : 's'),
       amount, paidAmount, balanceDue: Math.max(0, amount - paidAmount),
       status: paidAmount >= amount ? 'paid' : (paidAmount > 0 ? 'partially_paid' : 'approved'),
       poIds: invoice.poIds || [], purchaseBills: bills.map(bill => {
@@ -2141,7 +2149,7 @@ function procurementSourcingVendorBooks(s, options) {
   if(detailKey&&detailKey!==sharedKey)return{vendors:[],totalOutstanding:0,totalDue:0,totalAdvance:0};
   const items=[];
   payables.forEach(payable=>{
-    const allChina=(payable.purchaseBills||[]).length>0&&(payable.purchaseBills||[]).every(bill=>bill.costBreakdown&&bill.costBreakdown.origin==='china');
+    const allChina=(payable.purchaseBills||[]).length===0||(payable.purchaseBills||[]).every(bill=>bill.costBreakdown&&bill.costBreakdown.origin==='china');
     items.push({nature:'SANKI',date:String(payable.date||''),particulars:payable.particulars,type:allChina?'China purchase bill':'Purchase bill',reference:String(payable.billNo||payable.id||''),in:0,out:roundMoney(payable.amount),entryId:payable.id,expenseId:'',editableExpense:false,kind:'expense',source:'procurement_lg',order:10});
     (payable.payments||[]).forEach(payment=>{const proofs=proofList(payment.proofs,payment.proof);items.push({nature:'SANKI',date:String(payment.date||payable.date||''),particulars:String(payment.note||('Payment for '+payable.particulars))+(payment.account?' · '+payment.account:''),type:payment.historicalSettlement?'Historical payment':'Payment',reference:String(payment.bankReference||payment.reference||payment.id||''),in:roundMoney(payment.amount),out:0,entryId:payable.id,expenseId:'',paymentId:payment.id||'',editableExpense:false,proof:proofs[0]||'',proofs,paymentProofAvailable:proofs.length>0,kind:'payment',source:'procurement_lg',order:20});});
   });
@@ -2149,7 +2157,7 @@ function procurementSourcingVendorBooks(s, options) {
   const period=items.filter(item=>(!from||item.date>=from)&&(!to||item.date<=to)).sort((a,b)=>String(a.date).localeCompare(String(b.date))||num(a.order)-num(b.order)||String(a.reference).localeCompare(String(b.reference)));
   let balance=opening;const ledgerRows=period.map(item=>{balance=roundMoney(balance+num(item.out)-num(item.in));return Object.assign({},item,{balance});});
   const visiblePayables=payables.filter(payable=>(!from||String(payable.date||'')>=from)&&(!to||String(payable.date||'')<=to));
-  const book={sharedKey,name:vendor,nature:'SANKI',entities:['SANKI'],entityBalances:[{nature:'SANKI',count:visiblePayables.length,ledgerTransactionCount:ledgerRows.length,ledgerClosingBalance:balance}],count:visiblePayables.length,billed:round0(visiblePayables.reduce((sum,payable)=>sum+num(payable.amount),0)),paid:round0(visiblePayables.reduce((sum,payable)=>sum+num(payable.paidAmount),0)),outstanding:round0(payables.reduce((sum,payable)=>sum+num(payable.balanceDue),0)),notes:'Advanced Purchases mediator',tags:['China purchase bills'],entries:summaryOnly?[]:visiblePayables.sort((a,b)=>String(b.date+b.id).localeCompare(String(a.date+a.id))),ledgerOpeningBalance:opening,ledgerRows:summaryOnly?[]:ledgerRows,ledgerClosingBalance:balance,ledgerTransactionCount:ledgerRows.length};
+  const book={sharedKey,name:vendor,nature:'SANKI',entities:['SANKI'],entityBalances:[{nature:'SANKI',count:visiblePayables.length,ledgerTransactionCount:ledgerRows.length,ledgerClosingBalance:balance}],count:visiblePayables.length,billed:round0(visiblePayables.reduce((sum,payable)=>sum+num(payable.amount),0)),paid:round0(visiblePayables.reduce((sum,payable)=>sum+num(payable.paidAmount),0)),outstanding:round0(payables.reduce((sum,payable)=>sum+num(payable.amount)-num(payable.paidAmount),0)),notes:'Advanced Purchases mediator',tags:['China purchase bills'],entries:summaryOnly?[]:visiblePayables.sort((a,b)=>String(b.date+b.id).localeCompare(String(a.date+a.id))),ledgerOpeningBalance:opening,ledgerRows:summaryOnly?[]:ledgerRows,ledgerClosingBalance:balance,ledgerTransactionCount:ledgerRows.length};
   const searchBook=summaryOnly&&search?Object.assign({},book,{ledgerRows}):book;
   if(!Number.isFinite(vendorSearchRank(searchBook,search)))return{vendors:[],totalOutstanding:0,totalDue:0,totalAdvance:0};
   const totalDue=Math.max(0,roundMoney(balance)),totalAdvance=Math.max(0,roundMoney(-balance));
@@ -2158,40 +2166,28 @@ function procurementSourcingVendorBooks(s, options) {
 function applyLgHistoricalPayment20260814(s, procurementStore) {
   const migrationKey='lg-historical-payment-2026-08-14-290000-v1',repairKey='lg-historical-payment-2026-08-14-290000-v2',batchPaymentId='HIST-LG-20260814-290000',amount=290000;
   s.oneTimeMigrations=s.oneTimeMigrations||{};
-  if(s.oneTimeMigrations[repairKey])return false;
   const proc=procurementStore||loadProcurementStore(),invoices=Object.values(proc.combinedVendorInvoices||{});
   const anchor=invoices.find(invoice=>invoice.finalized&&String(invoice.lgBillNumber||'').toLowerCase()==='lgfirstbill'&&String(invoice.lgDate||'').slice(0,10)==='2026-08-02'&&round0(invoice.finalized.amountInr)===342661);
   if(!anchor)return false;
   const cfg=procurementAccounting(s),payables=procurementLedgerPayables(s,true,proc).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.billNo||'').localeCompare(String(b.billNo||'')));
-  const existing=Object.values(cfg.paymentsByPo||{}).flatMap(state=>state.payments||[]);
+  cfg.paymentsByInvoice=cfg.paymentsByInvoice||{};
+  const existing=Object.values(cfg.paymentsByPo||{}).flatMap(state=>state.payments||[]).concat(Object.values(cfg.paymentsByInvoice||{}).flatMap(state=>state.payments||[]));
   const historical=existing.filter(payment=>payment.batchPaymentId===batchPaymentId||(payment.historicalSettlement&&String(payment.date||'').slice(0,10)==='2026-08-14'&&round0(payment.amount)>0&&String(payment.reference||'').toLowerCase().includes('historical lg payment'))),historicalTotal=round0(historical.reduce((sum,payment)=>sum+num(payment.amount),0));
-  if(historicalTotal===amount){s.oneTimeMigrations[repairKey]={appliedAt:new Date().toISOString(),result:'already_recorded',batchPaymentId,date:'2026-08-14',amount,accountLedgerEffect:0};return true;}
+  if(historicalTotal===amount){if(s.oneTimeMigrations[repairKey])return false;s.oneTimeMigrations[repairKey]={appliedAt:new Date().toISOString(),result:'already_recorded',batchPaymentId,date:'2026-08-14',amount,accountLedgerEffect:0};return true;}
   // A partial or differently-valued historical record must be reviewed rather
   // than silently topped up. This prevents duplicate or inferred accounting.
   if(historicalTotal!==0)return false;
-  const beforeDue=round0(payables.reduce((sum,payable)=>sum+num(payable.balanceDue),0)),legacy=s.oneTimeMigrations[migrationKey];
+  const beforeDue=round0(payables.reduce((sum,payable)=>sum+num(payable.amount)-num(payable.paidAmount),0)),legacy=s.oneTimeMigrations[migrationKey]||s.oneTimeMigrations[repairKey];
   // The exact first LG bill anchors this repair. It may run either against the
   // owner-confirmed pre-settlement balance or to restore rows lost after the v1
   // marker was written. No unrelated payment total is used as an identity key.
   if(beforeDue!==291364&&!(legacy&&round0(legacy.amount)===amount&&beforeDue>=amount))return false;
-  const allocations=[];let left=amount;
-  for(const payable of payables){
-    if(left<=0)break;
-    for(const bill of payable.purchaseBills||[]){
-      if(left<=0)break;
-      const allocation=Math.min(left,round0(bill.balanceDue));
-      if(allocation>0){allocations.push({payable,bill,amount:allocation});left-=allocation;}
-    }
-  }
-  if(left!==0)return false;
   const now=new Date().toISOString();
-  allocations.forEach(({payable,bill,amount:allocation})=>{
-    const state=cfg.paymentsByPo[bill.id]||(cfg.paymentsByPo[bill.id]={payments:[]});state.payments=Array.isArray(state.payments)?state.payments:[];
-    const payment={id:'HIST-LG-20260814-'+String(state.payments.length+1).padStart(3,'0'),batchPaymentId,combinedInvoiceId:payable.id,linkedPoIds:payable.poIds||[],supplier:bill.supplier,amount:allocation,account:'',date:'2026-08-14',reference:'Historical LG payment before accounting start',bankReference:'',paymentType:'Historical payment',proof:'',proofs:[],note:'Owner-confirmed ₹2,90,000 payment made on 14 August 2026 before the accounting app started. Vendor ledger only; excluded from every bank and cash ledger.',paidBy:'gaganlambasanki',paidAt:now,historicalSettlement:true,accountingExcluded:true};
-    state.payments.push(payment);
-    audit(s,null,'PROCUREMENT_HISTORICAL_PAYMENT_RECORDED','procurement',bill.id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SANKI',account:'',batchPaymentId,paymentId:payment.id,after:payment,note:payment.note});
-  });
-  const result={appliedAt:now,result:legacy?'restored_missing_records':'recorded',batchPaymentId,date:'2026-08-14',amount,beforeDue,afterDue:beforeDue-amount,accountLedgerEffect:0,allocations:allocations.map(({payable,bill,amount:allocation})=>({lgBillId:payable.id,lgBillNumber:payable.billNo,poId:bill.id,amount:allocation}))};
+  const state=cfg.paymentsByInvoice[anchor.id]||(cfg.paymentsByInvoice[anchor.id]={payments:[]});state.payments=Array.isArray(state.payments)?state.payments:[];
+  const payment={id:'HIST-LG-20260814-001',batchPaymentId,combinedInvoiceId:anchor.id,linkedPoIds:anchor.poIds||[],supplier:(anchor.vendors||[]).join(', '),amount,account:'',date:'2026-08-14',reference:'Historical LG payment before accounting start',bankReference:'',paymentType:'Historical payment',proof:'',proofs:[],note:'Owner-confirmed ₹2,90,000 payment made on 14 August 2026 before the accounting app started. Vendor ledger only; excluded from every bank and cash ledger.',paidBy:'gaganlambasanki',paidAt:now,historicalSettlement:true,accountingExcluded:true};
+  state.payments.push(payment);
+  audit(s,null,'PROCUREMENT_HISTORICAL_PAYMENT_RECORDED','procurement_lg',anchor.id,{user:'gaganlambasanki',device:'Owner-directed deployment',nature:'SANKI',account:'',batchPaymentId,paymentId:payment.id,after:payment,note:payment.note});
+  const result={appliedAt:now,result:legacy?'restored_missing_records':'recorded',batchPaymentId,date:'2026-08-14',amount,beforeDue,afterDue:beforeDue-amount,accountLedgerEffect:0,allocations:[{lgBillId:anchor.id,lgBillNumber:anchor.lgBillNumber,amount}]};
   s.oneTimeMigrations[migrationKey]=Object.assign({},legacy||{},result);s.oneTimeMigrations[repairKey]=result;
   return true;
 }

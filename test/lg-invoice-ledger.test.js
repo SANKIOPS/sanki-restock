@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { finalizedByPo } = require('../modules/lg-invoices');
 const { purchaseBillingAmount, purchasePaymentStatus } = require('../modules/purchase-payment-status');
+const accountingPayments = state => Object.values(state.procurementAccounting.paymentsByPo || {}).concat(Object.values(state.procurementAccounting.paymentsByInvoice || {})).flatMap(row => row.payments || []);
 test('owner-confirmed 14 August LG payment reduces vendor dues without naming an account', () => {
   const source=fs.readFileSync(path.join(__dirname,'../modules/expenses.js'),'utf8'),start=source.indexOf('function procurementPayables('),end=source.indexOf('function ledgerMeta(',start);
   const context={procurementAccounting:s=>s.procurementAccounting,loadProcurementStore:()=>proc,finalizedByPo,purchaseBillingAmount,round0:Math.round,num:x=>Number(x)||0,poCostBreakdown:()=>({lines:[]}),audit:(s,_req,action,type,id,details)=>{s.audit.push({action,type,id,details});},Date,Object,Array,String,Math};
@@ -18,7 +19,7 @@ test('owner-confirmed 14 August LG payment reduces vendor dues without naming an
   applyLgHistoricalPayment20260814=vm.runInNewContext(source.slice(start,end)+'\napplyLgHistoricalPayment20260814;',context);
   const state={procurementAccounting:{mediator:'LG',paymentsByPo:{P1:{payments:[{id:'PPAY-001',batchPaymentId:'PPB-SEP',amount:190000,account:'Gagan Sir Cash',date:'2026-09-18'}]}}},oneTimeMigrations:{},audit:[]};
   assert.equal(applyLgHistoricalPayment20260814(state,proc),true);
-  const historical=Object.values(state.procurementAccounting.paymentsByPo).flatMap(row=>row.payments||[]).filter(payment=>payment.batchPaymentId==='HIST-LG-20260814-290000');
+  const historical=accountingPayments(state).filter(payment=>payment.batchPaymentId==='HIST-LG-20260814-290000');
   assert.equal(historical.reduce((sum,payment)=>sum+payment.amount,0),290000);
   assert.ok(historical.every(payment=>payment.date==='2026-08-14'&&payment.account===''&&payment.accountingExcluded===true));
   assert.equal(342661+119794+18909-190000-historical.reduce((sum,payment)=>sum+payment.amount,0),1364);
@@ -28,19 +29,20 @@ test('owner-confirmed 14 August LG payment reduces vendor dues without naming an
 test('historical LG settlement repairs missing rows even when the legacy marker survived', () => {
   const source=fs.readFileSync(path.join(__dirname,'../modules/expenses.js'),'utf8'),start=source.indexOf('function procurementPayables('),end=source.indexOf('function ledgerMeta(',start);
   const makePo=(id,date,historical)=>({id,vendor:'China supplier',billNo:id,datePurchase:date,origin:'china',historical:!!historical,lines:[]});
-  const proc={settings:{},pos:{P1:makePo('P1','2026-08-02'),P2:makePo('P2','2026-09-09'),P3:makePo('P3','2026-10-07')},combinedVendorInvoices:{
-    C1:{id:'C1',poIds:['P1'],vendors:['LG'],lgBillNumber:'LGfirstbill',lgDate:'2026-08-02',finalized:{amountInr:342661,allocations:{P1:342661}}},
+  const proc={settings:{},pos:{P2:makePo('P2','2026-09-09')},combinedVendorInvoices:{
+    C1:{id:'C1',poIds:['MISSING-HISTORICAL-PO'],vendors:['LG'],lgBillNumber:'LGfirstbill',lgDate:'2026-08-02',finalized:{amountInr:342661,allocations:{'MISSING-HISTORICAL-PO':342661}}},
     C2:{id:'C2',poIds:['P2'],vendors:['LG'],lgBillNumber:'LG-001',lgDate:'2026-09-09',finalized:{amountInr:119794,allocations:{P2:119794}}},
-    C3:{id:'C3',poIds:['P3'],vendors:['LG'],lgBillNumber:'00001',lgDate:'2026-10-07',finalized:{amountInr:18909,allocations:{P3:18909}}}
+    C3:{id:'C3',poIds:['MISSING-PO-3'],vendors:['LG'],lgBillNumber:'00001',lgDate:'2026-10-07',finalized:{amountInr:18909,allocations:{'MISSING-PO-3':18909}}}
   }};
-  proc.pos.P1.historical=true;
   const context={procurementAccounting:s=>s.procurementAccounting,loadProcurementStore:()=>proc,finalizedByPo,purchaseBillingAmount,round0:Math.round,roundMoney:x=>Math.round(Number(x)*100)/100,num:x=>Number(x)||0,poCostBreakdown:po=>({origin:po.origin,lines:[]}),proofList:(many,one)=>many||one&&[one]||[],sharedVendorIdentityKey:x=>String(x).toLowerCase(),vendorSearchRank:()=>0,audit:(s,_req,action,type,id,details)=>{s.audit.push({action,type,id,details});},Date,Object,Array,String,Math,Number,Map,Set};
   const apply=vm.runInNewContext(source.slice(start,end)+'\napplyLgHistoricalPayment20260814;',context);
-  const state={procurementAccounting:{mediator:'LG',paymentsByPo:{P1:{payments:[{id:'PPAY-001',batchPaymentId:'PPB-SEP',amount:190000,account:'Gagan Sir Cash',date:'2026-09-18'}]}}},oneTimeMigrations:{'lg-historical-payment-2026-08-14-290000-v1':{amount:290000,appliedAt:'2026-12-01T00:00:00.000Z'}},audit:[]};
+  const staleMarker={amount:290000,appliedAt:'2026-12-01T00:00:00.000Z'};
+  const state={procurementAccounting:{mediator:'LG',paymentsByPo:{P2:{payments:[{id:'PPAY-001',batchPaymentId:'PPB-SEP',amount:190000,account:'Gagan Sir Cash',date:'2026-09-18'}]}}},oneTimeMigrations:{'lg-historical-payment-2026-08-14-290000-v1':staleMarker,'lg-historical-payment-2026-08-14-290000-v2':staleMarker},audit:[]};
   assert.equal(apply(state,proc),true);
-  const historical=Object.values(state.procurementAccounting.paymentsByPo).flatMap(row=>row.payments||[]).filter(payment=>payment.batchPaymentId==='HIST-LG-20260814-290000');
+  const historical=accountingPayments(state).filter(payment=>payment.batchPaymentId==='HIST-LG-20260814-290000');
   assert.equal(historical.reduce((sum,payment)=>sum+payment.amount,0),290000);
-  assert.ok(historical.some(payment=>payment.combinedInvoiceId==='C1'),'the finalized LG bill can retain payment allocations against historical child purchases');
+  assert.ok(historical.some(payment=>payment.combinedInvoiceId==='C1'),'the finalized LG bill retains its settlement even after historical child purchases are unavailable');
+  assert.equal(state.procurementAccounting.paymentsByInvoice.C1.payments.length,1);
   assert.equal(state.oneTimeMigrations['lg-historical-payment-2026-08-14-290000-v2'].result,'restored_missing_records');
   assert.ok(historical.every(payment=>payment.accountingExcluded===true&&payment.account===''));
   assert.equal(apply(state,proc),false,'repair marker makes the restoration idempotent');
