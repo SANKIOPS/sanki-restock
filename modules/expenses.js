@@ -6747,6 +6747,15 @@ function draftReconciliation(s,draft,options={}){
   }
   return view.success?bankAmountAuthorityPolicy.decorate(s,draft,view):view;
 }
+function finalizedStatementOpeningGap(openingAnchor,openingContinuity,statement){
+  const strictFormats=new Set(['IndusInd mobile PDF','IndusInd Privilege savings PDF','IndusInd INDIE business PDF']);
+  const cutoff=String(openingAnchor&&openingAnchor.cutoffDate||''),from=String(statement&&statement.from||''),statementOpening=Number(statement&&statement.openingBalance),protectedOpening=Number(openingContinuity&&openingContinuity.currentOpening);
+  if(!cutoff||!from||cutoff>=from||statement&&statement.validated!==true||!strictFormats.has(String(statement&&statement.format||''))||!Number.isFinite(statementOpening)||!Number.isFinite(protectedOpening))return null;
+  const difference=roundMoney(statementOpening-protectedOpening);if(Math.abs(difference)<.01)return null;
+  const previousClosing=Number(openingAnchor&&openingAnchor.previousClosing),nextDay=new Date(Date.parse(cutoff+'T00:00:00Z')+86400000).toISOString().slice(0,10),missingPeriod=nextDay<from?'Bank movement after '+cutoff+' and before '+from:'The statement opening on '+from;
+  return{type:'unfinished_statement_opening_gap',cutoffDate:cutoff,statementFrom:from,previousClosing:Number.isFinite(previousClosing)?roundMoney(previousClosing):protectedOpening,protectedOpening:roundMoney(protectedOpening),statementOpening:roundMoney(statementOpening),difference,
+    message:missingPeriod+' is not covered by finalized bank evidence or recorded ledger movement: the protected accounting opening is '+protectedOpening.toFixed(2)+', but this statement opens at '+statementOpening.toFixed(2)+' (difference '+difference.toFixed(2)+'). Upload the statement covering that period or a cumulative statement containing those rows; no balancing entry was created.'};
+}
 function draftReconciliationBase(s,draft,options={}){
   if(!options.readOnly&&!draft.originalStatementPeriod&&repairScreenshotDraftDates(draft))saveStore(s);
   if(!options.readOnly&&!draft.originalStatementPeriod&&stagePaytmSettlementsFromAxisDraft(s,draft))saveStore(s);
@@ -6864,6 +6873,8 @@ function draftReconciliationBase(s,draft,options={}){
   if(tailOnly)app.forEach(x=>[x.id].concat(x.sourceIds||[]).forEach(id=>coveredOpeningIds.add(id)));
   const companyAdjusted=usesCompanyAdjustedBankTruth(draft.nature,draft.account),openingContinuity=calculateReconciliationOpening({baseOpening,previousClosing:priorClosing,cutoffDate:effectiveFrom,statementFrom:accountingFrom,statementOpening:companyAdjusted||tailOnly?null:statement.openingBalance,movements:allApp,previouslyLinkedIds:openingLinkedIds,coveredMovementIds:coveredOpeningIds});
   if(openingAnchor.anchorConflict&&!(draft.pendingCutoffConflict&&openingAnchor.anchorConflict.type==='pending_cutoff_balance_conflict'))reconciliationConflicts.push({...openingAnchor.anchorConflict,bankRowIds:[]});
+  const finalizedOpeningGap=!openingAnchor.anchorConflict&&!companyAdjusted&&!tailOnly?finalizedStatementOpeningGap(openingAnchor,openingContinuity,statement):null;
+  if(finalizedOpeningGap)reconciliationConflicts.push({...finalizedOpeningGap,bankRowIds:[]});
   openingContinuity.openingAnchorSource=openingAnchor.anchorSource;
   openingContinuity.openingAnchorRecordId=openingAnchor.anchorRecordId;
   openingContinuity.historicalLedgerGapIsolated=openingAnchor.historicalLedgerGapIsolated===true;
@@ -7380,6 +7391,12 @@ createBankReconciliationDraft=async function(input){
   // unrelated next-period upload is removed again and the existing preview is
   // left byte-for-byte unchanged.
   if(otherDrafts.length){
+    const createdSummary=createdDraft&&createdDraft.summary||{},oldest=existing[0]||otherDrafts[0],oldestSummary=oldest&&oldest.summary||{},book=(before.bankStatements||{})[bankStatementBookKey(normalizedNature(input.nature),String(input.account||''))]||{},finalizedAnchor=verifiedReconciliationAnchor(book),fillsFinalizedGap=createdSummary.validated===true&&createdSummary.from&&createdSummary.to&&oldestSummary.from&&finalizedAnchor.cutoffDate&&String(createdSummary.from)>String(finalizedAnchor.cutoffDate)&&String(createdSummary.to)<String(oldestSummary.from);
+    if(fillsFinalizedGap){
+      createdDraft.insertedBeforePendingDrafts=existing.map(draft=>draft.id);createdDraft.finalizedGapBackfill={at:new Date().toISOString(),after:finalizedAnchor.cutoffDate,before:oldestSummary.from};
+      audit(s,null,'BANK_RECONCILIATION_FINALIZED_GAP_DRAFT_INSERTED','account',createdDraft.account,{user:input.username||'system',device:input.device||'Web',nature:createdDraft.nature,account:createdDraft.account,after:{draftId:createdDraft.id,from:createdSummary.from,to:createdSummary.to,finalizedCutoff:finalizedAnchor.cutoffDate,beforeDraftIds:createdDraft.insertedBeforePendingDrafts},note:'Inserted verified bank-source coverage into the missing period before saved later reviews; no existing decision or accounting entry was changed'});
+      saveStore(s);return Object.assign({success:true,draft:createdDraft,insertedGapDraft:true,insertedBeforeDraftIds:createdDraft.insertedBeforePendingDrafts},draftReconciliation(s,createdDraft));
+    }
     const newFrom=String(createdDraft&&createdDraft.summary&&createdDraft.summary.from||''),overlap=otherDrafts.find(draft=>!newFrom||String(draft.summary&&draft.summary.to||'')>=newFrom),trim=overlap?trimCumulativeDraftAfterPendingApproval(createdDraft,otherDrafts):{success:true,trimmed:false};
     const blocking=existing[0]||otherDrafts[0],blockingSummary=blocking&&blocking.summary||{},blockingState=blocking?bankReconciliationApprovalState(s,blocking.id):{status:'in_progress'};
     const discardCreated=()=>{removeUncommittedBankDraft(s,createdDraft);try{if(input.filePath&&fs.existsSync(input.filePath))fs.unlinkSync(input.filePath);}catch{}saveStore(s);};

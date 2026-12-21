@@ -256,6 +256,77 @@ function finalizedBook(to, closingBalance, { deferred = false } = {}) {
   } };
 }
 
+test('7883 finalized-to-draft gap is reported as missing statement coverage, not an opening adjustment', async () => {
+  const nature = 'SAMAST', account = 'IndusInd Bank 7883';
+  const current = { ...draft('BRD-1797090567448-f6d04d', nature, account, '2098-12-11', '2098-12-11'),
+    transactions: [
+      { date: '2098-12-11', description: 'BSES payment', reference: '222579677880', debit: 17450, credit: 0, balance: 254977.12 },
+      { date: '2098-12-11', description: 'Tata power', reference: 'YIDS2743844572', debit: 11290, credit: 0, balance: 243687.12 },
+    ],
+    summary: { format: 'IndusInd Privilege savings PDF', from: '2098-12-11', to: '2098-12-11',
+      openingBalance: 272427.12, closingBalance: 243687.12, totalDebits: 28740, totalCredits: 0,
+      openingBalanceInferred: true, validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [],
+    reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {},
+    loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [], bankDateOverrides: {},
+    bankReconciliationLinks: {}, bankStatements: { [account]: finalizedBook('2098-12-08', 193751.45) },
+    bankReconciliationDrafts: { [current.id]: current }, bankReconciliationApprovals: {},
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0 });
+  write(state);
+  const response = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: current.id }, user: reviewer
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const view = response.body.draft, conflict = view.reconciliationConflicts.find(item => item.type === 'unfinished_statement_opening_gap');
+  assert.ok(conflict, JSON.stringify(view.reconciliationConflicts));
+  assert.equal(conflict.cutoffDate, '2098-12-08');
+  assert.equal(conflict.statementFrom, '2098-12-11');
+  assert.equal(conflict.protectedOpening, 193751.45);
+  assert.equal(conflict.statementOpening, 272427.12);
+  assert.equal(conflict.difference, 78675.67, JSON.stringify({ conflict, opening: view.currentOpening,
+    carryForwardNet: view.carryForwardNet, carryForwardMovements: view.carryForwardMovements }));
+  assert.match(conflict.message, /Upload the statement covering that period/);
+  assert.equal(view.currentOpening, 193751.45);
+  assert.notEqual(view.balanceDifference, 0);
+  assert.equal(view.canFinalize, false);
+});
+
+test('a missing finalized-to-pending statement can be inserted without changing later saved reviews', async () => {
+  const nature = 'SAMAST', account = 'IndusInd Bank 7883';
+  const later = { ...draft('BRD-LATER-7883', nature, account, '2026-12-11', '2026-12-11'),
+    transactions: [{ date: '2026-12-11', description: 'Later payment', reference: 'LATER-10', debit: 10, credit: 0, balance: 140 }],
+    summary: { format: 'CSV', from: '2026-12-11', to: '2026-12-11', openingBalance: 150,
+      closingBalance: 140, totalDebits: 10, totalCredits: 0, validated: true },
+    resolutions: { 'bank-0': { action: 'exclude', reason: 'Saved later decision', by: reviewer.username } } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [],
+    reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [], receivables: {},
+    loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [], bankDateOverrides: {},
+    bankReconciliationLinks: {}, bankStatements: { [account]: finalizedBook('2026-12-08', 100) },
+    bankReconciliationDrafts: { [later.id]: later }, bankReconciliationApprovals: {},
+    openingBalances: { [account]: 0 }, openingBalancesByNature: { [nature]: { [account]: 0 } },
+    physicalBankOpeningBalances: { [account]: 0 }, auditLog: [], auditSeq: 0 });
+  write(state);
+  const csv = path.join(tempDir, '7883-missing-dec-9-10.csv');
+  fs.writeFileSync(csv, [
+    'Date,Narration,Reference,Debit,Credit,Balance',
+    '2026-12-09,Missing receipt,GAP-60,,60,160',
+    '2026-12-10,Missing payment,GAP-10,10,,150'
+  ].join('\n') + '\n');
+  const uploaded = await createBankReconciliationDraft({ filePath: csv, originalName: '7883-missing-dec-9-10.csv',
+    account, nature, username: reviewer.username, device: 'Web' });
+  assert.equal(uploaded.success, true, JSON.stringify(uploaded));
+  assert.equal(uploaded.insertedGapDraft, true);
+  const saved = read(), inserted = saved.bankReconciliationDrafts[uploaded.draft.id];
+  assert.deepEqual(saved.bankReconciliationDrafts[later.id], later, 'later rows and decisions are preserved byte-for-byte');
+  assert.deepEqual(inserted.summary, { format: 'CSV', from: '2026-12-09', to: '2026-12-10', openingBalance: 100,
+    closingBalance: 150, totalDebits: 10, totalCredits: 60, validated: true });
+  assert.deepEqual(inserted.insertedBeforePendingDrafts, [later.id]);
+  assert.equal(saved.auditLog.some(entry => entry.action === 'BANK_RECONCILIATION_FINALIZED_GAP_DRAFT_INSERTED'), true);
+  const ordered = await invoke('GET', '/api/expenses/bank-statements', { query: { nature, account }, user: reviewer });
+  assert.deepEqual(ordered.body.draftOptions.map(item => item.draftId), [inserted.id, later.id]);
+});
+
 test('3448 uses the exact preceding unfinished bank close instead of carrying its ledger difference twice', async () => {
   const nature = 'SANKI', account = 'Axis Bank 3448';
   const earlier = { ...draft('BRD-3448-DEC-1-3', nature, account, '2026-12-01', '2026-12-03'),
