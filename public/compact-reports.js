@@ -204,17 +204,30 @@ function openSamastBankMovement(key,data,labels){
  table(body,['Date','Entity','Category','App particulars','Reference','Amount'],rows.map(row=>[row.date,row.entity||'Unclassified',drill(reportCategory(row),()=>showRecord(row)),drill(row.description||'Not provided',()=>showRecord(row)),drill(row.appReference||row.bankId||row.id,()=>showRecord(row)),drill(money(row.amount),()=>showRecord(row))]),{search:true,label:'Search bank entries'});
  body.append(text('p','Total: '+money(rows.reduce((sum,row)=>sum+Number(row.amount||0),0)),'muted'));
 }
+function reviewSamastIssue(issue,bank){
+ try{
+  if(['receipt','gst','tds','rent','approval'].includes(issue.kind)){window.SamastTenantLedgers.reviewIssue(issue);return;}
+  if(issue.kind==='category'&&bank&&issue.bankRow){openSamastBankMovement('attention-entry',{...bank,groups:{'attention-entry':[issue.bankRow]}},{'attention-entry':issue.issue});}
+  else if(bank){openSamastBankMovement('closing',bank,{});}
+  else{detailGeneration++;$('detailTitle').textContent=issue.category+' · '+issue.status;table($('detailRows'),['Field','Details'],[['Issue',issue.issue],['Period',report.from+' to '+report.to],['Status',issue.status]],{search:false});showDialog();}
+  const body=$('detailRows'),url=new URL('/expenses.html',location.origin);
+  if(issue.sourceId&&/^EX-[A-Za-z0-9_-]+$/.test(issue.sourceId)){url.searchParams.set('focus',issue.sourceId);}
+  else{url.searchParams.set('tab','cash');url.searchParams.set('nature','SAMAST');if(issue.account)url.searchParams.set('account',issue.account);const row=issue.bankRow;if(row?.statementPreview&&/^BRD-[A-Za-z0-9_-]+$/.test(row.reconciliation?.reconciliationId||''))url.searchParams.set('draft',row.reconciliation.reconciliationId);}
+  const link=text('a',issue.kind==='payroll'?'Open Payroll →':issue.sourceId?'Open original expense to correct labels →':'Open bank reconciliation →','drill');link.href=issue.kind==='payroll'?'/salary.html?entity=SAMAST':url.pathname+url.search;link.target='_blank';link.rel='noopener';body.append(text('p','Review the original source. Existing permissions and approvals apply; no bank amount is changed by opening this item.','muted'),link);
+ }catch(error){$('detailTitle').textContent='Needs attention';$('detailRows').replaceChildren(text('p',error.message,'error'),drill('Refresh checks',load));showDialog();}
+}
 function renderSamast(){
  const data=report.samastProfit;$('tab-samast').hidden=!data;
- if(!data){window.SamastBankMovement?.cancel();if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');return;}
+ if(!data){window.SamastBankMovement?.cancel();window.SamastAttention?.cancel();if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');return;}
  $('samastPeriod').textContent=customReportDates?report.from+' to '+report.to:report.from.slice(0,7)===report.to.slice(0,7)?monthLabel(report.from.slice(0,7))+' · up to '+dayLabel(report.to):monthLabel(report.from.slice(0,7))+' to '+monthLabel(report.to.slice(0,7));
  const figures={...data.totals,...data.monthlyCharges};const show=key=>drill(figures[key]==null?'Check unassigned receipts':money(figures[key]),()=>figures[key]==null?window.SamastTenantLedgers.openAssignments():key==='baseRent'?window.SamastTenantLedgers.openIncome():samastDetails('',key==='profit'?'monthlyProfit':key));
  table($('samastSummary'),['Particulars','Amount'],[['Rent income · monthly charges',show('baseRent')],['Expenses paid',show('expense')],['Salaries',show('salary')],['Profit before income tax',show('profit')]],{search:false});
  $('samastSummary').append(drill('Assign / review existing receipts →',()=>window.SamastTenantLedgers.openAssignments()));
  $('samastBasis').textContent='Rent income is base rent: GST and TDS are separate. Net rent = base rent + GST − TDS. Rent income uses registered charges for the selected months. Actual receipts and outstanding balances appear in each tenant ledger.';
  $('samastSalaryNote').textContent=data.entries.some(row=>row.salaryEstimated)?'Live payroll includes an estimate where attendance is unavailable. Click Salaries for its calculation.':'Profit uses monthly base rent charges, less expenses paid and live payroll salary for the selected dates.';
- window.SamastTenantLedgers.mount(report,{refresh:load});
- window.SamastBankMovement.mount(report,{text,drill,money,table,open:openSamastBankMovement});
+ window.SamastAttention.mount(report,{text,drill,money,table,read:readJSON,refresh:load,open:reviewSamastIssue});
+ window.SamastTenantLedgers.mount(report,{refresh:load,attentionData:window.SamastAttention.tenants,attentionError:window.SamastAttention.tenantError});
+ window.SamastBankMovement.mount(report,{text,drill,money,table,open:openSamastBankMovement,readBank:window.SamastAttention.bank,openAttention:()=>window.SamastTenantLedgers.panel('attention')});
 }
 
 const personalTabIds=['personal-spending','personal-money','personal-settle','personal-loans','personal-accounts'];
