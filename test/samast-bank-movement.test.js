@@ -14,3 +14,23 @@ test('missing opening evidence stays unknown, including a recorded opening after
 
 test('unfinished statement rows reuse saved review links without guessing from bank narration or posting the draft',()=>{const f=fixture();f.store.bankReconciliationDrafts={DRAFT:{resolutions:{'bank-0':{action:'create_expense',appId:'EX1/P1'}}}};f.ledger.entries=[bank('PREVIEW-DRAFT-bank-0',1000,0,{kind:'bank_statement_preview',statementPreview:true,reconciliation:{reconciliationId:'DRAFT',provisional:true}})];f.ledger.balance=9000;const before=structuredClone(f),r=build(f);assert.equal(r.totals.expenses,1000);assert.equal(r.groups.expenses[0].statementPreview,true);assert.equal(r.groups.expenses[0].expenseId,'EX1');assert.deepEqual(f,before);});
 test('finalized bank rows reuse retained reconciliation links when entity provenance has no source IDs',()=>{const f=fixture();f.store.bankReconciliationLinks={'EX2/P1':{reconciliationDraft:'DRAFT',bankRowId:'bank-2',provisional:false}};f.ledger.entries=[bank('BTX1',200,0,{kind:'bank_transaction',reconciliationDraftId:'DRAFT',reconciliationDraftRowIndex:2})];f.ledger.balance=9800;const r=build(f);assert.equal(r.totals.personal,200);assert.equal(r.totals.other,0);assert.equal(r.groups.personal[0].description,'Home groceries');});
+
+test('confirmed automatic matches retain categories before approval; suggestions remain unclassified',()=>{
+ const f=fixture();f.ledger.entries=[bank('PREVIEW-DRAFT-bank-0',1000,0,{statementPreview:true,kind:'bank_statement_preview'}),bank('PREVIEW-DRAFT-bank-1',200,0,{statementPreview:true,kind:'bank_statement_preview'})];f.ledger.balance=8800;
+ f.reviews=[{draftId:'DRAFT',workflowStatus:'waiting_approval',statementSummary:{from,to},transactionUnresolved:1,rows:[{id:'bank-0',status:'matched',app:{id:'EX1/P1'}},{id:'bank-1',status:'suggested',app:{id:'EX2/P1'}}]}];
+ const before=structuredClone(f),r=build(f);assert.equal(r.groups.expenses[0].category,'Repairs');assert.equal(r.groups.expenses[0].expenseId,'EX1');assert.equal(r.totals.personal,0);assert.equal(r.totals.other,200);assert.equal(r.difference,0);assert.deepEqual(f,before);
+});
+test('retained finalized bank transaction identity recovers its transfer and never borrows another account link',()=>{
+ const f=fixture();f.ledger.entries=[bank('BTX1',700)];f.ledger.balance=9300;
+ f.store.bankStatements={'Bank 7883':{imports:[{reconciliationRows:[{bank:{transactionId:'BTX1'},ledger:{id:'TR1'},linkedRecordIds:['TR1']}]}]},'Another Bank':{imports:[{reconciliationRows:[{bank:{transactionId:'BTX1'},ledger:{id:'EX2/P1'}}]}]}};
+ const r=build(f);assert.equal(r.totals.transfers,700);assert.equal(r.totals.other,0);assert.equal(r.groups.transfers[0].purpose,'owner_withdrawal');assert.equal(r.difference,0);
+});
+test('matched statements report approval pending without changing their workflow or bank closing',()=>{
+ const f=fixture();f.ledger.balanceWarnings=['Validated temporary bank statement closing used; final reconciliation is still pending.'];f.reviews=[{draftId:'DRAFT',workflowStatus:'waiting_approval',rows:[],transactionUnresolved:0,ownershipUnresolved:0,reconciliationConflictCount:0}];
+ const before=structuredClone(f),r=build(f);assert.match(r.warnings.join(' '),/Owner approval \/ finalization pending/);assert.equal(r.statementReview[0].status,'waiting_approval');assert.equal(r.closing,12300);assert.deepEqual(f,before);
+});
+test('approval explains a paid-evidence warning only when all of the recorded paid amount has pending statement links',()=>{
+ const f=fixture();f.store.bankReconciliationDrafts={DRAFT:{resolutions:{'bank-0':{appId:'EX1/P1'}}}};f.store.expenses.EX1.paidAmount=1000;f.store.expenses.EX1.payments[0].bankReconciliationDraft='DRAFT';f.ledger.entries=[bank('PREVIEW-DRAFT-bank-0',1000,0,{statementPreview:true,reconciliation:{reconciliationId:'DRAFT'}})];
+ assert.equal(build(f).groups.expenses[0].pendingApprovalExplainsPaymentWarning,true);
+ f.store.expenses.EX1.paidAmount=1200;assert.equal(build(f).groups.expenses[0].pendingApprovalExplainsPaymentWarning,false);
+});

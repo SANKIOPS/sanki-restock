@@ -5,15 +5,27 @@ const cents=v=>Math.round(Number(v||0)*100),money=v=>Math.round(v)/100;
 const entity=v=>String(v||'').toUpperCase();
 const ids=r=>[r?.id,...list(r?.sourceIds),...list(r?.linkedEntryIds),...list(r?.entityTag?.linkedRecordIds),...list(r?.linkedEntries).map(x=>x.id)].filter(Boolean).map(String);
 const taxes=/\bgst\b|\btds\b|income tax|tax payment|security refund|security repayment|loan principal|loan repayment|salary advance|vendor advance|credit.card repayment/i;
-function build({ledger,openingLedger,store={},movements=[],from,to,canPrivate=true}){
+function build({ledger,openingLedger,store={},movements=[],reviews=[],from,to,canPrivate=true}){
  const groups={received:[],expenses:[],salaries:[],personal:[],transfers:[],other:[]},sources=new Map(),warnings=[...new Set([...(ledger.balanceWarnings||[]),...(ledger.bankMovementAuthorityConflicts||[]).map(x=>x.message)])];
- const reviewedLinks=new Map();
+ const reviewedLinks=new Map(),matchedSources=new Map();
+ // Reuse the reconciliation engine's confirmed matches. Suggested candidates
+ // must never become report links merely because their amounts resemble a row.
+ for(const review of reviews)for(const row of review.rows||[]){
+  if(!['matched','resolved'].includes(row.status)||!row.app?.id)continue;
+  matchedSources.set('PREVIEW-'+review.draftId+'-'+row.id,[row.app.id]);
+ }
+ for(const [key,book] of Object.entries(store.bankStatements||{}))for(const record of String(key).replace(/^(?:PERSONAL|SAMAST|SANKI)\|/,'')===ledger.account?book.imports||[]:[])for(const row of [...(record.reconciliationRows||[]),...(record.carriedReconciliationRows||[])]){
+  const transactionId=row.bank?.transactionId;if(!transactionId)continue;
+  const links=[row.ledger?.id,...list(row.linkedRecordIds)].filter(Boolean);
+  if(links.length)matchedSources.set(transactionId,[...new Set([...(matchedSources.get(transactionId)||[]),...links])]);
+ }
  for(const [appId,link] of Object.entries(store.bankReconciliationLinks||{})){if(!link.reconciliationDraft||!link.bankRowId)continue;const key=link.reconciliationDraft+'|'+link.bankRowId,rows=reviewedLinks.get(key)||[];rows.push(appId);reviewedLinks.set(key,rows);}
  const savedIds=bank=>{const draftId=bank.reconciliationDraftId||(bank.statementPreview?bank.reconciliation?.reconciliationId:''),rowId=Number.isInteger(bank.reconciliationDraftRowIndex)?'bank-'+bank.reconciliationDraftRowIndex:bank.statementPreview?(String(bank.id).match(/bank-\d+$/)||[])[0]:'';if(!draftId||!rowId)return[];const resolution=store.bankReconciliationDrafts?.[draftId]?.resolutions?.[rowId]||{};return[resolution.appId,...list(resolution.appIds),...(reviewedLinks.get(draftId+'|'+rowId)||[])].filter(Boolean);};
  const put=(id,row)=>{if(id)sources.set(String(id),{...row,id:String(id)});};
  for(const row of movements)put(row.id,row);
  for(const e of list(store.expenses)){
-  const info={entity:entity(e.reportingNature||e.nature),category:e.ledger||e.category||'',description:e.particulars||e.description||'',party:e.vendor||'',expenseId:e.id,kind:'expense',proof:e.billPhoto||e.paymentProof||'',proofs:e.billPhotos||[]};put(e.id,{...info,amount:e.amount});
+  const payments=list(e.payments),pendingPaid=payments.reduce((sum,p)=>sum+(store.bankReconciliationDrafts?.[p.bankReconciliationDraft]?cents(p.amount):0),0),pendingApprovalExplainsPaymentWarning=cents(e.paidAmount)>0&&pendingPaid===cents(e.paidAmount)&&payments.every(p=>store.bankReconciliationDrafts?.[p.bankReconciliationDraft]);
+  const info={pendingApprovalExplainsPaymentWarning,entity:entity(e.reportingNature||e.nature),category:e.ledger||e.category||'',description:e.particulars||e.description||'',party:e.vendor||'',expenseId:e.id,kind:'expense',proof:e.billPhoto||e.paymentProof||'',proofs:e.billPhotos||[]};put(e.id,{...info,amount:e.amount});
   for(const p of list(e.payments))put(e.id+'/'+p.id,{...sources.get(e.id+'/'+p.id),...info,id:e.id+'/'+p.id,amount:p.amount,proof:p.proof||info.proof});
  }
  for(const t of list(store.transfers))put(t.id,{...sources.get(t.id),kind:'transfer',entity:entity(t.fromNature||t.nature),category:t.classification||'Transfer',description:t.particulars||t.note||'Transfer to '+(t.toAccount||'destination not recorded'),fromAccount:t.fromAccount,toAccount:t.toAccount,purpose:t.purpose||t.transferPurpose||t.classification||'Not provided',proof:t.proof||'',amount:t.amount});
@@ -22,7 +34,7 @@ function build({ledger,openingLedger,store={},movements=[],from,to,canPrivate=tr
  const evidence=row=>({bankId:row.id,bankDate:row.date,bankReference:row.reference||'',bankDescription:row.description||'',bankDebit:Number(row.debit||0),bankCredit:Number(row.credit||0),reconciliation:row.reconciliation||null,statementPreview:!!row.statementPreview});
  const output=(bank,source,amount,direction,uncertain=false)=>{
   const privateRow=!canPrivate&&(bank.privacyRedacted||entity(source.entity)==='PERSONAL'),safe=privateRow?{description:'Payment details restricted',entity:'',category:'Restricted payment'}:source;
-  const row={id:bank.id+(source.id&&source.id!==bank.id?'/'+source.id:''),date:bank.date,account:ledger.account,entity:privateRow?'':entity(safe.entity||bank.entity),description:safe.particulars||safe.description||(direction==='in'?'Bank receipt':'Unclassified bank payment'),party:safe.party||'',category:safe.category||'',expenseId:privateRow?'':safe.expenseId||'',appReference:privateRow?'':source.id||'',amount:money(amount),direction,proof:privateRow?'':safe.proof||'',proofs:privateRow?[]:safe.proofs||[],purpose:safe.purpose||'',fromAccount:safe.fromAccount||'',toAccount:safe.toAccount||'',unclassified:uncertain||privateRow,...(privateRow?{bankId:bank.id,bankDate:bank.date,bankDebit:bank.debit,bankCredit:bank.credit}:evidence(bank))};
+  const row={id:bank.id+(source.id&&source.id!==bank.id?'/'+source.id:''),date:bank.date,account:ledger.account,entity:privateRow?'':entity(safe.entity||bank.entity),description:safe.particulars||safe.description||(direction==='in'?'Bank receipt':'Unclassified bank payment'),party:safe.party||'',category:safe.category||'',expenseId:privateRow?'':safe.expenseId||'',pendingApprovalExplainsPaymentWarning:!privateRow&&!!safe.pendingApprovalExplainsPaymentWarning,appReference:privateRow?'':source.id||'',amount:money(amount),direction,proof:privateRow?'':safe.proof||'',proofs:privateRow?[]:safe.proofs||[],purpose:safe.purpose||'',fromAccount:safe.fromAccount||'',toAccount:safe.toAccount||'',unclassified:uncertain||privateRow,...(privateRow?{bankId:bank.id,bankDate:bank.date,bankDebit:bank.debit,bankCredit:bank.credit}:evidence(bank))};
   const key=direction==='in'?'received':privateRow?'other':bucket(source);groups[key].push(row);
  };
  const seen=new Map();
@@ -31,7 +43,7 @@ function build({ledger,openingLedger,store={},movements=[],from,to,canPrivate=tr
   const debit=cents(bank.debit),credit=cents(bank.credit);if(!debit&&!credit)continue;
   if(seen.has(bank.id)){const prior=seen.get(bank.id);if(prior!==[bank.date,debit,credit].join('|'))warnings.push('Conflicting bank movement '+bank.id+'; repeated identity was counted once.');continue;}seen.set(bank.id,[bank.date,debit,credit].join('|'));
   const direction=credit&&!debit?'in':debit&&!credit?'out':'';if(!direction){warnings.push('Bank movement '+bank.id+' has both debit and credit; review its evidence.');continue;}
-  const amount=credit||debit,candidates=[...ids(bank),...savedIds(bank)].map(id=>sources.get(id)).filter(Boolean),unique=[...new Map(candidates.map(row=>[row.id,row])).values()];
+  const amount=credit||debit,candidates=[...ids(bank),...savedIds(bank),...(matchedSources.get(bank.id)||[])].map(id=>sources.get(id)).filter(Boolean),unique=[...new Map(candidates.map(row=>[row.id,row])).values()];
   // Parent expense IDs are metadata, not an extra payment alongside its child.
   const linked=unique.filter(row=>!unique.some(other=>other.id!==row.id&&other.id.startsWith(row.id+'/')));
   if(linked.length===1){output(bank,linked[0],amount,direction);continue;}
@@ -44,6 +56,8 @@ function build({ledger,openingLedger,store={},movements=[],from,to,canPrivate=tr
  if(!openingKnown)warnings.push('Opening bank balance is unavailable before this period. No zero balance was assumed.');
  if(difference!=null&&Math.abs(difference)>.005)warnings.push('Recorded movements differ from the bank closing by ₹'+difference.toFixed(2)+'. No adjustment was created.');
  const unclassified=Object.values(groups).flat().filter(row=>row.unclassified&&row.direction==='out'&&bucket(row)==='other').length;if(unclassified)warnings.push(unclassified+' payment(s) need classification; included once under Other payments.');
- return{success:true,account:ledger.account,from,to,opening,closing,totals:{...totals,samast:money(cents(totals.expenses)+cents(totals.salaries)),outgoing},groups,calculatedClosing,difference,reconciledThrough:ledger.reconciledThrough||'',warnings:[...new Set(warnings)],openingEvidence:{through:openingLedger.reconciledThrough||'',warnings:openingLedger.balanceWarnings||[]},note:'Account movement only. Samast profit remains entity-based across accounts. Transfers are not extra expenses.'};
+ const statementReview=reviews.map(review=>({draftId:review.draftId,from:review.statementSummary?.from||'',to:review.statementSummary?.to||'',status:review.workflowStatus||'',transactionUnresolved:Number(review.transactionUnresolved||0),ownershipUnresolved:Number(review.ownershipUnresolved||0),conflicts:Number(review.reconciliationConflictCount||0)}));
+ if(statementReview.length&&statementReview.every(p=>!p.transactionUnresolved&&!p.ownershipUnresolved&&!p.conflicts))for(let i=0;i<warnings.length;i++)if(/final reconciliation is still pending/i.test(warnings[i]))warnings[i]='Bank entries already matched through '+ledger.reconciledThrough+'. Owner approval / finalization pending; these payments do not need to be entered again.';
+ return{success:true,account:ledger.account,from,to,opening,closing,totals:{...totals,samast:money(cents(totals.expenses)+cents(totals.salaries)),outgoing},groups,calculatedClosing,difference,statementReview,reconciledThrough:ledger.reconciledThrough||'',warnings:[...new Set(warnings)],openingEvidence:{through:openingLedger.reconciledThrough||'',warnings:openingLedger.balanceWarnings||[]},note:'Account movement only. Samast profit remains entity-based across accounts. Transfers are not extra expenses.'};
 }
 module.exports={build};

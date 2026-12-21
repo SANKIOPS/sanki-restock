@@ -5895,7 +5895,8 @@ router.get('/api/expenses/samast-bank-movement',(req,res)=>{
     const read=(start,end)=>{let data,status=200;const request=Object.create(req);Object.defineProperty(request,'query',{value:{account,nature:'SAMAST',from:start,to:end}});request.accountingReadSnapshot=snapshot;accountLedger(request,{status(value){status=value;return this;},json(value){data=value;}});if(status>=400||!data?.success)throw Object.assign(Error(data?.error||'Bank ledger could not be read.'),{status});return data;};
     const ledger=read(from,to),before=new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10),openingLedger=read('',before);
     const movements=appBankMovements(s,account,'SAMAST',{physical:true});
-    res.json(require('./samast-bank-movement').build({ledger,openingLedger,store:s,movements,from,to,canPrivate:canManagePersonalAccounting(req)}));
+    const reviews=Object.values(s.bankReconciliationDrafts||{}).filter(draft=>draft.account===account&&draft.summary?.validated===true&&draft.summary.from<=to&&draft.summary.to>=from).map(draft=>draftReconciliation(s,draft,{readOnly:true,precomputedMovements:accountingReadBankMovements(s,account,draft.nature)}));
+    res.json(require('./samast-bank-movement').build({ledger,openingLedger,store:s,movements,reviews,from,to,canPrivate:canManagePersonalAccounting(req)}));
   }catch(error){res.status(error.status>=400?error.status:409).json({success:false,error:error.message||'Bank movement could not be read safely.'});}
 });
 function statementDate(v){

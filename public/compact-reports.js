@@ -211,12 +211,12 @@ async function reviewSamastIssue(issue,bank){
   if(issue.kind==='gst_liability'){window.SamastTenantLedgers.panel('gst');return;}
   if(['receipt','gst','tds','rent','approval'].includes(issue.kind)){window.SamastTenantLedgers.reviewIssue(issue);return;}
   if(issue.kind==='category'&&bank&&issue.bankRow){openSamastBankMovement('attention-entry',{...bank,groups:{'attention-entry':[issue.bankRow]}},{'attention-entry':issue.issue});}
-  else if(bank){openSamastBankMovement('closing',bank,{});}
-  else{detailGeneration++;$('detailTitle').textContent=issue.category+' · '+issue.status;table($('detailRows'),['Field','Details'],[['Issue',issue.issue],['Period',report.from+' to '+report.to],['Status',issue.status]],{search:false});showDialog();}
+  else if(bank&&issue.kind!=='bank_conflict'){openSamastBankMovement('closing',bank,{});}
+  else{detailGeneration++;$('detailTitle').textContent=issue.category+' · '+issue.status;table($('detailRows'),['Field','Details'],[['Issue',issue.issue],['Period',report.from+' to '+report.to],['Status',issue.status],['Details',issue.details||issue.issue]],{search:false});showDialog();}
   const body=$('detailRows'),url=new URL('/expenses.html',location.origin);
   if(issue.sourceId&&/^EX-[A-Za-z0-9_-]+$/.test(issue.sourceId)){url.searchParams.set('focus',issue.sourceId);}
-  else{url.searchParams.set('tab','cash');url.searchParams.set('nature','SAMAST');if(issue.account)url.searchParams.set('account',issue.account);const row=issue.bankRow;if(row?.statementPreview&&/^BRD-[A-Za-z0-9_-]+$/.test(row.reconciliation?.reconciliationId||''))url.searchParams.set('draft',row.reconciliation.reconciliationId);}
-  const link=text('a',issue.kind==='payroll'?'Open Payroll →':issue.sourceId?'Open original expense to correct labels →':'Open bank reconciliation →','drill');link.href=issue.kind==='payroll'?'/salary.html?entity=SAMAST':url.pathname+url.search;link.target='_blank';link.rel='noopener';body.append(text('p','Review the original source. Existing permissions and approvals apply; no bank amount is changed by opening this item.','muted'),link);
+  else{url.searchParams.set('tab','cash');url.searchParams.set('nature','SAMAST');if(issue.account)url.searchParams.set('account',issue.account);if(issue.draftId)url.searchParams.set('draft',issue.draftId);const row=issue.bankRow;if(row?.statementPreview&&/^BRD-[A-Za-z0-9_-]+$/.test(row.reconciliation?.reconciliationId||''))url.searchParams.set('draft',row.reconciliation.reconciliationId);}
+  const link=text('a',issue.kind==='payroll'?'Open Payroll →':issue.sourceId?'Open original expense to correct labels →':issue.status==='Approval pending'?'Open statement approval / finalization →':'Open bank reconciliation →','drill');link.href=issue.kind==='payroll'?'/salary.html?entity=SAMAST':url.pathname+url.search;link.target='_blank';link.rel='noopener';body.append(text('p','Review the original source. Existing permissions and approvals apply; no bank amount is changed by opening this item.','muted'),link);
  }catch(error){$('detailTitle').textContent='Needs attention';$('detailRows').replaceChildren(text('p',error.message,'error'),drill('Refresh checks',load));showDialog();}
 }
 function renderSamast(){
