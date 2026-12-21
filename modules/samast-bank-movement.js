@@ -1,0 +1,46 @@
+'use strict';
+// Presentation only: consume the existing physical ledger; never post a movement.
+const list=v=>Array.isArray(v)?v:Object.values(v||{});
+const cents=v=>Math.round(Number(v||0)*100),money=v=>Math.round(v)/100;
+const entity=v=>String(v||'').toUpperCase();
+const ids=r=>[r?.id,...list(r?.sourceIds),...list(r?.linkedEntryIds),...list(r?.entityTag?.linkedRecordIds),...list(r?.linkedEntries).map(x=>x.id)].filter(Boolean).map(String);
+const taxes=/\bgst\b|\btds\b|income tax|tax payment|security refund|security repayment|loan principal|loan repayment|salary advance|vendor advance|credit.card repayment/i;
+function build({ledger,openingLedger,store={},movements=[],from,to,canPrivate=true}){
+ const groups={received:[],expenses:[],salaries:[],personal:[],transfers:[],other:[]},sources=new Map(),warnings=[...new Set([...(ledger.balanceWarnings||[]),...(ledger.bankMovementAuthorityConflicts||[]).map(x=>x.message)])];
+ const put=(id,row)=>{if(id)sources.set(String(id),{...row,id:String(id)});};
+ for(const row of movements)put(row.id,row);
+ for(const e of list(store.expenses)){
+  const info={entity:entity(e.reportingNature||e.nature),category:e.ledger||e.category||'',description:e.particulars||e.description||'',party:e.vendor||'',expenseId:e.id,kind:'expense',proof:e.billPhoto||e.paymentProof||'',proofs:e.billPhotos||[]};put(e.id,{...info,amount:e.amount});
+  for(const p of list(e.payments))put(e.id+'/'+p.id,{...sources.get(e.id+'/'+p.id),...info,id:e.id+'/'+p.id,amount:p.amount,proof:p.proof||info.proof});
+ }
+ for(const t of list(store.transfers))put(t.id,{...sources.get(t.id),kind:'transfer',entity:entity(t.fromNature||t.nature),category:t.classification||'Transfer',description:t.particulars||t.note||'Transfer to '+(t.toAccount||'destination not recorded'),fromAccount:t.fromAccount,toAccount:t.toAccount,purpose:t.purpose||t.transferPurpose||t.classification||'Not provided',proof:t.proof||'',amount:t.amount});
+ for(const r of list(store.receipts))put(r.id,{...sources.get(r.id),kind:'receipt',entity:entity(r.reportingNature||r.nature),description:r.particulars||r.description||r.source||'',party:r.payer||r.source||'',category:r.category||r.receiptType||'Receipt',proof:r.proof||'',amount:r.amount});
+ const bucket=row=>{if(taxes.test(row.category||''))return'other';if(row.kind==='transfer'||row.fromAccount||row.toAccount)return'transfers';const n=entity(row.entity);if(n==='SAMAST'&&/^(salary|salary payment|payroll)$/i.test(row.category||''))return'salaries';if(row.kind==='expense'||row.expenseId||/salary payment/i.test(row.category||''))return n==='SAMAST'?'expenses':['PERSONAL','SANKI'].includes(n)?'personal':'other';return'other';};
+ const evidence=row=>({bankId:row.id,bankDate:row.date,bankReference:row.reference||'',bankDescription:row.description||'',bankDebit:Number(row.debit||0),bankCredit:Number(row.credit||0),reconciliation:row.reconciliation||null,statementPreview:!!row.statementPreview});
+ const output=(bank,source,amount,direction,uncertain=false)=>{
+  const privateRow=!canPrivate&&(bank.privacyRedacted||entity(source.entity)==='PERSONAL'),safe=privateRow?{description:'Payment details restricted',entity:'',category:'Restricted payment'}:source;
+  const row={id:bank.id+(source.id&&source.id!==bank.id?'/'+source.id:''),date:bank.date,account:ledger.account,entity:privateRow?'':entity(safe.entity||bank.entity),description:safe.particulars||safe.description||(direction==='in'?'Bank receipt':'Unclassified bank payment'),party:safe.party||'',category:safe.category||'',expenseId:privateRow?'':safe.expenseId||'',appReference:privateRow?'':source.id||'',amount:money(amount),direction,proof:privateRow?'':safe.proof||'',proofs:privateRow?[]:safe.proofs||[],purpose:safe.purpose||'',fromAccount:safe.fromAccount||'',toAccount:safe.toAccount||'',unclassified:uncertain||privateRow,...(privateRow?{bankId:bank.id,bankDate:bank.date,bankDebit:bank.debit,bankCredit:bank.credit}:evidence(bank))};
+  const key=direction==='in'?'received':privateRow?'other':bucket(source);groups[key].push(row);
+ };
+ const seen=new Map();
+ for(const bank of ledger.entries||[]){
+  if(['opening','restricted_funds'].includes(bank.kind)||bank.restricted||!bank.date||bank.date<from||bank.date>to)continue;
+  const debit=cents(bank.debit),credit=cents(bank.credit);if(!debit&&!credit)continue;
+  if(seen.has(bank.id)){const prior=seen.get(bank.id);if(prior!==[bank.date,debit,credit].join('|'))warnings.push('Conflicting bank movement '+bank.id+'; repeated identity was counted once.');continue;}seen.set(bank.id,[bank.date,debit,credit].join('|'));
+  const direction=credit&&!debit?'in':debit&&!credit?'out':'';if(!direction){warnings.push('Bank movement '+bank.id+' has both debit and credit; review its evidence.');continue;}
+  const amount=credit||debit,candidates=ids(bank).map(id=>sources.get(id)).filter(Boolean),unique=[...new Map(candidates.map(row=>[row.id,row])).values()];
+  // Parent expense IDs are metadata, not an extra payment alongside its child.
+  const linked=unique.filter(row=>!unique.some(other=>other.id!==row.id&&other.id.startsWith(row.id+'/')));
+  if(linked.length===1){output(bank,linked[0],amount,direction);continue;}
+  if(linked.length>1){const amounts=linked.map(row=>cents(row.amount!=null?row.amount:direction==='in'?row.credit:row.debit));if(amounts.every(v=>v>0)&&amounts.reduce((n,v)=>n+v,0)===amount){linked.forEach((row,i)=>output(bank,row,amounts[i],direction));continue;}
+   if(new Set(linked.map(bucket)).size===1&&new Set(linked.map(row=>entity(row.entity))).size===1){output(bank,{...linked[0],id:linked.map(r=>r.id).join(' + '),description:linked.map(r=>r.particulars||r.description||r.id).join(' · '),expenseId:''},amount,direction);continue;}}
+  const source={...bank,description:bank.particulars||(['bank_transaction','bank_statement_preview'].includes(bank.kind)?'Unclassified bank '+(direction==='in'?'receipt':'payment'):bank.description),entity:bank.entity||bank.entityTag?.nature};output(bank,source,amount,direction,true);
+ }
+ const totals=Object.fromEntries(Object.entries(groups).map(([key,rows])=>[key,money(rows.reduce((n,row)=>n+cents(row.amount),0))]));
+ const openingEntry=(openingLedger.entries||[]).find(row=>row.kind==='opening'),openingKnown=openingLedger.balance!=null&&(!openingEntry?.date||openingEntry.date<from),opening=openingKnown?Number(openingLedger.balance):null,closing=ledger.balance==null?null:Number(ledger.balance),outgoing=money(['expenses','salaries','personal','transfers','other'].reduce((n,key)=>n+cents(totals[key]),0)),calculatedClosing=opening==null?null:money(cents(opening)+cents(totals.received)-cents(outgoing)),difference=closing==null||calculatedClosing==null?null:money(cents(closing)-cents(calculatedClosing));
+ if(!openingKnown)warnings.push('Opening bank balance is unavailable before this period. No zero balance was assumed.');
+ if(difference!=null&&Math.abs(difference)>.005)warnings.push('Recorded movements differ from the bank closing by ₹'+difference.toFixed(2)+'. No adjustment was created.');
+ const unclassified=Object.values(groups).flat().filter(row=>row.unclassified&&row.direction==='out'&&bucket(row)==='other').length;if(unclassified)warnings.push(unclassified+' payment(s) need classification; included once under Other payments.');
+ return{success:true,account:ledger.account,from,to,opening,closing,totals:{...totals,samast:money(cents(totals.expenses)+cents(totals.salaries)),outgoing},groups,calculatedClosing,difference,reconciledThrough:ledger.reconciledThrough||'',warnings:[...new Set(warnings)],openingEvidence:{through:openingLedger.reconciledThrough||'',warnings:openingLedger.balanceWarnings||[]},note:'Account movement only. Samast profit remains entity-based across accounts. Transfers are not extra expenses.'};
+}
+module.exports={build};

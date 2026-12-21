@@ -5664,7 +5664,8 @@ function sharedPhysicalLedger(req,res,s,account,nature,from,to,expenseNature){
   return res.json({success:true,account,nature,expenseNature,entries:visible,balance:projection.balance,statementBalance:projection.statementBalance,restrictedAmount:0,physicalBalance:true,balanceBasis:projection.basis,balanceWarnings:projection.warnings,bankVerified:projection.verified,reconciledThrough:projection.reconciledThrough,lastReconciliation:book.lastReconciliation||null,reconciliationIssues:projection.warnings.map(message=>({reference:account,message})),recordWarnings:[],reconciled:projection.verified,bankMovementAuthorityConflicts:projection.bankMovementAuthorityConflicts});
 }
 
-router.get('/api/expenses/account-ledger', (req, res) => {
+let accountLedger;
+router.get('/api/expenses/account-ledger', accountLedger = (req, res) => {
   const nature = normalizedNature(req.query.nature), account = String(req.query.account || '').trim(),prashantSpecial=isPrashant(req)&&nature==='SANKI'&&(account===DEFAULT_COUNTER_CASH||account==='Services');
   if (!isAdmin(req)&&!prashantSpecial) return res.status(403).json({ success: false, error: 'Owner/Admin only.' });
   const accountingSnapshot=req.accountingReadSnapshot||currentAccountingReadSnapshot(nature),s=accountingSnapshot.store;
@@ -5854,6 +5855,20 @@ router.get('/api/expenses/account-ledger', (req, res) => {
   res.json({ success:true, account, nature, expenseNature, entries:visible, bankMovementAuthorityConflicts:authoritativeEntries.bankMovementAuthorityConflicts||[], ...(providerStatement?{providerStatement}:{}),...(paytmProjection?{paytmCoverage:paytmProjection.coverage}:{}), balance:Math.abs(finalBalance)<.005?0:finalBalance, statementBalance, restrictedAmount, restrictedFunds, reconciled:issues.some(issue=>issue.code==='store_credit_source_changed')?false:cashVerification?true:issues.length===0&&(!paytmProjection||!paytmProjection.coverage.pendingSettlements&&!paytmProjection.coverage.pendingReceipts), reconciliationIssues:cashVerification?issues.filter(issue=>issue.code==='store_credit_source_changed'):issues, recordWarnings:issues, reconciledThrough:reconciliation.through, lastReconciliation:reconciliation.last });
 });
 
+
+router.get('/api/expenses/samast-bank-movement',(req,res)=>{
+  try{
+    if(!isAdmin(req)||!approvalNatures(req).includes('SAMAST'))return res.status(403).json({success:false,error:'You cannot view this bank movement report.'});
+    const from=String(req.query.from||''),to=String(req.query.to||''),account=String(req.query.account||'IndusInd Bank 7883').trim(),today=indiaBusinessDate();
+    if(!expenseLoans.validDate(from)||!expenseLoans.validDate(to)||from<'2026-08-01'||from>to||to>today)return res.status(400).json({success:false,error:'Choose valid report dates from 1 August 2026 through today.'});
+    if(!isBankLedgerName(account))return res.status(400).json({success:false,error:'Choose a bank account.'});
+    const snapshot=readLedgerEditSnapshot(),s=snapshot.store;
+    const read=(start,end)=>{let data,status=200;const request=Object.create(req);Object.defineProperty(request,'query',{value:{account,nature:'SAMAST',from:start,to:end}});request.accountingReadSnapshot=snapshot;accountLedger(request,{status(value){status=value;return this;},json(value){data=value;}});if(status>=400||!data?.success)throw Object.assign(Error(data?.error||'Bank ledger could not be read.'),{status});return data;};
+    const ledger=read(from,to),before=new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10),openingLedger=read('',before);
+    const movements=appBankMovements(s,account,'SAMAST',{physical:true});
+    res.json(require('./samast-bank-movement').build({ledger,openingLedger,store:s,movements,from,to,canPrivate:canManagePersonalAccounting(req)}));
+  }catch(error){res.status(error.status>=400?error.status:409).json({success:false,error:error.message||'Bank movement could not be read safely.'});}
+});
 function statementDate(v){
   const calendar=(year,month,day)=>{const date=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`,parsed=new Date(date+'T00:00:00Z');return !isNaN(parsed)&&parsed.toISOString().slice(0,10)===date?date:'';};
   if(v instanceof Date&&!isNaN(v))return v.toISOString().slice(0,10);

@@ -184,9 +184,28 @@ function samastMoneyDetails(kind){
   table(body,['Account','Actual balance','Bank verification'],report.accounts.map(account=>[account.name,drill(money(account.balance),()=>{const fields=document.createElement('div');table(fields,['Field','Details'],[['Account',account.name],['Balance',money(account.balance)],['As of',report.to],['Bank verified through',account.reconciledThrough||'Not available'],['Notes',(account.warnings||[]).join(' · ')||'—']],{search:false});$('detailRows').replaceChildren(fields);}),account.reconciledThrough||'Not available']),{search:true,label:'Search accounts'});$('detailRows').replaceChildren(text('p','These are actual account balances. Shared accounts include personal money, GST, security and other funds.','muted'),body);showDialog();
  }
 }
+function openSamastBankMovement(key,data,labels){
+ detailGeneration++;const body=$('detailRows');body.replaceChildren();$('detailTitle').textContent=(labels[key]||({'opening':'Opening bank balance',closing:'Closing bank balance'})[key]||'Bank movement')+' · '+data.account;showDialog();
+ const back=()=>openSamastBankMovement(key,data,labels);
+ if(key==='opening'||key==='closing'){
+  const value=key==='opening'?data.opening:data.closing;
+  table(body,['Field','Details'],[['Account',data.account],['Period',data.from+' to '+data.to],['Balance',value==null?'Not available':money(value)],['Bank verified through',key==='opening'?data.openingEvidence.through||'Not available':data.reconciledThrough||'Not available'],['Calculated closing from movements',data.calculatedClosing==null?'Not available':money(data.calculatedClosing)],['Difference from bank closing',data.difference==null?'Not available':money(data.difference)],['Notes',(data.warnings||[]).join(' · ')||'Balances follow the existing account ledger.']],{search:false});return;
+ }
+ if(key==='samast'){
+  table(body,['Particulars','Paid from this account'],[['Expenses',drill(money(data.totals.expenses),()=>openSamastBankMovement('expenses',data,labels))],['Salaries',drill(money(data.totals.salaries),()=>openSamastBankMovement('salaries',data,labels))]],{search:false});return;
+ }
+ const rows=data.groups[key]||[],showRecord=row=>{
+  const fields=document.createElement('div');table(fields,['Field','Details'],[['Date paid / received',row.date],['Account',row.account],['Entity',row.entity||'Unclassified'],['Payer / vendor',row.party||'Not provided'],['App particulars',row.description||'Not provided'],['Category',row.category||'Unclassified'],['App reference',row.appReference||'Not provided'],['Included amount',money(row.amount)],['Purpose',row.purpose||'Not provided'],['From account',row.fromAccount||'—'],['To account',row.toAccount||'—']],{search:false});
+  body.replaceChildren(drill('← Back to bank entries',back),fields,proofLinks([row.proof,row.proofs||[]]));
+  if(row.expenseId){restoreDetailList=back;body.append(drill('Open connected app expense →',()=>openExpense(row.expenseId,[row])));}
+  const evidence=document.createElement('details'),details=document.createElement('div');evidence.append(text('summary','Supporting bank evidence'));table(details,['Bank field','Saved evidence'],[['Bank entry',row.bankId||'Not provided'],['Bank date',row.bankDate||row.date],['Bank reference',row.bankReference||'Not provided'],['Bank narration',row.bankDescription||'Not provided'],['Debit',money(row.bankDebit||0)],['Credit',money(row.bankCredit||0)],['Statement status',row.statementPreview?'Validated statement; finalization pending':'Existing account ledger evidence']],{search:false});evidence.append(details);body.append(evidence);
+ };
+ table(body,['Date','Entity','App particulars','Reference','Amount'],rows.map(row=>[row.date,row.entity||'Unclassified',drill(row.description||'Not provided',()=>showRecord(row)),drill(row.appReference||row.bankId||row.id,()=>showRecord(row)),drill(money(row.amount),()=>showRecord(row))]),{search:true,label:'Search bank entries'});
+ body.append(text('p','Total: '+money(rows.reduce((sum,row)=>sum+Number(row.amount||0),0)),'muted'));
+}
 function renderSamast(){
  const data=report.samastProfit;$('tab-samast').hidden=!data;
- if(!data){if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');return;}
+ if(!data){window.SamastBankMovement?.cancel();if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');return;}
  $('samastPeriod').textContent=customReportDates?report.from+' to '+report.to:report.from.slice(0,7)===report.to.slice(0,7)?monthLabel(report.from.slice(0,7))+' · up to '+dayLabel(report.to):monthLabel(report.from.slice(0,7))+' to '+monthLabel(report.to.slice(0,7));
  const figures={...data.totals,...data.monthlyCharges};const show=key=>drill(figures[key]==null?'Check unassigned receipts':money(figures[key]),()=>figures[key]==null?window.SamastTenantLedgers.openAssignments():key==='baseRent'?window.SamastTenantLedgers.openIncome():samastDetails('',key==='profit'?'monthlyProfit':key));
  table($('samastSummary'),['Particulars','Amount'],[['Rent income · monthly charges',show('baseRent')],['Expenses paid',show('expense')],['Salaries',show('salary')],['Profit before income tax',show('profit')]],{search:false});
@@ -194,6 +213,7 @@ function renderSamast(){
  $('samastBasis').textContent='Rent income is base rent: GST and TDS are separate. Net rent = base rent + GST − TDS. Rent income uses registered charges for the selected months. Actual receipts and outstanding balances appear in each tenant ledger.';
  $('samastSalaryNote').textContent=data.entries.some(row=>row.salaryEstimated)?'Live payroll includes an estimate where attendance is unavailable. Click Salaries for its calculation.':'Profit uses monthly base rent charges, less expenses paid and live payroll salary for the selected dates.';
  window.SamastTenantLedgers.mount(report,{refresh:load});
+ window.SamastBankMovement.mount(report,{text,drill,money,table,open:openSamastBankMovement});
 }
 
 const personalTabIds=['personal-spending','personal-money','personal-settle','personal-loans','personal-accounts'];
