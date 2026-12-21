@@ -82,6 +82,40 @@ test('8181 chains two separately reviewed same-day IndusInd statement parts in c
   });
 });
 
+test('8181 uses the tail of multiple earlier same-day statement parts instead of the finalized-day anchor', () => {
+  const first = draft('BRD-1796827776818-1affa5', '2026-12-09', '2026-12-09', 5497.65, 5216.65);
+  const second = draft('BRD-1796830648638-f4f718', '2026-12-09', '2026-12-09', 5216.65, 5254.65);
+  const current = draft('BRD-1797851780657-ef72d7', '2026-12-09', '2026-12-18', 5254.65, 44.73);
+  first.createdAt = '2026-12-09T08:00:00.000Z';
+  second.createdAt = '2026-12-09T09:00:00.000Z';
+  current.createdAt = '2026-12-18T09:00:00.000Z';
+  first.summary.format = second.summary.format = current.summary.format = 'IndusInd mobile PDF';
+  first.transactions = [{ date: '2026-12-09', reference: 'first-physical-row', debit: 19281, credit: 19000, balance: 5216.65 }];
+  second.transactions = [{ date: '2026-12-09', reference: 'second-physical-row', debit: 0, credit: 38, balance: 5254.65 }];
+  current.transactions = [{ date: '2026-12-10', reference: 'later-physical-row', debit: 5209.92, credit: 0, balance: 44.73 }];
+
+  assert.deepEqual(verifiedPendingReconciliationAnchor([first, second, current], current), {
+    cutoffDate: '2026-12-09', previousClosing: 5254.65, anchorSource: 'unfinished_statement',
+    anchorRecordId: second.id, provisionalStatementAnchor: true,
+    anchorChainRecordIds: [first.id, second.id], sameDayStatementContinuation: true,
+  });
+});
+
+test('multiple same-day statement parts remain unavailable when their physical chain is broken', () => {
+  const first = draft('FIRST', '2026-12-09', '2026-12-09', 5497.65, 5216.65);
+  const broken = draft('BROKEN', '2026-12-09', '2026-12-09', 5217.65, 5254.65);
+  const current = draft('CURRENT', '2026-12-09', '2026-12-18', 5254.65, 44.73);
+  first.createdAt = '2026-12-09T08:00:00.000Z';
+  broken.createdAt = '2026-12-09T09:00:00.000Z';
+  current.createdAt = '2026-12-18T09:00:00.000Z';
+  first.summary.format = broken.summary.format = current.summary.format = 'IndusInd mobile PDF';
+  first.transactions = [{ date: '2026-12-09', reference: 'first', debit: 281, credit: 0, balance: 5216.65 }];
+  broken.transactions = [{ date: '2026-12-09', reference: 'broken', debit: 0, credit: 37, balance: 5254.65 }];
+  current.transactions = [{ date: '2026-12-10', reference: 'later', debit: 1, credit: 0, balance: 5253.65 }];
+
+  assert.equal(verifiedPendingReconciliationAnchor([first, broken, current], current).anchorSource, 'unavailable');
+});
+
 test('same-day drafts are not chained without strict creation order and disjoint physical rows', () => {
   const earlier = draft('EARLIER', '2026-12-07', '2026-12-07', 781.61, 541.01);
   const current = draft('CURRENT', '2026-12-07', '2026-12-08', 541.01, 188.65);

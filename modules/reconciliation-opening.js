@@ -368,16 +368,17 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
     if (!date || !reference) return '';
     return [date, reference, cents(row.debit), cents(row.credit), cents(row.balance)].join('|');
   };
-  const sameDayContinuationProven = draft => {
-    const priorCreated = Date.parse(String(draft.createdAt || ''));
-    const currentCreated = Date.parse(String(currentDraft.createdAt || ''));
+  const statementPartContinuationProven = (priorDraft, nextDraft) => {
+    const priorCreated = Date.parse(String(priorDraft.createdAt || ''));
+    const currentCreated = Date.parse(String(nextDraft.createdAt || ''));
     if (!Number.isFinite(priorCreated) || !Number.isFinite(currentCreated) || priorCreated >= currentCreated) return false;
-    const priorRows = (draft.transactions || []).map(rowFingerprint).filter(Boolean);
-    const currentRows = (currentDraft.transactions || []).map(rowFingerprint).filter(Boolean);
+    const priorRows = (priorDraft.transactions || []).map(rowFingerprint).filter(Boolean);
+    const currentRows = (nextDraft.transactions || []).map(rowFingerprint).filter(Boolean);
     if (!priorRows.length || !currentRows.length) return false;
     const priorIds = new Set(priorRows);
     return currentRows.every(id => !priorIds.has(id));
   };
+  const sameDayContinuationProven = draft => statementPartContinuationProven(draft, currentDraft);
 
   const earlier = (drafts || []).filter(draft => draft && draft !== currentDraft
     && String(draft.id || '') !== String(currentDraft.id || '')).flatMap(draft => {
@@ -403,12 +404,32 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
       || (sameDay || hasDateGap) && !hasRunningBalanceProof(item.summary))) {
     return unavailable;
   }
-  const closings = atCutoff.map(item => finite(item.summary.closingBalance));
-  if (new Set(closings.map(cents)).size !== 1) {
-    return unavailable;
+  // More than one reviewed statement part can legitimately end on the same
+  // day (the live 8181 workflow produced exactly this shape). Treat those
+  // parts as one physical-bank chain only when creation order, disjoint source
+  // rows and every close -> next opening link are all provable. Merely picking
+  // one of several same-date closings would hide an ambiguity; requiring all
+  // closings to be identical incorrectly rejected valid sequential parts.
+  let ordered = atCutoff.slice();
+  if (ordered.length > 1) {
+    if (ordered.some(item => !hasRunningBalanceProof(item.summary))) return unavailable;
+    ordered.sort((a, b) => {
+      const created = Date.parse(String(a.draft.createdAt || '')) - Date.parse(String(b.draft.createdAt || ''));
+      return created || String(a.draft.id || '').localeCompare(String(b.draft.id || ''));
+    });
+    for (let index = 1; index < ordered.length; index += 1) {
+      const prior = ordered[index - 1], next = ordered[index];
+      const priorClosing = finite(prior.summary.closingBalance);
+      const nextOpening = finite(next.summary.openingBalance);
+      if (priorClosing == null || nextOpening == null
+          || cents(priorClosing) !== cents(nextOpening)
+          || !statementPartContinuationProven(prior.draft, next.draft)) {
+        return unavailable;
+      }
+    }
   }
-  const selected = atCutoff.slice().sort((a, b) => String(a.draft.id || '').localeCompare(String(b.draft.id || '')))[0];
-  const previousClosing = closings[0];
+  const selected = ordered.at(-1);
+  const previousClosing = finite(selected.summary.closingBalance);
   if (cents(previousClosing) !== cents(currentOpening)) {
     // A strict running-balance bank statement proves both physical amounts.
     // Keep the preceding reviewed closing as the protected accounting anchor
@@ -422,6 +443,7 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
       : sameDay ? `A later statement part on ${currentFrom}` : `The statement beginning ${currentFrom}`;
     return { cutoffDate, previousClosing, anchorSource: 'unfinished_statement',
       anchorRecordId: String(selected && selected.draft.id || ''), provisionalStatementAnchor: true,
+      ...(ordered.length > 1 ? { anchorChainRecordIds: ordered.map(item => String(item.draft.id || '')).filter(Boolean) } : {}),
       ...(sameDay ? { sameDayStatementContinuation: true } : {}),
       ...(hasDateGap ? { statementGapBeforeOpening: { after: cutoffDate, before: currentFrom } } : {}),
       anchorConflict: {
@@ -433,6 +455,7 @@ function verifiedPendingReconciliationAnchor(drafts = [], currentDraft = {}) {
   }
   return { cutoffDate, previousClosing, anchorSource: 'unfinished_statement',
     anchorRecordId: String(selected && selected.draft.id || ''), provisionalStatementAnchor: true,
+    ...(ordered.length > 1 ? { anchorChainRecordIds: ordered.map(item => String(item.draft.id || '')).filter(Boolean) } : {}),
     ...(sameDay ? { sameDayStatementContinuation: true } : {}),
     ...(hasDateGap ? { statementGapBeforeOpening: { after: cutoffDate, before: currentFrom } } : {}) };
 }

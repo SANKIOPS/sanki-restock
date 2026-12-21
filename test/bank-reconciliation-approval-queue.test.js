@@ -425,6 +425,76 @@ test('8181 same-day statement parts use exact unfinished continuity while the ea
     'the oldest unresolved historical anchor is preserved and must still be fixed there');
 });
 
+test('8181 later review follows the complete pending same-day chain while finalization remains oldest-first', async () => {
+  const nature = 'SANKI', account = 'IndusInd Bank 8181';
+  const first = { ...draft('BRD-1796827776818-1affa5', nature, account, '2026-12-09', '2026-12-09'),
+    createdAt: '2026-12-09T08:00:00.000Z', transactions: [
+      { date: '2026-12-09', description: 'First part payment', reference: '8181-FIRST-DEBIT',
+        debit: 19281, credit: 0, balance: -13783.35 },
+      { date: '2026-12-09', description: 'First part receipt', reference: '8181-FIRST-CREDIT',
+        debit: 0, credit: 19000, balance: 5216.65 },
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09',
+      openingBalance: 5497.65, closingBalance: 5216.65, totalDebits: 19281, totalCredits: 19000,
+      validated: true } };
+  const second = { ...draft('BRD-1796830648638-f4f718', nature, account, '2026-12-09', '2026-12-09'),
+    createdAt: '2026-12-09T09:00:00.000Z', transactions: [
+      { date: '2026-12-09', description: 'Second part receipt', reference: '8181-SECOND-CREDIT',
+        debit: 0, credit: 38, balance: 5254.65 },
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09',
+      openingBalance: 5216.65, closingBalance: 5254.65, totalDebits: 0, totalCredits: 38,
+      validated: true } };
+  const current = { ...draft('BRD-1797851780657-ef72d7', nature, account, '2026-12-09', '2026-12-18'),
+    createdAt: '2026-12-18T09:00:00.000Z', transactions: [
+      { date: '2026-12-10', description: 'Later period payment', reference: '8181-LATER-DEBIT',
+        debit: 50568.92, credit: 0, balance: -45314.27 },
+      { date: '2026-12-18', description: 'Later period receipt', reference: '8181-LATER-CREDIT',
+        debit: 0, credit: 45359, balance: 44.73 },
+    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-18',
+      openingBalance: 5254.65, closingBalance: 44.73, totalDebits: 50568.92, totalCredits: 45359,
+      validated: true } };
+  const state = Object.assign(clone(baseline), { expenses: {}, receipts: [], transfers: [], adjustments: [
+      { id: 'ADJ-8181-FIRST-DEBIT', nature, account, date: '2026-12-09', amount: -19281,
+        bankReference: '8181-FIRST-DEBIT', note: 'First part payment' },
+      { id: 'ADJ-8181-FIRST-CREDIT', nature, account, date: '2026-12-09', amount: 19000,
+        bankReference: '8181-FIRST-CREDIT', note: 'First part receipt' },
+      { id: 'ADJ-8181-SECOND-CREDIT', nature, account, date: '2026-12-09', amount: 38,
+        bankReference: '8181-SECOND-CREDIT', note: 'Second part receipt' },
+      { id: 'ADJ-8181-LATER-DEBIT', nature, account, date: '2026-12-10', amount: -50568.92,
+        bankReference: '8181-LATER-DEBIT', note: 'Later period payment' },
+      { id: 'ADJ-8181-LATER-CREDIT', nature, account, date: '2026-12-18', amount: 45359,
+        bankReference: '8181-LATER-CREDIT', note: 'Later period receipt' },
+    ], reconciliationExpenses: [], bankTruthMovements: [], vendorAdvances: [], vendorOpeningPayables: [],
+    receivables: {}, loanRepayments: [], salesRefunds: [], paytmSettlements: [], paytmPayoutPostings: [],
+    bankDateOverrides: {}, bankReconciliationLinks: {}, bankStatements: { [account]: finalizedBook('2026-12-08', 5497.65) },
+    bankReconciliationDrafts: { [first.id]: first, [second.id]: second, [current.id]: current },
+    bankReconciliationApprovals: {}, openingBalances: { [account]: 0 },
+    openingBalancesByNature: { [nature]: { [account]: 0 } }, physicalBankOpeningBalances: { [account]: 0 },
+    auditLog: [], auditSeq: 0 });
+  write(state);
+
+  const response = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: current.id }, user: reviewer
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const view = response.body.draft;
+  assert.equal(view.openingAnchorSource, 'unfinished_statement');
+  assert.equal(view.openingAnchorRecordId, second.id);
+  assert.equal(view.currentOpening, 5254.65);
+  assert.equal(view.balanceDifference, 0, JSON.stringify({ currentOpening: view.currentOpening,
+    postedPeriodNet: view.postedPeriodNet, pendingLedgerNet: view.pendingLedgerNet,
+    ledgerClosingBalance: view.ledgerClosingBalance, bankClosingBalance: view.bankClosingBalance,
+    carryForwardNet: view.carryForwardNet, openingContinuityGap: view.openingContinuityGap,
+    conflicts: view.reconciliationConflicts }));
+  assert.equal(view.reconciliationConflicts.some(item => item.type === 'unfinished_statement_opening_gap'), false);
+
+  const blocked = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    body: { draftId: current.id }, user: reviewer
+  });
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+  assert.equal(blocked.body.approvalOrderRequired, true);
+  assert.equal(blocked.body.earlierDraftId, first.id);
+});
+
 test('8181 earliest same-day cutoff does not claim ledger rows owned by its saved continuation', async () => {
   const nature = 'SANKI', account = 'IndusInd Bank 8181', date = '2026-12-07';
   const earlier = { ...draft('BRD-8181-DEC-7-EARLY-CUTOFF', nature, account, date, date),
