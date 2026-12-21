@@ -399,9 +399,9 @@ async function loadShopifyPurchaseHistory(force) {
     return _shopifyPurchaseHistory.rows;
   }
   // The owner requested recovery of the Shopify-backed purchase trail from
-  // August 2026 onward. Shopify can prove the product, SKU, vendor label and
+  // April 2026 onward. Shopify can prove the product, SKU, vendor label and
   // creation date, but it cannot recreate the supplier bill or landed cost.
-  let url = `https://${SHOPIFY_STORE}/admin/api/${API}/products.json?limit=250&created_at_min=2026-08-01T00:00:00%2B05:30&fields=id,title,created_at,vendor,product_type,status,variants,images,image`;
+  let url = `https://${SHOPIFY_STORE}/admin/api/${API}/products.json?limit=250&created_at_min=2026-04-01T00:00:00%2B05:30&fields=id,title,created_at,vendor,product_type,status,variants,images,image`;
   const products = [];
   while (url) {
     const r = await shopifyClient.request(url);
@@ -481,6 +481,33 @@ async function loadShopifyPurchaseHistory(force) {
     });
   _shopifyPurchaseHistory = { rows, fetchedAt: Date.now() };
   return rows;
+}
+
+// Remove products already represented by a real Sanki PO, then give every
+// remaining Shopify-created batch a stable, easy-to-read SO number. The HIST
+// id remains the internal key because historical vendor calculations already
+// refer to it; SO-#### is the owner-facing number shown in Posted Purchases.
+async function unmatchedShopifyPurchaseHistory(store, force) {
+  const recovered = await loadShopifyPurchaseHistory(force);
+  const linkedProducts = new Map();
+  Object.values(store.pos).forEach(po => {
+    const poDate = String(po.postedAt || po.datePurchase || po.createdAt || '').slice(0, 10);
+    ((po.results && po.results.created) || []).forEach(product => {
+      if (product && product.productId) linkedProducts.set(String(product.productId), poDate);
+    });
+  });
+  const sequenceById = new Map(recovered.slice().sort((a, b) =>
+    String(a.datePurchase || '').localeCompare(String(b.datePurchase || '')) ||
+    String(a.vendor || '').localeCompare(String(b.vendor || '')) || String(a.id).localeCompare(String(b.id))
+  ).map((batch, index) => [batch.id, 'SO-' + String(index + 1).padStart(4, '0')]));
+  return recovered.map(batch => {
+    const products = (batch.products || []).filter(product =>
+      linkedProducts.get(String(product.productId)) !== batch.datePurchase);
+    const vendorNames = Array.from(new Set(products.map(product => String(product.vendor || '').trim()).filter(Boolean)));
+    return { ...batch, displayId: sequenceById.get(batch.id), products, vendorNames,
+      productCount: products.length,
+      skuCount: products.reduce((n, product) => n + (product.skus || []).length, 0) };
+  }).filter(batch => batch.productCount > 0);
 }
 
 // ── SKU builder ──────────────────────────────────────────────────
@@ -4521,12 +4548,17 @@ router.post('/api/procurement/pos/:id/shopify-recovery', async (req, res) => {
   } finally { if (ownsLock) activeDraftRecoveries.delete(id); }
 });
 
-router.get('/api/procurement/pos', (req, res) => {
+router.get('/api/procurement/pos', async (req, res) => {
   const s = loadStore();
   let list = Object.values(s.pos);
+  let historyWarning = '';
+  if (req.query.includeShopifyHistory === '1') {
+    try { list = list.concat(await unmatchedShopifyPurchaseHistory(s, req.query.refreshHistory === '1')); }
+    catch (error) { historyWarning = 'Shopify history is temporarily unavailable: ' + error.message; }
+  }
   if (req.query.status) { const want = String(req.query.status).split(','); list = list.filter(p => want.includes(p.status)); }
   list = list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-  res.json({ success: true, pos: list.map(p => publicPo(p, req)) });
+  res.json({ success: true, pos: list.map(p => p.historical ? p : publicPo(p, req)), historyWarning });
 });
 router.get('/api/procurement/notifications', (req, res) => {
   const s = loadStore(), roles = rolesFor(req), username = String((req.user || {}).username || '');
@@ -4748,21 +4780,7 @@ router.get('/api/procurement/history', async (req, res) => {
     .filter(p => !p.historical)
     .map(p => ({ ...publicPo(p, req), paymentSummary: purchasePaymentStatus(p, accounting, canReconcileVendorBill(req), s.settings, finalized[p.id] && finalized[p.id].amount) }));
   try {
-    const recovered = await loadShopifyPurchaseHistory(req.query.refresh === '1');
-    const linkedProducts = new Map();
-    Object.values(s.pos).forEach(po => {
-      const poDate = String(po.postedAt || po.datePurchase || po.createdAt || '').slice(0, 10);
-      ((po.results && po.results.created) || []).forEach(product => {
-        if (product && product.productId) linkedProducts.set(String(product.productId), poDate);
-      });
-    });
-    const historical = recovered.map(batch => {
-      const products = (batch.products || []).filter(product => linkedProducts.get(String(product.productId)) !== batch.datePurchase);
-      const vendorNames = Array.from(new Set(products.map(product => String(product.vendor || '').trim()).filter(Boolean)));
-      return { ...batch, products, vendorNames,
-        productCount: products.length,
-        skuCount: products.reduce((n, product) => n + (product.skus || []).length, 0) };
-    }).filter(batch => batch.productCount > 0);
+    const historical = await unmatchedShopifyPurchaseHistory(s, req.query.refresh === '1');
     const history = pos.concat(historical).sort((a, b) =>
       String(b.datePurchase || b.createdAt || '').localeCompare(String(a.datePurchase || a.createdAt || '')) || String(b.id).localeCompare(String(a.id))
     );

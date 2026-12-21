@@ -1778,14 +1778,15 @@
     var STATUS_META={ advance:['adv','Advance — awaiting goods'], received:['rec','Received — weighed'], awaiting_approval:['rec','Received — weighed'], posting_partial:['rec','Posting interrupted — review Shopify'], posted:['posted','Posted to Shopify'], cancelled:['err','Cancelled — record preserved'] };
     var poIndex={};   // id → full PO (from the last list load), used for list-level edit
     var allPos=[];    // full unfiltered list from the last load (search/filter work on this)
+    var shopifyHistoryWarning='';
     var deletedPurchases=[];
     var showDeletedPurchases=false;
     function loadPos(){
       var reopenPoId=openPoId;openPoId=null;
       el('poListHost').innerHTML='<p class="muted">Loading…</p>';
-      return fetch('/api/procurement/pos').then(r=>r.json()).then(function(d){
+      return fetch('/api/procurement/pos?includeShopifyHistory=1').then(r=>r.json()).then(function(d){
         if(!d.success){ el('poListHost').innerHTML='<div class="banner err">'+esc(d.error)+'</div>'; return; }
-        poIndex={}; allPos=(d.pos||[]); allPos.forEach(function(p){ poIndex[p.id]=p; });
+        poIndex={}; allPos=(d.pos||[]); shopifyHistoryWarning=d.historyWarning||''; allPos.forEach(function(p){ poIndex[p.id]=p; });
         var deletedRequest=isOwnerUser()?fetch('/api/procurement/deleted-purchases').then(readJson).then(function(result){
           deletedPurchases=result.success?(result.purchases||[]):[];
         }).catch(function(){deletedPurchases=[];}):Promise.resolve();
@@ -1800,7 +1801,7 @@
         }
         renderPoList();
         var desiredPoId=openPoId||reopenPoId;
-        if(desiredPoId){openPoId=null;openPo(desiredPoId);}
+        if(desiredPoId){openPoId=null;openPurchaseRecord(desiredPoId);}
         });
       });
     }
@@ -1833,21 +1834,22 @@
     function renderPoList(){
       var matched=allPos.filter(poMatches);
       var pos=matched.filter(function(p){ return p.status!=='posted'; });
-      var owner=isOwnerUser(), selectable=owner?matched:pos;
-      var html=owner?deletedPurchasesHtml():'';
+      var owner=isOwnerUser(), selectable=(owner?matched:pos).filter(function(p){return !p.historical;});
+      var html=shopifyHistoryWarning?'<div class="banner err" style="margin-bottom:8px">'+esc(shopifyHistoryWarning)+'</div>':'';
+      html+=owner?deletedPurchasesHtml():'';
       if(selectable.length){
           html+='<div id="poBulkBar" style="display:none;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;padding:8px 10px;background:var(--ivory2);border:1px solid var(--line);border-radius:8px">'+
             '<span class="muted" id="poSelCount" style="font-size:13px">0 selected</span>'+
             '<div style="display:flex;gap:6px"><button class="btn ghost sm" id="poEditSel">Edit</button><button class="btn danger sm" id="poDelSel">'+(owner?'Move selected to Deleted purchases':'Cancel selected')+'</button></div></div>';
       }
       if(!matched.length) html+='<p class="muted">'+(allPos.length?'No purchases match your search / filters.':'No active purchases. Create one under “New advance purchase”.')+'</p>';
-      else html+='<table class="po-ledger-table"><thead><tr><th>'+(selectable.length?'<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="poSelectAll"> Select</label>':'Select')+'</th><th>PO</th><th>Vendor</th><th>Bill</th><th>Purchased</th><th>Expected / received</th><th>Items</th><th>Group</th><th>Status</th></tr></thead><tbody>'+matched.map(poRow).join('')+'</tbody></table>';
+      else html+='<table class="po-ledger-table"><thead><tr><th>'+(selectable.length?'<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="poSelectAll"> Select</label>':'Select')+'</th><th>PO / SO</th><th>Vendor</th><th>Bill</th><th>Purchased / Shopify date</th><th>Expected / received</th><th>Items</th><th>Group</th><th>Status</th></tr></thead><tbody>'+matched.map(poRow).join('')+'</tbody></table>';
       el('poListHost').innerHTML=html;
       // count note
       var note=el('poFilterNote'); if(note){ note.textContent = allPos.length ? ('Showing '+matched.length+' of '+allPos.length+' purchase(s).') : ''; }
       // open on row click (but not when clicking the checkbox)
       Array.prototype.forEach.call(el('poListHost').querySelectorAll('.porow'),function(r){
-        r.onclick=function(e){ if(e.target && (e.target.classList.contains('poCheck')||e.target.tagName==='LABEL')) return; openPo(r.getAttribute('data-po')); };
+        r.onclick=function(e){ if(e.target && (e.target.classList.contains('poCheck')||e.target.tagName==='LABEL')) return; openPurchaseRecord(r.getAttribute('data-po')); };
       });
       Array.prototype.forEach.call(el('poListHost').querySelectorAll('.poStatusJump'),function(button){
         button.onclick=function(e){e.stopPropagation();openPo(button.getAttribute('data-po'),'final-landed');};
@@ -1889,6 +1891,7 @@
     function selectedDeletedPoIds(){var ids=[];Array.prototype.forEach.call(document.querySelectorAll('.poRestoreCheck:checked'),function(c){ids.push(c.getAttribute('data-po'));});return ids;}
     function updateDeletedBar(){var ids=selectedDeletedPoIds(),button=el('poRestoreSel');if(button){button.disabled=!ids.length;button.textContent=ids.length?'Restore selected ('+ids.length+')':'Restore selected';}}
     function poRow(p){
+      if(p.historical)return shopifyHistoryRow(p);
       var m=STATUS_META[p.status]||['adv',p.status];
       if(p.workflowState==='awaiting_purchase_approval')m=['adv','Approval awaited'];
       else if(p.workflowState==='changes_required')m=['adv','Changes required'];
@@ -1914,6 +1917,11 @@
         ? '<button type="button" class="pill '+m[0]+' poStatusJump" data-po="'+esc(p.id)+'" title="Open '+esc(p.id)+' at final landed cost">'+esc(m[1])+'</button>'
         : '<span class="pill '+m[0]+'">'+esc(m[1])+'</span>';
       return '<tr class="porow" data-po="'+esc(p.id)+'"><td>'+chk+'</td><td class="po-id">'+esc(p.id)+'</td><td title="'+esc(p.vendor||'—')+'">'+esc(p.vendor||'—')+'</td><td title="'+esc(p.billNo||'—')+'">'+esc(p.billNo||'—')+'</td><td>'+esc(p.datePurchase?fmtDate(p.datePurchase):'—')+'</td><td>'+eta+'</td><td>'+n+'</td><td>'+lineSel+'</td><td>'+statusControl+'</td></tr>';
+    }
+    function shopifyHistoryRow(p){
+      var number=p.displayId||'SO',vendor=(p.vendorNames||[]).join(', ')||p.vendor||'Not recorded';
+      var itemCount=Number(p.productCount||0),skuCount=Number(p.skuCount||0);
+      return '<tr class="porow" data-po="'+esc(p.id)+'"><td>—</td><td class="po-id">'+esc(number)+'<div class="muted" style="font-size:10px">Shopify history</div></td><td title="'+esc(vendor)+'">'+esc(vendor)+'</td><td>Not recorded</td><td>'+esc(p.datePurchase?fmtDate(p.datePurchase):'—')+'</td><td>Shopify record</td><td>'+itemCount+'<div class="muted" style="font-size:10px">'+skuCount+' SKU'+(skuCount===1?'':'s')+'</div></td><td><span class="pill">Shopify history</span></td><td><span class="pill posted">Recovered</span></td></tr>';
     }
     // Bulk actions and the Owner recycle bin (delegated — controls live inside poListHost).
     el('poListHost').addEventListener('click',function(e){
@@ -1963,6 +1971,28 @@
       if(!target)return;
       target.scrollIntoView({block:'center',inline:'nearest'});
       target.style.boxShadow='inset 0 -3px 0 #047857';
+    }
+    function openPurchaseRecord(id,focus){
+      var record=poIndex[id];
+      if(record&&record.historical){openShopifyHistory(id);return;}
+      openPo(id,focus);
+    }
+    function openShopifyHistory(id){
+      if(openPoId===id){openPoId=null;removeInlinePoDetail();markOpenRow();return;}
+      var po=poIndex[id];if(!po)return;
+      openPoId=id;markOpenRow();mountInlinePoDetail(id,shopifyHistoryDetail(po));
+    }
+    function shopifyHistoryDetail(po){
+      var products=po.products||[],number=po.displayId||'SO',vendor=(po.vendorNames||[]).join(', ')||po.vendor||'Not recorded';
+      function unique(variants,field){var seen={};return variants.map(function(v){return v[field];}).filter(function(value){var key=String(value);return value!=null&&value!==''&&!seen[key]&&(seen[key]=1);});}
+      var rows=products.map(function(product){
+        var variants=product.variantDetails||[],costs=unique(variants,'recordedCost'),prices=unique(variants,'sellingPrice'),grams=unique(variants,'grams').filter(function(value){return Number(value)>0;});
+        var quantityKnown=variants.length&&variants.every(function(v){return Number.isFinite(v.historicalReceivedQuantity);});
+        var quantity=variants.reduce(function(total,v){return total+(Number.isFinite(v.historicalReceivedQuantity)?v.historicalReceivedQuantity:0);},0);
+        var photo=product.imageUrl?'<img class="thumb" data-zoom src="'+esc(product.imageUrl)+'" alt="'+esc(product.title||'Shopify product')+'" title="Click to enlarge" style="width:48px;height:58px;object-fit:cover">':'<span class="muted">No image</span>';
+        return '<tr><td>'+photo+'</td><td><b>'+esc(product.title||'—')+'</b><div class="muted">'+esc(product.type||'Type not recorded')+'</div></td><td class="mono">'+esc((product.skus||[]).join(', ')||'—')+'</td><td class="money">'+(quantityKnown?quantity+' pcs':'<span class="muted">Not recorded</span>')+'</td><td class="money">'+(costs.length?costs.map(money).join(' / '):'<span class="muted">Not recorded</span>')+'</td><td class="money">'+(prices.length?prices.map(money).join(' / '):'<span class="muted">Not recorded</span>')+'</td><td class="money">'+(grams.length?grams.map(function(value){return Number(value).toLocaleString('en-IN')+' g';}).join(' / '):'<span class="muted">Not recorded</span>')+'</td><td>'+esc(product.status||'—')+'</td></tr>';
+      }).join('');
+      return '<div class="po-sticky"><div><b>'+esc(number)+'</b> <span class="muted">· Vendor: '+esc(vendor)+'</span></div><span class="pill posted">Recovered from Shopify</span></div><div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap"><div><h2 style="margin:0">'+esc(number)+'</h2><div style="font-size:13px;margin-top:3px">Vendor: <b>'+esc(vendor)+'</b> · Shopify date: <b>'+esc(po.datePurchase?fmtDate(po.datePurchase):'Not recorded')+'</b></div></div><span class="pill posted">Shopify history</span></div><div class="banner" style="margin:10px 0"><b>Read-only historical record.</b> Shopify supplied the products, images, SKUs and any saved price, cost or weight. Missing purchase quantities and supplier bills are shown as “Not recorded” and are not guessed.</div><div style="overflow-x:auto"><table style="font-size:12px"><thead><tr><th>Image</th><th>Product</th><th>SKU / variants</th><th>Quantity</th><th>Saved cost/pc</th><th>Selling price</th><th>Weight/pc</th><th>Shopify status</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
     }
     function openPo(id,focus){
       // Toggle: clicking the PO that's already open collapses it back to the list.

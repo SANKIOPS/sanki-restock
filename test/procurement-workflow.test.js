@@ -385,13 +385,13 @@ test('Purchases Summary has a category-first PO explorer plus the complete histo
   assert.doesNotMatch(html.match(/function historyDesignKey[\s\S]*?\n    \}/)[0], /colour/);
 });
 
-test('purchase history recovers unmatched Shopify products from August 2026 without inventing bill costs', () => {
+test('purchase history recovers unmatched Shopify products from April 2026 without inventing bill costs', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'procurement.html'), 'utf8');
   const js = fs.readFileSync(path.join(__dirname, '..', 'modules', 'procurement.js'), 'utf8');
-  assert.match(js, /created_at_min=2026-08-01T00:00:00/);
+  assert.match(js, /created_at_min=2026-04-01T00:00:00/);
   assert.match(js, /fields=id,title,created_at,vendor,product_type,status,variants,images,image/);
   assert.match(js, /imageUrl: String\(\(p\.image && p\.image\.src\)/);
-  assert.match(js, /await loadShopifyPurchaseHistory\(req\.query\.refresh === '1'\)/);
+  assert.match(js, /await unmatchedShopifyPurchaseHistory\(s, req\.query\.refresh === '1'\)/);
   assert.match(js, /linkedProducts\.get\(String\(product\.productId\)\) !== batch\.datePurchase/);
   assert.match(js, /historyWarning: 'Shopify recovery is temporarily unavailable:/);
   assert.match(html, /Shopify recovery/);
@@ -408,6 +408,13 @@ test('purchase history recovers unmatched Shopify products from August 2026 with
   assert.match(html, /unique\('recordedCost'\)/);
   assert.match(html, /p\.imageUrl\?'<img class="thumb" data-zoom/);
   assert.match(html, /<th>Photo<\/th><th>Product<\/th>/);
+  assert.match(js, /displayId: sequenceById\.get\(batch\.id\)/);
+  assert.match(js, /'SO-' \+ String\(index \+ 1\)\.padStart\(4, '0'\)/);
+  assert.match(html, /\/api\/procurement\/pos\?includeShopifyHistory=1/);
+  assert.match(html, /function shopifyHistoryRow\(p\)/);
+  assert.match(html, /function shopifyHistoryDetail\(po\)/);
+  assert.match(html, /Read-only historical record/);
+  assert.match(html, /PO \/ SO/);
   assert.doesNotMatch(html, /purchaseHistoryHead\(po,'Not recorded','Not recorded','Not recorded','Not recorded','Not recorded','Not recorded'\)/);
 });
 
