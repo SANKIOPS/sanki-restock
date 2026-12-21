@@ -34,3 +34,5 @@ test('approval explains a paid-evidence warning only when all of the recorded pa
  assert.equal(build(f).groups.expenses[0].pendingApprovalExplainsPaymentWarning,true);
  f.store.expenses.EX1.paidAmount=1200;assert.equal(build(f).groups.expenses[0].pendingApprovalExplainsPaymentWarning,false);
 });
+
+test('approval navigation starts at the oldest unfinished period even when a backfilled statement was uploaded last',()=>{const f=fixture();f.reviews=[{draftId:'LATER',statementSummary:{from:'2026-12-11',to:'2026-12-11'},rows:[]},{draftId:'FIRST',statementSummary:{from:'2026-12-09',to:'2026-12-10'},workflowStatus:'waiting_approval',rows:[]}];assert.equal(build(f).statementReview[0].draftId,'FIRST');});
