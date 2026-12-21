@@ -156,6 +156,56 @@ function reconciliationRecordContinuesSameDay(candidate = {}, earlier = {}, opti
   return Array.from(candidateIds).every(id => !earlierIds.has(id));
 }
 
+// A finalized statement part can become the physical opening anchor for a
+// later saved part on the same calendar day.  This is deliberately narrower
+// than an inclusive date comparison: the two independently parsed statements
+// must meet at exactly the same balance, the predecessor must have complete
+// finalized bank-row coverage, it must have been uploaded before the current
+// preview, and their physical rows must be disjoint.  Finalization time is not
+// used for ordering because an older saved part may be Owner-approved after a
+// later part has already been prepared.
+function finalizedRecordContinuesCurrentSameDay(record = {}, before = '', options = {}) {
+  const strictFormats = new Set([
+    'IndusInd mobile PDF',
+    'IndusInd Privilege savings PDF',
+    'IndusInd INDIE business PDF',
+  ]);
+  const summary = record.statementSummary || {};
+  const finite = value => ['number', 'string'].includes(typeof value) && String(value).trim() !== ''
+    && Number.isFinite(Number(value)) ? cents(Number(value)) / 100 : null;
+  const statementOpening = finite(options.statementOpening);
+  const closing = reconciliationRecordClosing(record);
+  if (!before || statementOpening == null || closing == null || cents(closing) !== cents(statementOpening)
+    || reconciliationRecordBalanceFailed(record, options)
+    || !(record.balanceReconciled === true || record.reconciled === true)
+    || record.reconciliationBankCoverageComplete !== true
+    || !reconciliationBankCoverageIds(record).size
+    || summary.validated !== true || options.statementValidated !== true
+    || !strictFormats.has(String(summary.format || ''))
+    || !strictFormats.has(String(options.statementFormat || ''))
+    || calendarDate(summary.to || record.to) !== before) return false;
+
+  const predecessorCreated = Date.parse(String(record.uploadedAt || record.createdAt || ''));
+  const currentCreated = Date.parse(String(options.statementCreatedAt || ''));
+  if (!Number.isFinite(predecessorCreated) || !Number.isFinite(currentCreated)
+    || predecessorCreated >= currentCreated) return false;
+
+  const rowFingerprint = row => {
+    const bank = row && row.bank ? row.bank : row;
+    if (!bank || typeof bank !== 'object') return '';
+    const reference = String(bank.reference || bank.bankReference || '').replace(/\s+/g, '').toLowerCase();
+    const date = calendarDate(bank.date);
+    if (!date || !reference) return '';
+    return [date, reference, cents(bank.debit), cents(bank.credit), cents(bank.balance)].join('|');
+  };
+  const predecessorRows = [].concat(record.reconciliationRows || [], record.carriedReconciliationRows || [])
+    .filter(row => row && row.bank).map(rowFingerprint).filter(Boolean);
+  const currentRows = (options.statementTransactions || []).map(rowFingerprint).filter(Boolean);
+  if (!predecessorRows.length || !currentRows.length) return false;
+  const predecessorIds = new Set(predecessorRows);
+  return currentRows.every(id => !predecessorIds.has(id));
+}
+
 // Historical finalization used to relabel lastReconciliation.through with the
 // furthest book cutoff. The associated import's actual period is stronger
 // evidence than that label, including when selecting an older opening anchor.
@@ -185,6 +235,16 @@ function verifiedEarlierReconciliationAnchor(book = {}, beforeValue, options = {
       && String(record.ledgerClosingBalance).trim() !== '' && Number.isFinite(Number(record.ledgerClosingBalance));
   const evidence = (book.imports || []).filter(record => record && typeof record === 'object')
     .map(record => ({ record, period: reconciliationRecordPeriod(record), closing: reconciliationRecordClosing(record) }));
+  const sameDayContinuations = evidence.filter(item => item.period.dates.includes(before)
+    && finalizedRecordContinuesCurrentSameDay(item.record, before, options));
+  if (sameDayContinuations.length) {
+    const selected = sameDayContinuations.slice().sort((a, b) =>
+      String(b.record.uploadedAt || '').localeCompare(String(a.record.uploadedAt || ''))
+      || String(b.record.id || '').localeCompare(String(a.record.id || '')))[0];
+    return { cutoffDate: before, previousClosing: selected.closing,
+      anchorSource: 'finalized_import', anchorRecordId: String(selected.record.id || ''),
+      sameDayStatementContinuation: true };
+  }
   const lastDate = lastReconciliationPeriod(book), last = book.lastReconciliation || {};
   const lastClosing = reconciliationRecordClosing(last);
   const dated = evidence.filter(item => financialEvidence(item.record) && item.period.dates.some(eligibleDate));

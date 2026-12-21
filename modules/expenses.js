@@ -6800,10 +6800,10 @@ function draftReconciliationBase(s,draft,options={}){
   // close without weakening conflicts that genuinely predate its opening.
   const spansCutoff=statement.from&&statement.to&&continuityCutoff>=statement.from&&continuityCutoff<statement.to;
   const anchorBefore=spansCutoff?statement.to:statement.from;
-  let openingAnchor=anchorBefore?verifiedReconciliationAnchor(book,{before:anchorBefore,nature:draft.nature,account:draft.account,statementOpening:statement.openingBalance}):latestAnchor;
+  let openingAnchor=anchorBefore?verifiedReconciliationAnchor(book,{before:anchorBefore,nature:draft.nature,account:draft.account,statementOpening:statement.openingBalance,statementValidated:statement.validated===true,statementFormat:statement.format,statementCreatedAt:draft.createdAt,statementTransactions:bank}):latestAnchor;
   if(spansCutoff&&openingAnchor.anchorConflict&&openingAnchor.anchorConflict.cutoffDate>=statement.from
     &&/deferred or unreconciled closing balance/i.test(String(openingAnchor.anchorConflict.message||''))){
-    openingAnchor=verifiedReconciliationAnchor(book,{before:statement.from,nature:draft.nature,account:draft.account,statementOpening:statement.openingBalance});
+    openingAnchor=verifiedReconciliationAnchor(book,{before:statement.from,nature:draft.nature,account:draft.account,statementOpening:statement.openingBalance,statementValidated:statement.validated===true,statementFormat:statement.format,statementCreatedAt:draft.createdAt,statementTransactions:bank});
   }
   // Continuing review before Owner approval must form one physical statement
   // chain. A strictly verified consecutive unfinished close is a stronger

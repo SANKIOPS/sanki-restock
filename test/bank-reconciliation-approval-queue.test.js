@@ -440,7 +440,9 @@ test('8181 later review follows the complete pending same-day chain while finali
     createdAt: '2026-12-09T09:00:00.000Z', transactions: [
       { date: '2026-12-09', description: 'Second part receipt', reference: '8181-SECOND-CREDIT',
         debit: 0, credit: 38, balance: 5254.65 },
-    ], summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09',
+    ], resolutions: { 'bank-0': { action: 'accept_match', appId: 'ADJ-8181-SECOND-CREDIT',
+      reason: 'Exact second statement part', by: reviewer.username, at: '2026-12-09T09:05:00.000Z' } },
+    summary: { format: 'IndusInd mobile PDF', from: '2026-12-09', to: '2026-12-09',
       openingBalance: 5216.65, closingBalance: 5254.65, totalDebits: 0, totalCredits: 38,
       validated: true } };
   const current = { ...draft('BRD-1797851780657-ef72d7', nature, account, '2026-12-09', '2026-12-18'),
@@ -493,6 +495,45 @@ test('8181 later review follows the complete pending same-day chain while finali
   assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
   assert.equal(blocked.body.approvalOrderRequired, true);
   assert.equal(blocked.body.earlierDraftId, first.id);
+
+  const firstRequest = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    body: { draftId: first.id }, user: reviewer
+  });
+  assert.equal(firstRequest.status, 202, JSON.stringify(firstRequest.body));
+  const approveFirst = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    body: { draftId: first.id, approveRequestId: firstRequest.body.approval.id, approveCurrentState: true }, user: owner
+  });
+  assert.equal(approveFirst.status, 200, JSON.stringify(approveFirst.body));
+
+  const secondViewResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: second.id }, user: reviewer
+  });
+  assert.equal(secondViewResponse.status, 200, JSON.stringify(secondViewResponse.body));
+  const secondView = secondViewResponse.body.draft;
+  assert.equal(secondView.openingAnchorSource, 'finalized_import');
+  assert.equal(secondView.sameDayStatementContinuation, true);
+  assert.equal(secondView.currentOpening, 5216.65);
+  assert.equal(secondView.balanceDifference, 0);
+  assert.equal(secondView.reconciliationConflicts.some(item => item.type === 'unfinished_statement_opening_gap'), false);
+
+  const secondRequest = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    body: { draftId: second.id }, user: reviewer
+  });
+  assert.equal(secondRequest.status, 202, JSON.stringify(secondRequest.body));
+  const approveSecond = await invoke('POST', '/api/expenses/bank-statements/finalize', {
+    body: { draftId: second.id, approveRequestId: secondRequest.body.approval.id, approveCurrentState: true }, user: owner
+  });
+  assert.equal(approveSecond.status, 200, JSON.stringify(approveSecond.body));
+
+  const currentAfterSecondResponse = await invoke('GET', '/api/expenses/bank-statements', {
+    query: { nature, account, draftId: current.id }, user: reviewer
+  });
+  assert.equal(currentAfterSecondResponse.status, 200, JSON.stringify(currentAfterSecondResponse.body));
+  const currentAfterSecond = currentAfterSecondResponse.body.draft;
+  assert.equal(currentAfterSecond.openingAnchorSource, 'last_reconciliation');
+  assert.equal(currentAfterSecond.currentOpening, 5254.65);
+  assert.equal(currentAfterSecond.balanceDifference, 0);
+  assert.equal(currentAfterSecond.reconciliationConflicts.some(item => item.type === 'unfinished_statement_opening_gap'), false);
 });
 
 test('8181 earliest same-day cutoff does not claim ledger rows owned by its saved continuation', async () => {
