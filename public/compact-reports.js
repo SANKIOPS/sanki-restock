@@ -206,6 +206,7 @@ function openSamastBankMovement(key,data,labels){
 }
 function reviewSamastIssue(issue,bank){
  try{
+  if(issue.kind==='gst_liability'){window.SamastTenantLedgers.panel('gst');return;}
   if(['receipt','gst','tds','rent','approval'].includes(issue.kind)){window.SamastTenantLedgers.reviewIssue(issue);return;}
   if(issue.kind==='category'&&bank&&issue.bankRow){openSamastBankMovement('attention-entry',{...bank,groups:{'attention-entry':[issue.bankRow]}},{'attention-entry':issue.issue});}
   else if(bank){openSamastBankMovement('closing',bank,{});}
