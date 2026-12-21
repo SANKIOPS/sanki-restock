@@ -21,8 +21,8 @@ function buildIssues({report={},tenants=null,banks=[]}){
   for(const warning of b.warnings||[]){if(!/conflict|ambiguous|inconsistent/i.test(warning))continue;add({id:'bank-conflict|'+b.account+'|'+warning,kind:'bank_conflict',date:to,party:b.account,account:b.account,category:'Payment link',issue:warning,status:'Accounting review',amount:null,action:'Review payment links'});}
  }
  for(const warning of report.warnings||[]){if(/unassigned.*receipt|receipt.*unassigned|tds.*proof|classification|bank closing|listed movements/i.test(warning))continue;const sourceId=(String(warning).match(/\bEX-[0-9]+\b/)||[])[0]||'',payroll=/payroll|attendance|salary/i.test(warning),gst=/^GST reconciliation:/i.test(warning),key=sourceId?'expense-review|'+sourceId:'warning|'+warning;
-  if(sourceId&&issues.has(key)){const prior=issues.get(key);if(!prior.issue.includes(warning))prior.issue+=' · '+warning;continue;}
-  add({id:key,kind:gst?'gst_liability':payroll?'payroll':'note',sourceId,date:to,party:sourceId||'Samast',category:sourceId?'Payment evidence':gst?'GST':payroll?'Payroll':'Accounting',issue:String(warning),status:gst?'Payment pending':'Information needed',amount:null,action:sourceId?'Review original expense':gst?'Review GST':payroll?'Review payroll':'Review details'});
+  if(sourceId&&issues.has(key)){const prior=issues.get(key);if(!prior.details.includes(warning))prior.details+=' · '+warning;continue;}
+  add({id:key,kind:gst?'gst_liability':payroll?'payroll':'note',sourceId,date:to,party:sourceId||'Samast',category:sourceId?'Payment evidence':gst?'GST':payroll?'Payroll':'Accounting',issue:sourceId?'Payment evidence needs review':gst?'GST payment / evidence still pending':String(warning),details:String(warning),status:gst?'Payment pending':'Information needed',amount:null,action:sourceId?'Review original expense':gst?'Review GST':payroll?'Review payroll':'Review details'});
  }
  return [...issues.values()].sort((a,b)=>(a.status==='Accounting review'?0:1)-(b.status==='Accounting review'?0:1)||String(b.date||'').localeCompare(String(a.date||''))||a.id.localeCompare(b.id));
 }

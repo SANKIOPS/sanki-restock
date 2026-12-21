@@ -204,8 +204,9 @@ function openSamastBankMovement(key,data,labels){
  table(body,['Date','Entity','Category','App particulars','Reference','Amount'],rows.map(row=>[row.date,row.entity||'Unclassified',drill(reportCategory(row),()=>showRecord(row)),drill(row.description||'Not provided',()=>showRecord(row)),drill(row.appReference||row.bankId||row.id,()=>showRecord(row)),drill(money(row.amount),()=>showRecord(row))]),{search:true,label:'Search bank entries'});
  body.append(text('p','Total: '+money(rows.reduce((sum,row)=>sum+Number(row.amount||0),0)),'muted'));
 }
-function reviewSamastIssue(issue,bank){
+async function reviewSamastIssue(issue,bank){
  try{
+  if(issue.kind==='note'&&/^EX-[A-Za-z0-9_-]+$/.test(issue.sourceId||'')){restoreDetailList=()=>{detailGeneration++;$('detail').close();window.SamastTenantLedgers.panel('attention');};await openExpense(issue.sourceId,[]);if($('detail').open&&$('detailTitle').textContent==='Expense '+issue.sourceId){$('detailRows').prepend(text('p',issue.details||issue.issue,'muted'));const edit=text('a','Open expense correction workspace →','drill');edit.href='/expenses.html?focus='+encodeURIComponent(issue.sourceId);edit.target='_blank';edit.rel='noopener';$('detailRows').append(edit);}return;}
   if(issue.kind==='gst_liability'){window.SamastTenantLedgers.panel('gst');return;}
   if(['receipt','gst','tds','rent','approval'].includes(issue.kind)){window.SamastTenantLedgers.reviewIssue(issue);return;}
   if(issue.kind==='category'&&bank&&issue.bankRow){openSamastBankMovement('attention-entry',{...bank,groups:{'attention-entry':[issue.bankRow]}},{'attention-entry':issue.issue});}
