@@ -2097,6 +2097,9 @@ function procurementPayables(s, includePaid, procurementStore, includeHistorical
     }).filter(x => includePaid || x.balanceDue > 0).sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 function procurementLedgerPayables(s, includePaid, procurementStore) {
+  // A finalized LG bill can legitimately bundle older imported China POs.
+  // Include those child records here so payments can be allocated to the bill,
+  // while the finalized-invoice filter below still prevents duplicate debts.
   const proc = procurementStore || loadProcurementStore(), children = procurementPayables(s, true, proc, true);
   // Draft and unlinked POs are not debts in the Logistics Mediator ledger.
   // Only an explicitly finalized LG bill creates a payable here.
