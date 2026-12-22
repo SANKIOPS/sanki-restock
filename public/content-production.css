@@ -250,3 +250,5 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 .requirements-priority-list>span{display:block;line-height:1.3;margin-top:2px}
 
 .requirements-priority-list .requirements-shortcut{display:block;margin:2px auto 0;padding:0 2px!important;min-height:0!important;min-width:0!important;border:0;background:transparent;border-radius:0;font-size:10px!important;line-height:1.3;text-decoration:underline;text-underline-offset:2px}
+
+.calendar-deadlines{display:flex;gap:8px 20px;flex-wrap:wrap;font-size:12px;padding:6px 0}.calendar-deadlines>span{white-space:nowrap}.deadline-overdue{color:#a32b15;font-weight:600}.deadline-settings summary{cursor:pointer;font-size:11px;text-decoration:underline}.deadline-settings form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:8px 0}.deadline-settings label{font-size:11px}.deadline-settings input{width:145px;padding:5px}.requirements-deadline-row>td{background:#edf4e9;padding:7px 10px!important}
