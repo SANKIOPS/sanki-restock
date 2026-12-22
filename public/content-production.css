@@ -231,3 +231,12 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 
 #stats{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media(max-width:750px){#stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Requirements is a compact summary, independent of the wide video ledger. */
+.content-table.requirements-table{width:100%;min-width:0;table-layout:fixed;font-size:12px}
+.content-table.requirements-table th{width:17%!important;padding:8px 6px;letter-spacing:0;white-space:normal;overflow-wrap:anywhere;text-align:center}
+.content-table.requirements-table th:first-child{width:32%!important;text-align:left}
+.content-table.requirements-table td{padding:5px 6px;text-align:center;height:auto}
+.content-table.requirements-table td:first-child{text-align:left}
+.content-table.requirements-table button{padding:4px 7px;min-height:30px;max-width:100%;white-space:normal;font-size:12px}
+.content-table.requirements-table td:not(:first-child) button{min-width:32px}
