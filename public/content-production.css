@@ -256,3 +256,5 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 .deadline-context{font-size:10px;color:var(--muted);font-weight:600}.requirements-deadline-row .calendar-deadlines{font-size:11px;padding:3px 0;gap:6px 16px}.requirements-deadline-row>td{border-bottom:2px solid var(--line)}
 
 .content-entry-number .video-priority{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin:4px 0;font-size:10px}.content-entry-number .video-priority input{width:50px;box-sizing:border-box}
+
+.calendar-attention{padding:10px;border:1px solid #ddc08f;background:#fff5e5;border-radius:6px;margin:10px 0}.calendar-attention>div{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;margin-top:6px}.calendar-attention button{padding:5px 8px;font-size:11px}#calendarResolutionDialog{width:min(560px,94vw)}#calendarResolutionDialog label{display:block;margin:12px 0}#calendarResolutionDialog select,#calendarResolutionDialog input{width:100%}.resolution-tabs{display:flex;gap:8px}.resolution-tabs [aria-pressed=true]{background:var(--green);color:white}

@@ -162,8 +162,10 @@ function createRouter(store=createStore(),options={}){
  r.post(BASE+'/december-plan/:id/remove',run(req=>store.decemberPlan.remove(req.body,req.user,req.params.id)));
  r.post(BASE+'/december-plan/:id/link',run(req=>store.decemberPlan.link(req.body,req.user,req.params.id)));
  r.post(BASE+'/items/:id/review',run(req=>store.decemberPlan.review(req.body,req.user,req.params.id)));
+ r.get(BASE+'/posting-calendar/resolve-options',run(req=>store.postingCalendar.resolveOptions(req.query,req.user)));
+ r.post(BASE+'/posting-calendar/resolve',run(req=>store.postingCalendar.resolvePost(req.body,req.user)));
  r.post(BASE+'/posting-calendar/deadlines',run(req=>store.postingCalendar.saveDeadlines(req.body,req.user)));
- r.get(BASE+'/posting-calendar/requirements',run(req=>({...require('./content-calendar-requirements').requirements(store.load(),req.query),canEditDeadlines:require('./content-posting-calendar').canPlan(req.user)})));
+ r.get(BASE+'/posting-calendar/requirements',run(req=>({...require('./content-calendar-requirements').requirements(store.load(),req.query,store.view(req.user).today),canEditDeadlines:require('./content-posting-calendar').canPlan(req.user)})));
  r.get(BASE+'/posting-calendar',run(req=>store.postingCalendar.view(req.user,req.query.month)));
  r.post(BASE+'/posting-calendar/remove',run(req=>store.postingCalendar.remove(req.body,req.user)));
  r.post(BASE+'/posting-calendar/posted',run(req=>store.postingCalendar.markPosted(req.body,req.user)));
