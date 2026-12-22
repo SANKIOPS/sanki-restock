@@ -244,3 +244,5 @@ main{max-width:1600px;padding:22px 26px}main>header{margin-bottom:14px;padding-b
 .requirements-table [data-requirements-expanded]>td{text-align:left;padding:10px;background:#f0f5ed}
 .requirements-inline-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
 .requirements-video-rows{max-width:100%;overflow:auto}
+
+.video-priority{display:flex;gap:4px;align-items:center;font-size:10px;margin:4px 0 0}.video-priority input{width:58px;min-width:0;padding:3px;font-size:11px}.requirements-priority-list{display:block;font-size:10px;line-height:1.4;overflow-wrap:anywhere;margin-top:3px}.requirements-scripts details{padding:8px;border-bottom:1px solid var(--line)}.requirements-scripts summary{cursor:pointer;font-weight:600}.requirements-scripts .script-full{white-space:pre-wrap}
