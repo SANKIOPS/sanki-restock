@@ -29,6 +29,9 @@ test('Owner enrolment, recovery, permissions, trusted-device approval and loggin
  await t.test('existing Owner can log in and set up MFA without staff restrictions',async()=>{
   assert.equal((await owner.call('/api/auth/login',{username:'gaganlambasanki',password})).d.success,true);
   assert.equal((await owner.call('/api/security/status')).d.enabled,false);
+  const rejected=await owner.call('/api/security/enrol/start',{password:'incorrect-test-password'});
+  assert.equal(rejected.status,403);assert.match(rejected.d.error,/Owner password was not accepted/);assert.match(rejected.d.error,/No authenticator code is needed/);
+  assert.equal(saved().loginSecurity.enrolment,undefined);
   setup=(await owner.call('/api/security/enrol/start',{password})).d;assert.equal(setup.recovery.length,10);assert.match(setup.qr,/^data:image\/png;base64,/);
   assert.equal(saved().loginSecurity.mfa,undefined);
   assert.ok(!fs.readFileSync(process.env.USERS_PATH,'utf8').includes(setup.manualKey));

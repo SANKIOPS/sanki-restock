@@ -142,8 +142,14 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   function credentials(req,res,s,{mfa=true,recoverySession=false}={}) {
     const u=s.users.find(x=>x.username===owner),st=state(s);
     if(limited(s,req,owner,'security')) {res.status(429).json({success:false,error:'Too many attempts. Wait 15 minutes.'});return false;}
-    if((recoveryOnly(req) && !recoverySession) || !u || !verifyPassword(req.body.password,u.password) || (mfa && st.mfa && !(recoverySession&&recoveryOnly(req)) && !factor(st,req.body.code))) {
-      saveUsers(s);event(req,'SECURITY_VERIFICATION_FAILED',owner);res.status(403).json({success:false,error:'Enter your password and a fresh authenticator code.'});return false;
+    let error='';
+    if(recoveryOnly(req) && !recoverySession) error='Finish replacing your authenticator before changing other security settings.';
+    else if(!u || !verifyPassword(req.body.password,u.password)) error=st.mfa
+      ? 'Your Owner password was not accepted. Use your SANKI sign-in password.'
+      : 'Your Owner password was not accepted. Use your SANKI sign-in password. No authenticator code is needed for first-time setup.';
+    else if(mfa && st.mfa && !(recoverySession&&recoveryOnly(req)) && !factor(st,req.body.code)) error='Enter a fresh authenticator code. If you already used a code, wait for the next one.';
+    if(error) {
+      saveUsers(s);event(req,'SECURITY_VERIFICATION_FAILED',owner);res.status(403).json({success:false,error});return false;
     }
     return true;
   }
