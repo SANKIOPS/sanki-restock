@@ -98,6 +98,15 @@ test('Owner enrolment, recovery, permissions, trusted-device approval and loggin
   assert.equal((await owner.call('/api/security/status')).status,401);
   Object.assign(owner.jar,recovered.jar);owner.ip=recovered.ip;setup=replacement;
  });
+ await t.test('Owner password change requires MFA, retains this session and invalidates the old password',async()=>{
+  const changed=password+'-owner-new';advance();
+  assert.equal((await owner.call('/api/security/password',{password,newPassword:changed,code:'invalid'})).status,403);
+  assert.equal((await owner.call('/api/security/password',{password,newPassword:changed,code:code(setup.manualKey)})).d.success,true);
+  assert.equal((await owner.call('/api/security/status')).status,200);
+  const other=client('203.0.113.40');advance();
+  assert.equal((await other.call('/api/auth/login',{username:'gaganlambasanki',password,code:code(setup.manualKey)})).status,401);
+  assert.equal((await other.call('/api/auth/login',{username:'gaganlambasanki',password:changed,code:code(setup.manualKey)})).d.success,true);
+ });
  await t.test('history records login/activity context without passwords, OTP seeds or recovery codes',async()=>{
   const d=(await owner.call('/api/security/history')).d;assert.ok(d.rows.some(r=>r.action==='OWNER_RECOVERY_LOGIN'));assert.ok(d.rows.some(r=>r.action==='LOGIN_APPROVED'));
   const log=fs.readFileSync(path.join(root,'security-activity.jsonl'),'utf8');assert.ok(!log.includes(password));assert.ok(!log.includes(setup.manualKey));assert.ok(!log.includes(setup.recovery[1]));assert.ok(d.rows.every(r=>r.at&&r.ip&&r.userAgent));
