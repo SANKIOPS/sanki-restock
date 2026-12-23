@@ -8,8 +8,14 @@ const postsMovement = payment => !payment.accountingExcluded && !payment.settled
 const allocations = (store, id) => Object.values(store.expenses || {}).flatMap(expense =>
   (expense.reimbursementPayments || []).filter(payment => payment.settledByTransferId === id)
     .map(payment => ({ expenseId: expense.id, paymentId: payment.id, amount: Number(payment.amount) })));
-const protectsTransfer = (store, id) => allocations(store, id).length > 0;
-const protectsMovement = (store, id) => protectsTransfer(store,id) || Object.values(store.expenses || {}).some(e =>
+const sourceReplacements = store => (store.reimbursementSourceReplacements || []).filter(record => record && record.status !== 'void');
+const replacementForTransfer = (store, id) => sourceReplacements(store).find(record =>
+  Object.values(record.transferIds || {}).some(transferId => transferId === id));
+const replacementForPayment = (store, expenseId, paymentId) => sourceReplacements(store).find(record =>
+  record.expenseId === expenseId && record.reimbursementPaymentId === paymentId);
+const protectsTransfer = (store, id) => allocations(store, id).length > 0 || !!replacementForTransfer(store, id);
+const protectsMovement = (store, id) => protectsTransfer(store,id) || sourceReplacements(store).some(record =>
+  id === record.expenseId || id === record.expenseId + '/' + record.reimbursementPaymentId) || Object.values(store.expenses || {}).some(e =>
   (e.reimbursementPayments || []).some(p=>p.settledByTransferId) && (id===e.id || [...(e.payments||[]),...(e.reimbursementPayments||[])].some(p=>e.id+'/'+p.id===id)));
 
 function validate(store, expense, transfer, pending) {
@@ -43,4 +49,4 @@ function apply(store, expense, transfer, plan, reason, by, at = new Date().toISO
   return payment;
 }
 
-module.exports = { postsMovement, allocations, protectsTransfer, protectsMovement, validate, apply };
+module.exports = { postsMovement, allocations, sourceReplacements, replacementForTransfer, replacementForPayment, protectsTransfer, protectsMovement, validate, apply };

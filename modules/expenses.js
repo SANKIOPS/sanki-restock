@@ -4246,6 +4246,76 @@ router.post('/api/expenses/:id/reimburse-from-transfer', (req,res) => {
   saveStore(s);res.json({success:true,expense:e,transferId:transfer.id,ledgerMovementCreated:false,accountBalancesUnchanged:true});
 });
 
+function reimbursementSourceReplacementRecords(s,expenseId,paymentId){
+  return transferReimbursements.sourceReplacements(s).filter(record=>record.expenseId===expenseId&&record.reimbursementPaymentId===paymentId);
+}
+function reimbursementSourceReplacementContext(s,e,payment){
+  const claimantBank=ledgerConnections.claimantAccount(e),claimantUser=claimantUsernameForAccount(claimantBank)||String(e.claimant||e.createdBy||'').trim().toLowerCase(),claimantCash=(CLAIMANT_ACCOUNTS[claimantUser]||[]).find(account=>/cash/i.test(account))||'';
+  const cashSources=companyAccountsForNature('PERSONAL',s).filter(account=>accountLedgerAvailableForNewActivity(s,account,'PERSONAL')&&((accountLedgerRecord(s,account,'PERSONAL')||{}).type||inferredAccountLedgerType(account))==='cash');
+  const recordedNatures=(payment.accountNatures||[]).map(nature=>String(nature||'').trim().toUpperCase()).filter(nature=>NATURES.includes(nature)),inferredNatures=NATURES.filter(nature=>companyAccountsForNature(nature,s).some(account=>account.toLowerCase()===canonicalAccountName(payment.account).toLowerCase()));
+  const returnNatures=Array.from(new Set(recordedNatures.length?recordedNatures:inferredNatures)).filter(nature=>allowedTransferAccount(nature,payment.account,s));
+  const records=reimbursementSourceReplacementRecords(s,e.id,payment.id),replaced=roundMoney(records.reduce((sum,record)=>sum+num(record.amount),0)),remaining=roundMoney(Math.max(0,num(payment.amount)-replaced));
+  return{claimantUser,claimantBank,claimantCash,cashSources,returnNatures,records,replaced,remaining};
+}
+
+// Replace the economic source of an already-recorded reimbursement without
+// reopening its expense or creating another expense. One audited action posts
+// the cash handover, claimant cash deposit and bank return as linked transfers.
+router.get('/api/expenses/:id/reimbursements/:paymentId/source-replacement-options',(req,res)=>{
+  if(!isOwner(req))return res.status(403).json({success:false,error:'Only the Owner can replace a reimbursement payment source.'});
+  const s=loadStore(),e=s.expenses[req.params.id],payment=e&&(e.reimbursementPayments||[]).find(item=>String(item.id)===String(req.params.paymentId));
+  if(!e)return res.status(404).json({success:false,error:'Expense not found.'});
+  if(!payment)return res.status(404).json({success:false,error:'Reimbursement payment not found.'});
+  if(payment.accountingExcluded||payment.historicalSettlement||payment.settledByTransferId||!transferReimbursements.postsMovement(payment))return res.status(409).json({success:false,error:'Only an active reimbursement that created its own bank or cash movement can have its source replaced.'});
+  const context=reimbursementSourceReplacementContext(s,e,payment);
+  if(!context.claimantBank||!context.claimantCash)return res.status(409).json({success:false,error:'The claimant bank and cash ledgers must both exist before replacing this source.'});
+  if(!context.cashSources.length)return res.status(409).json({success:false,error:'Create or activate a PERSONAL cash ledger before replacing this source.'});
+  if(!context.returnNatures.length)return res.status(409).json({success:false,error:'The original reimbursement account is no longer available.'});
+  res.json({success:true,expenseId:e.id,payment:{id:payment.id,amount:num(payment.amount),date:payment.date,account:payment.account},claimant:{username:context.claimantUser,bankAccount:context.claimantBank,cashAccount:context.claimantCash,nature:normalizedNature(e.nature)},cashSources:context.cashSources,returnNatures:context.returnNatures,replaced:context.replaced,remaining:context.remaining,replacements:context.records});
+});
+
+router.post('/api/expenses/:id/reimbursements/:paymentId/replace-source',(req,res)=>{
+  if(!isOwner(req))return res.status(403).json({success:false,error:'Only the Owner can replace a reimbursement payment source.'});
+  const s=loadStore(),e=s.expenses[req.params.id],b=req.body||{},payment=e&&(e.reimbursementPayments||[]).find(item=>String(item.id)===String(req.params.paymentId)),requestId=String(b.requestId||'').trim();
+  if(!e)return res.status(404).json({success:false,error:'Expense not found.'});
+  if(!payment)return res.status(404).json({success:false,error:'Reimbursement payment not found.'});
+  s.reimbursementSourceReplacements=Array.isArray(s.reimbursementSourceReplacements)?s.reimbursementSourceReplacements:[];
+  const duplicate=requestId&&s.reimbursementSourceReplacements.find(record=>record.requestId===requestId);
+  if(duplicate){
+    const sameIntent=duplicate.expenseId===e.id&&duplicate.reimbursementPaymentId===payment.id&&roundMoney(duplicate.amount)===roundMoney(b.amount)&&canonicalAccountName(duplicate.cashSource&&duplicate.cashSource.account)===canonicalAccountName(b.cashSource)&&String(duplicate.returnAccount&&duplicate.returnAccount.nature)===String(b.returnNature||'').trim().toUpperCase()&&duplicate.dates&&duplicate.dates.handover===String(b.handoverDate||'').slice(0,10)&&duplicate.dates.deposit===String(b.depositDate||'').slice(0,10)&&duplicate.dates.bankReturn===String(b.returnDate||'').slice(0,10)&&duplicate.reason===String(b.reason||'').trim();
+    if(!sameIntent)return res.status(409).json({success:false,error:'This request reference belongs to a different source-replacement instruction.'});
+    return res.json({success:true,already:true,replacement:duplicate,transfers:(s.transfers||[]).filter(transfer=>Object.values(duplicate.transferIds||{}).includes(transfer.id))});
+  }
+  if(!requestId)return res.status(400).json({success:false,error:'A request reference is required so a retry cannot duplicate the transfers.'});
+  if(!canApproveExpenseNature(req,e))return res.status(403).json({success:false,error:'You cannot correct this accounting entity.'});
+  if(payment.accountingExcluded||payment.historicalSettlement||payment.settledByTransferId||!transferReimbursements.postsMovement(payment))return res.status(409).json({success:false,error:'Only an active reimbursement that created its own bank or cash movement can have its source replaced.'});
+  const requestedReturnNature=String(b.returnNature||'').trim().toUpperCase(),returnNature=NATURES.includes(requestedReturnNature)?requestedReturnNature:'';
+  const context=reimbursementSourceReplacementContext(s,e,payment),amount=roundMoney(b.amount),cashSource=allowedTransferAccount('PERSONAL',b.cashSource,s),reason=String(b.reason||'').trim(),today=indiaBusinessDate();
+  const handoverDate=String(b.handoverDate||'').slice(0,10),depositDate=String(b.depositDate||'').slice(0,10),returnDate=String(b.returnDate||'').slice(0,10),dates=[handoverDate,depositDate,returnDate],validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value);
+  const handoverProofs=proofList(b.handoverProofs,b.handoverProof),depositProofs=proofList(b.depositProofs,b.depositProof),returnProofs=proofList(b.returnProofs,b.returnProof);
+  if(!(amount>0)||amount>context.remaining)return res.status(400).json({success:false,error:'Replacement amount must be greater than 0 and cannot exceed ₹'+context.remaining+'.'});
+  if(!cashSource||!context.cashSources.includes(cashSource))return res.status(400).json({success:false,error:'Choose an active PERSONAL cash ledger as the replacement source.'});
+  if(!context.returnNatures.includes(returnNature))return res.status(400).json({success:false,error:'Choose the accounting entity of the original reimbursement account.'});
+  if(!context.claimantBank||!context.claimantCash)return res.status(409).json({success:false,error:'The claimant bank and cash ledgers must both exist before replacing this source.'});
+  if(!dates.every(validDate)||handoverDate<String(payment.date||'').slice(0,10)||depositDate<handoverDate||returnDate<depositDate||dates.some(date=>date>today))return res.status(400).json({success:false,error:'Enter completed dates in order: cash handover, claimant deposit, then bank return. They cannot predate the reimbursement or be in the future.'});
+  if(reason.length<10)return res.status(400).json({success:false,error:'Explain why the reimbursement source is being replaced (at least 10 characters).'});
+  if(!handoverProofs.length||!depositProofs.length||!returnProofs.length)return res.status(400).json({success:false,error:'Proof is required for cash handover, cash deposit and the bank return.'});
+  const now=new Date().toISOString(),by=req.user&&req.user.username||'owner',nature=normalizedNature(e.nature),makeTransfer=(stage,fromNature,toNature,fromAccount,toAccount,date,proofs,classification)=>{
+    s.transferSeq=num(s.transferSeq)+1;
+    return{id:'TR-'+String(s.transferSeq).padStart(5,'0'),nature:fromNature,fromNature,toNature,classification,fromAccount,toAccount,amount,date,proof:proofs[0],proofs,note:'Reimbursement source replacement '+e.id+'/'+payment.id+' · '+stage.replace(/_/g,' ')+' · '+reason,reimbursementSourceReplacementStage:stage,createdBy:by,createdAt:now};
+  };
+  const handover=makeTransfer('cash_handover','PERSONAL',nature,cashSource,context.claimantCash,handoverDate,handoverProofs,'reimbursement');
+  const deposit=makeTransfer('cash_deposit',nature,nature,context.claimantCash,context.claimantBank,depositDate,depositProofs,'internal_transfer');
+  const bankReturn=makeTransfer('bank_return',nature,returnNature,context.claimantBank,payment.account,returnDate,returnProofs,'reimbursement');
+  s.reimbursementSourceReplacementSeq=num(s.reimbursementSourceReplacementSeq)+1;
+  const replacement={id:'RSR-'+String(s.reimbursementSourceReplacementSeq).padStart(5,'0'),requestId,expenseId:e.id,reimbursementPaymentId:payment.id,amount,status:'complete',originalReimbursement:{account:payment.account,accountNatures:payment.accountNatures||[],amount:num(payment.amount),date:payment.date},cashSource:{nature:'PERSONAL',account:cashSource},claimant:{username:context.claimantUser,nature,cashAccount:context.claimantCash,bankAccount:context.claimantBank},returnAccount:{nature:returnNature,account:payment.account},dates:{handover:handoverDate,deposit:depositDate,bankReturn:returnDate},proofs:{handover:handoverProofs.slice(),deposit:depositProofs.slice(),bankReturn:returnProofs.slice()},transferIds:{cashHandover:handover.id,cashDeposit:deposit.id,bankReturn:bankReturn.id},reason,createdBy:by,createdAt:now};
+  [handover,deposit,bankReturn].forEach(transfer=>{transfer.reimbursementSourceReplacementId=replacement.id;});
+  s.transfers=Array.isArray(s.transfers)?s.transfers:[];s.transfers.push(handover,deposit,bankReturn);s.reimbursementSourceReplacements.push(replacement);
+  payment.sourceReplacementIds=Array.from(new Set([...(payment.sourceReplacementIds||[]),replacement.id]));
+  audit(s,req,'REIMBURSEMENT_PAYMENT_SOURCE_REPLACED','expense',e.id,{nature,account:cashSource,paymentId:payment.id,after:replacement,note:reason});
+  saveStore(s);res.json({success:true,replacement,transfers:[handover,deposit,bankReturn],expenseUnchanged:true,profitAndLossUnchanged:true});
+});
+
 // Reimburse several approved claimant expenses in one payment action. The
 // common batch reference ties the individual ledger entries back to the same
 // proof/payment without losing expense-level auditability.
@@ -4322,6 +4392,7 @@ router.post('/api/expenses/:id/reimbursements/:paymentId/undo',(req,res)=>{
   if(index<0)return res.status(404).json({success:false,error:'Reimbursement payment not found.'});
   const removed=JSON.parse(JSON.stringify(e.reimbursementPayments[index])),appId=e.id+'/'+removed.id;
   if(unpayBlockedReferences(s).has(appId)||removed.bankReconciliationDraft)return res.status(409).json({success:false,error:'This reimbursement is linked to bank reconciliation. Correct or undo that reconciliation link before reversing the reimbursement.'});
+  if(transferReimbursements.replacementForPayment(s,e.id,removed.id))return res.status(409).json({success:false,error:'This reimbursement has a linked payment-source replacement. Its cash handover, deposit and bank return must remain together and cannot be undone independently.'});
   e.reimbursementPayments.splice(index,1);
   if(removed.settledByTransferId){const transfer=(s.transfers||[]).find(t=>t.id===removed.settledByTransferId);if(transfer)transfer.reimbursementAllocations=(transfer.reimbursementAllocations||[]).filter(a=>!(a.expenseId===e.id&&a.paymentId===removed.id));}
   e.reimbursementAmount=roundMoney(e.reimbursementPayments.reduce((sum,p)=>sum+num(p.amount),0));
@@ -4708,7 +4779,10 @@ router.get('/api/expenses/reimbursements', (req, res) => {
     closingBalance: expenseRefunds.reimbursementPosition(s,e).pending,
     refundRecoverable: expenseRefunds.reimbursementPosition(s,e).recoverable,
     reimbursementStatus: expenseRefunds.reimbursementPosition(s,e).pending>0?(num(e.reimbursementAmount)>0?'partially_reimbursed':'pending'):'reimbursed',
-    reimbursementPayments: (e.reimbursementPayments || []).map(p => Object.assign({}, p, { transactionReference:e.id+'/'+p.id }))
+    reimbursementPayments: (e.reimbursementPayments || []).map(p => {
+      const replacementContext=reimbursementSourceReplacementContext(s,e,p);
+      return Object.assign({},p,{transactionReference:e.id+'/'+p.id,sourceReplacements:replacementContext.records,sourceReplacementAmount:replacementContext.replaced,sourceReplacementRemaining:replacementContext.remaining,sourceReplacementEligible:!p.accountingExcluded&&!p.historicalSettlement&&!p.settledByTransferId&&transferReimbursements.postsMovement(p)&&replacementContext.remaining>0});
+    })
   }));
   list.sort((a, b) => String(b.approvedAt || b.createdAt).localeCompare(String(a.approvedAt || a.createdAt)));
   res.json({
