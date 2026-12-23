@@ -3,13 +3,12 @@
 //
 // Turns the single shared password into a real multi-user system.
 // Each employee gets their own username + password; their ROLE decides
-// which departments (pages) they can open. Admin sees everything and
-// manages users from /admin-users.html.
+// which departments (pages) they can open. Only the configured Owner manages access from /admin-users.html.
 //
 // No new dependencies and no database — users live in a JSON file on the
 // same /data volume the rest of the app uses (survives redeploys).
-// Sessions are stateless signed cookies (HMAC), so there's nothing to
-// store server-side and nothing to expire manually.
+// Session cookies remain signed; login-security.js records session/device
+// approval and revocation on the persistent volume.
 //
 // NO-LOCKOUT MIGRATION: on boot, if there are no users yet, we seed the
 // first Admin from the existing DASH_USER / DASH_PASS env vars. So the
@@ -51,6 +50,7 @@ const PRASHANT_PAGES = [
 // inside an allowed module. Add future switches here so the Owner gets one
 // consistent on/off panel instead of username-specific exceptions.
 const USER_PERMISSION_CATALOG = [
+  {id:'businessAccounting', label:'Business accounting — prepare and reconcile', description:'Operate SANKI and SAMAST books within assigned roles. No Personal access or final Owner approvals.'},
   {id: 'contentPOA', label: 'Content — create & manage Daily POA', description: 'Create and assign daily content plans. Requires Content & Posting access. Default access: Owner and Janvi.'},
   {
     id: 'personalAccounting',
@@ -97,8 +97,8 @@ const SECRET = (function () {
 const ROLES = [
   { id: 'image_reviewer', label: 'Image Reviewer (review, upload and submit only)' },
   { id: 'content_team', label: 'Content team (shoot, edit and post)' },
-  { id: 'admin',       label: 'Admin (full access)' },
-  { id: 'owner',       label: 'Owner (private Money Picture + accounting)' },
+  { id: 'admin',       label: 'Legacy Admin (not assignable)', assignmentHidden:true },
+  { id: 'owner',       label: 'Owner (Gagan only)', assignmentHidden:true },
   { id: 'inventory',   label: 'Inventory' },
   { id: 'sales',       label: 'Sales' },
   { id: 'procurement', label: 'Fresh Procurement' },
@@ -205,7 +205,7 @@ function getRolePages() {
 // still read one role, plus the full `roles` array.
 function normalizeRoles(u) {
   let roles = Array.isArray(u.roles) ? u.roles.slice() : (u.role ? [u.role] : []);
-  roles = roles.filter(r => ROLE_IDS.includes(r));
+  roles = roles.filter(r => ROLE_IDS.includes(r) && (r !== 'owner' || u.username === OWNER_USER) && (r !== 'admin' || !security.enabled() || u.username === OWNER_USER));
   return roles.length ? Array.from(new Set(roles)) : [];
 }
 function primaryRole(roles) { return roles.includes('owner') ? 'owner' : (roles.includes('admin') ? 'admin' : (roles[0] || '')); }
@@ -225,7 +225,7 @@ function repairMissingRoles(store, u) {
   // Legacy users created before role enforcement can exist with a blank or
   // obsolete role. Restore the configured owner as admin; give every other
   // such account the least-privileged useful role instead of elevating it.
-  roles = [u.username === OWNER_USER ? 'owner' : (u.username === process.env.DASH_USER ? 'admin' : 'claimant')];
+  roles = [u.username === OWNER_USER ? 'owner' : (!security.enabled() && u.username === process.env.DASH_USER ? 'admin' : 'claimant')];
   u.roles = roles.slice();
   delete u.role;
   saveUsers(store);
@@ -264,6 +264,7 @@ function userCanAccessPath(user, p) {
   // The Inventory Control Centre contains the complete commercial inventory
   // picture. Keep the route Owner-only even if an Admin role or a persisted
   // role-page override would otherwise grant broad access.
+  if (p === '/security.html' || p === '/admin-users.html') return user && user.username === OWNER_USER && rolesOf(user).includes('owner');
   if (p === '/inventory.html') return rolesOf(user).includes('owner');
   if (p === '/daily-sop.html') return isPrashant(user) || rolesOf(user).includes('owner');
   if(rolesOf(user).length===1&&rolesOf(user)[0]==='image_reviewer')return p==='/image-review.html';
@@ -309,12 +310,12 @@ function landingForUser(user) {
 // ── User store (atomic JSON on the volume) ───────────────────────
 function atomicWrite(filePath, data) {
   const tmp = filePath + '.tmp-' + process.pid + '-' + Date.now();
-  fs.writeFileSync(tmp, data);
+  fs.writeFileSync(tmp, data, {mode:0o600});
   fs.renameSync(tmp, filePath);
 }
 function loadUsers() {
   try { const s = JSON.parse(fs.readFileSync(USERS_PATH, 'utf8')); if (!Array.isArray(s.users)) s.users = []; return s; }
-  catch { return { users: [] }; }
+  catch (error) { if(error.code !== 'ENOENT') throw error; return { users: [] }; }
 }
 function saveUsers(store) { atomicWrite(USERS_PATH, JSON.stringify(store, null, 2)); }
 
@@ -338,7 +339,7 @@ function parseCookies(req) {
   const out = {}; const h = req.headers.cookie; if (!h) return out;
   h.split(';').forEach(part => {
     const i = part.indexOf('=');
-    if (i > 0) { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+    if (i > 0) { try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* Ignore malformed cookie values. */ } }
   });
   return out;
 }
@@ -367,7 +368,7 @@ function verifySession(req) {
   if (!p) return null;
   const store = loadUsers();
   const u = store.users.find(x => x.username === p.u);
-  if (!u) return null;
+  if (!u || !security.validSession(store, p, req)) return null;
   const roles = repairMissingRoles(store, u);
   return { username: u.username, role: primaryRole(roles), roles, permissions: normalizeUserPermissions(u) };
 }
@@ -400,31 +401,31 @@ function seedAdminIfEmpty() {
 
 // ── Public auth routes (login/logout are exempted in auth.js) ────
 router.post('/api/auth/login', (req, res) => {
-  const { username, password } = (req.body || {});
-  if (!username || !password) return res.json({ success: false, error: 'Enter username and password' });
-  const store = loadUsers();
-  const u = store.users.find(x => x.username === String(username));
-  if (!u || !verifyPassword(password, u.password)) return res.json({ success: false, error: 'Invalid username or password' });
-  const roles = repairMissingRoles(store, u);
-  const primary = primaryRole(roles);
-  const token = signSession({ u: u.username, r: primary, exp: Date.now() + SESSION_TTL_MS });
-  res.cookie(COOKIE, token, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: SESSION_TTL_MS
-  });
-  res.json({ success: true, username: u.username, role: primary, roles, home: landingForUser({ ...u, role: primary, roles }) });
+  const { username, password } = req.body || {};
+  const store = loadUsers(), name = String(username || '').slice(0,80);
+  if (security.limited(store, req, name)) {
+    security.event(req,'LOGIN_RATE_LIMITED',name);
+    return res.status(429).json({success:false,error:'Too many attempts. Wait 15 minutes.'});
+  }
+  const u = store.users.find(x => x.username === name);
+  if (!u || !password || String(password).length > 1024 || !verifyPassword(password, u.password)) {
+    security.event(req,'LOGIN_FAILED',name);
+    return res.status(401).json({success:false,error:'Invalid username or password'});
+  }
+  repairMissingRoles(store,u);
+  return security.login(req,res,u,store);
 });
-
-router.post('/api/auth/logout', (req, res) => {
-  res.clearCookie(COOKIE, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });
-  res.json({ success: true });
+router.post('/api/auth/logout', (req,res) => {
+  const payload=readSession(parseCookies(req)[COOKIE]),store=loadUsers();
+  if(payload?.sid) {delete security.state(store).sessions[crypto.createHash('sha256').update(payload.sid).digest('hex')];saveUsers(store);}
+  if(payload) security.event(req,'LOGOUT',payload.u);
+  res.clearCookie(COOKIE, {httpOnly:true,secure:true,sameSite:'strict',path: '/'});
+  res.json({success:true});
 });
 
 router.post('/api/auth/reset-password', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  if (security.state(loadUsers()).mfa) return res.status(410).json({success:false,error:'Use your authenticator or a saved recovery code on the sign-in page.'});
   const token = String((req.body || {}).token || '');
   const password = String((req.body || {}).password || '');
   const digest = crypto.createHash('sha256').update(token).digest('hex');
@@ -433,7 +434,7 @@ router.post('/api/auth/reset-password', (req, res) => {
   if (!tokenOk || Date.now() > OWNER_RESET_EXPIRES_AT) {
     return res.status(400).json({ success:false, error:'This reset link is invalid or has expired.' });
   }
-  if (password.length < 8) {
+  if (password.length < 12) {
     return res.status(400).json({ success:false, error:'Use at least 8 characters.' });
   }
   const store = loadUsers();
@@ -477,11 +478,11 @@ router.get('/api/auth/diagnostic', (req, res) => {
 // ── Admin user management (gate already restricts /api/admin to admin) ──
 function requireAdmin(req, res, next) {
   const roles = rolesOf(req.user);
-  if (!roles.includes('admin') && !roles.includes('owner')) return res.status(403).json({ success: false, error: 'Admin or owner only' });
+  if (req.user?.username !== OWNER_USER || !roles.includes('owner')) return res.status(403).json({ success: false, error: 'Admin or owner only' });
   next();
 }
 function requireOwner(req, res, next) {
-  if (!rolesOf(req.user).includes('owner')) return res.status(403).json({ success: false, error: 'Owner only' });
+  if (req.user?.username !== OWNER_USER || !rolesOf(req.user).includes('owner')) return res.status(403).json({ success: false, error: 'Owner only' });
   next();
 }
 
@@ -491,7 +492,6 @@ function rolesFromBody(body) {
   roles = roles.filter(r => ROLE_IDS.includes(r));
   return Array.from(new Set(roles));
 }
-function adminCount(store) { return store.users.filter(u => normalizeRoles(u).includes('admin')).length; }
 
 // Safe internal lookup for modules that need to target an existing user
 // without exposing password hashes or the underlying user store.
@@ -521,11 +521,12 @@ router.post('/api/admin/users', requireAdmin, (req, res) => {
   const b = req.body || {};
   const uname = String(b.username || '').trim();
   let roles = rolesFromBody(b).filter(role => role !== 'special_access');
+  if (roles.some(r=>['owner','admin'].includes(r))) return res.status(400).json({success:false,error:'Only the configured Owner has full access. Choose task roles.'});
   const requestedPermissions = b.permissions && typeof b.permissions === 'object' ? b.permissions : {};
   const permissions = Object.fromEntries(USER_PERMISSION_IDS.map(id => [id, requestedPermissions[id] === true]));
   const hasSpecialAccess = permissions.metaAds === true;
   if (!uname) return res.json({ success: false, error: 'Username required' });
-  if (!b.password || String(b.password).length < 4) return res.json({ success: false, error: 'Password must be at least 4 characters' });
+  if (!b.password || String(b.password).length < 12) return res.json({ success: false, error: 'Password must be at least 12 characters' });
   if (hasSpecialAccess && !rolesOf(req.user).includes('owner')) return res.status(403).json({ success: false, error: 'Only the Owner can grant special access.' });
   if (!roles.length && hasSpecialAccess) roles = ['special_access'];
   if (!roles.length) return res.json({ success: false, error: 'Pick at least one role or special access option' });
@@ -538,11 +539,13 @@ router.post('/api/admin/users', requireAdmin, (req, res) => {
 
 function resetPassword(req, res) {
   const { username, password } = (req.body || {});
-  if (!password || String(password).length < 4) return res.json({ success: false, error: 'Password must be at least 4 characters' });
+  if (!password || String(password).length < 12) return res.json({ success: false, error: 'Password must be at least 12 characters' });
   const store = loadUsers();
   const u = store.users.find(x => x.username === String(username));
   if (!u) return res.json({ success: false, error: 'User not found' });
+  if (u.username === OWNER_USER && security.state(store).mfa) return res.status(400).json({success:false,error:'Owner password recovery must use a verified recovery flow.'});
   u.password = hashPassword(password);
+  u.sessionVersion = (u.sessionVersion || 0) + 1;
   saveUsers(store);
   res.json({ success: true });
 }
@@ -557,13 +560,12 @@ router.post('/api/admin/users/reset', requireAdmin, resetPassword);
 router.post('/api/admin/users/roles', requireAdmin, (req, res) => {
   const b = req.body || {};
   const roles = rolesFromBody(b);
+  if (roles.includes('admin') || (roles.includes('owner') && b.username !== OWNER_USER)) return res.status(400).json({success:false,error:'Only the configured Owner can have full access. Assign task roles instead.'});
+  if (b.username === OWNER_USER && !roles.includes('owner')) return res.status(400).json({success:false,error:'The Owner role cannot be removed.'});
   if (!roles.length) return res.json({ success: false, error: 'Pick at least one role' });
   const store = loadUsers();
   const u = store.users.find(x => x.username === String(b.username));
   if (!u) return res.json({ success: false, error: 'User not found' });
-  const wasAdmin = normalizeRoles(u).includes('admin');
-  if (wasAdmin && !roles.includes('admin') && adminCount(store) <= 1)
-    return res.json({ success: false, error: 'Cannot remove admin from the only admin — create another admin first' });
   u.roles = roles; delete u.role;   // migrate to the array model
   saveUsers(store);
   res.json({ success: true, username: u.username, roles });
@@ -603,12 +605,11 @@ router.post('/api/admin/users/rename', requireAdmin, (req, res) => {
 // Back-compat: single-role change → treated as the full set [role].
 router.post('/api/admin/users/role', requireAdmin, (req, res) => {
   const { username, role } = (req.body || {});
+  if (role === 'admin' || (role === 'owner' && username !== OWNER_USER) || (username === OWNER_USER && role !== 'owner')) return res.status(400).json({success:false,error:'The sole Owner must retain full access; assign task roles to staff.'});
   if (!ROLE_IDS.includes(role)) return res.json({ success: false, error: 'Pick a valid role' });
   const store = loadUsers();
   const u = store.users.find(x => x.username === String(username));
   if (!u) return res.json({ success: false, error: 'User not found' });
-  if (normalizeRoles(u).includes('admin') && role !== 'admin' && adminCount(store) <= 1)
-    return res.json({ success: false, error: 'Cannot change the only admin — create another admin first' });
   u.roles = [role]; delete u.role;
   saveUsers(store);
   res.json({ success: true, username: u.username, roles: u.roles });
@@ -636,8 +637,8 @@ router.post('/api/admin/users/delete', requireAdmin, (req, res) => {
   const store = loadUsers();
   const u = store.users.find(x => x.username === String(username));
   if (!u) return res.json({ success: false, error: 'User not found' });
-  if (normalizeRoles(u).includes('admin') && adminCount(store) <= 1)
-    return res.json({ success: false, error: 'Cannot delete the only admin' });
+  if (u.username === OWNER_USER)
+    return res.json({ success: false, error: 'The Owner account cannot be deleted' });
   if (req.user && req.user.username === u.username)
     return res.json({ success: false, error: 'You cannot delete your own account while logged in' });
   store.users = store.users.filter(x => x.username !== u.username);
@@ -645,7 +646,14 @@ router.post('/api/admin/users/delete', requireAdmin, (req, res) => {
   res.json({ success: true, removed: u.username });
 });
 
+const security = require('./login-security')({
+  router, loadUsers, saveUsers, verifyPassword, hashPassword, signSession, parseCookies,
+  owner:OWNER_USER, secret:SECRET, usersPath:USERS_PATH, sessionUser:verifySession,
+  userView:u=>{const roles=normalizeRoles(u),role=primaryRole(roles);return {username:u.username,role,roles,home:landingForUser({...u,role,roles})};}
+});
+
 module.exports = {
+  security,
   router, seedAdminIfEmpty, verifySession, landingFor, landingForUser, ROLES,
   roleCanAccessPath, userCanAccessPath,
   allowedPagesForUser, rolesOf, registerModules, userSummary, listContentPeople,

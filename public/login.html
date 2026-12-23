@@ -51,6 +51,8 @@
       <input id="username" name="username" type="text" autocomplete="username" autofocus required />
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <label for="mfa-code">Authenticator or recovery code (Owner)</label>
+      <input id="mfa-code" type="password" autocomplete="one-time-code" placeholder="If requested" />
       <button id="submit-btn" type="submit">Sign in</button>
       <div class="msg" id="msg"></div>
       <div class="msg" id="session-diagnostic" style="display:none"></div>
@@ -104,6 +106,17 @@
         });
     }
 
+    var approvalTimer;
+    function pollApproval() {
+      clearTimeout(approvalTimer);
+      approvalTimer=setTimeout(function(){
+        fetch('/api/auth/approval-status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+          if(d.success){document.getElementById('password').value='';location.href=d.home||'/';}
+          else if(d.approvalPending){show(d.error);pollApproval();}
+          else{btn.disabled=false;show(d.error||'Sign in again.','err');}
+        }).catch(function(){btn.disabled=false;show('Connection lost. Sign in again.','err');});
+      },4000);
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var username = document.getElementById('username').value.trim();
@@ -113,13 +126,16 @@
       fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ username: username, password: password })
+        body: JSON.stringify({ username: username, password: password, code: document.getElementById('mfa-code').value.trim() })
       })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d && d.success) {
+            document.getElementById('password').value='';document.getElementById('mfa-code').value='';
             show('Welcome, ' + d.username + '!', 'ok');
             location.href = d.home || '/';
+          } else if (d && d.approvalPending) {
+            show(d.error); pollApproval();
           } else {
             btn.disabled = false;
             show((d && d.error) || 'Sign in failed', 'err');

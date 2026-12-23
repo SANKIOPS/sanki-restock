@@ -2485,7 +2485,7 @@ function rolesOfReq(req) {
 }
 function isOwner(req){return rolesOfReq(req).includes('owner');}
 function canManagePersonalAccounting(req){return isOwner(req)||!!(req&&req.user&&req.user.permissions&&req.user.permissions.personalAccounting===true);}
-function isAdmin(req) { const r = rolesOfReq(req); return r.includes('admin') || r.includes('owner'); }
+function isAdmin(req) { const r = rolesOfReq(req); return r.includes('admin') || r.includes('owner') || req.user?.permissions?.businessAccounting===true; }
 function canEditLedgerTransactions(req) {
   // Manage is navigation, not a new accounting grant. Keep its existing
   // Admin/Owner transaction authority and require the underlying page/API.

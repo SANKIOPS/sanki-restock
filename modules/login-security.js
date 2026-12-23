@@ -1,0 +1,275 @@
+'use strict';
+// Stateful session/device approval layered onto the existing user store.
+// All state transitions below are synchronous: do not add await between read/write.
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const OTPAuth = require('otpauth');
+const QRCode = require('qrcode');
+const geoip = require('geoip-country');
+const DEVICE = 'sanki_device', PENDING = 'sanki_login_request';
+const TTL = 12 * 3600000, REQUEST_TTL = 15 * 60000;
+const random = () => crypto.randomBytes(32).toString('base64url');
+const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
+const options = maxAge => ({httpOnly:true, secure:true, sameSite:'strict', path:'/', maxAge});
+const publicClientIp = ip => !!net.isIP(ip) && !/^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/i.test(ip);
+const APPROVED_ROLES = {
+  prashant:['accounting','samast_accounting','procurement','inventory','content_team','model_calendar'],
+  shivam:['samast_accounting','personal_claimant','claimant'],
+  tushar:['inventory','procurement','warehouse','stocksearch'],
+  arshpreet:['claimant'], pradeep:['claimant'],
+  krishankant:['image_reviewer','content_team','stocksearch'],
+  divya:['content_team'], himanshu:['content_team'], shubham:['content_team'], ayush:['content_team'], mili:['content_team']
+};
+module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPassword, hashPassword, signSession, parseCookies, owner, secret, usersPath, userView, sessionUser}) {
+  const key = crypto.createHash('sha256').update('sanki-mfa-storage-v1\0' + secret).digest();
+  const logPath = path.join(path.dirname(usersPath), 'security-activity.jsonl');
+  function state(s) { return s.loginSecurity ||= {enabled:false, sessions:{}, requests:{}, devices:{}, limits:{}}; }
+  function enabled() { return state(loadUsers()).enabled === true; }
+  function seal(value) {
+    const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+    return [iv, cipher.getAuthTag(), encrypted].map(x=>x.toString('base64url')).join('.');
+  }
+  function unseal(value) {
+    const [iv, tag, body] = value.split('.').map(x=>Buffer.from(x,'base64url'));
+    const cipher = crypto.createDecipheriv('aes-256-gcm', key, iv); cipher.setAuthTag(tag);
+    return Buffer.concat([cipher.update(body), cipher.final()]).toString('utf8');
+  }
+  function context(req, res, create=false) {
+    let device = req.securityDeviceRaw || parseCookies(req)[DEVICE];
+    if (!/^[A-Za-z0-9_-]{43}$/.test(device || '')) {
+      device = create ? random() : '';
+      if (device && res) {req.securityDeviceRaw=device;res.cookie(DEVICE, device, options(365*86400000));}
+    }
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/,'');
+    const ua = String(req.headers['user-agent'] || '').slice(0,500);
+    const location = geoip.lookup(ip);
+    return {ip, ipVerified:!!process.env.SECURITY_TRUST_PROXY && publicClientIp(ip), device:device ? hash(device) : '', agent:hash(ua), userAgent:ua,
+      location:location ? new Intl.DisplayNames(['en'],{type:'region'}).of(location.country) : 'Unavailable'};
+  }
+  function event(req, action, username, detail={}) {
+    const c = context(req);
+    const row = {at:new Date().toISOString(), action, username:String(username || '').slice(0,80), ip:c.ip,
+      location:c.location, ipVerified:c.ipVerified, userAgent:c.userAgent, device:c.device.slice(0,12), ...detail};
+    // No credentials, OTPs, QR seeds, cookies or request bodies are logged.
+    fs.appendFileSync(logPath, JSON.stringify(row)+'\n', {mode:0o600});
+  }
+  function limited(s, req, username, action='login') {
+    const st=state(s), now=Date.now();
+    const keys=[action+':ip:'+hash(context(req).ip), action+':user:'+hash(username+'\0'+context(req).ip)];
+    let denied=false;
+    for(const k of keys) {
+      const row=st.limits[k];
+      const r=(!row || now-row.start>15*60000) ? {start:now,count:0} : row;
+      r.count++; st.limits[k]=r;
+      if(r.count>(k.includes(':ip:')?50:10)) denied=true;
+    }
+    for(const [k,v] of Object.entries(st.limits)) if(now-v.start>15*60000) delete st.limits[k];
+    saveUsers(s); return denied;
+  }
+  function otp(mfa, token) {
+    if(!mfa || !/^\d{6}$/.test(String(token||''))) return false;
+    let totp;try{totp=new OTPAuth.TOTP({issuer:'SANKI',label:owner,algorithm:'SHA1',digits:6,period:30,secret:OTPAuth.Secret.fromBase32(unseal(mfa.secret))});}catch{return false;}
+    const delta=totp.validate({token:String(token),window:1});
+    if(delta===null) return false;
+    const counter=Math.floor(Date.now()/30000)+delta;
+    if(counter<=(mfa.lastCounter ?? -1)) return false;
+    mfa.lastCounter=counter; return true;
+  }
+  function factor(st, code, allowRecovery=false) {
+    if(otp(st.mfa,code)) return 'authenticator';
+    if(allowRecovery && typeof code==='string' && code.length>=20) {
+      const i=(st.mfa?.recovery||[]).indexOf(hash(code.trim()));
+      if(i>=0) {st.mfa.recovery.splice(i,1);return 'recovery';}
+    }
+    return null;
+  }
+  function issue(s,u,req,res,{recoveryOnly=false}={}) {
+    const st=state(s), c=context(req,res,true), sid=random(), now=Date.now();
+    for(const [k,v] of Object.entries(st.sessions)) if(v.expires<=now) delete st.sessions[k];
+    st.sessions[hash(sid)]={username:u.username,...c,createdAt:now,expires:now+TTL,recoveryOnly,version:u.sessionVersion||0};
+    saveUsers(s);
+    res.cookie('sanki_session',signSession({u:u.username,sid,version:u.sessionVersion||0,exp:now+TTL}),options(TTL));
+    return {...userView(u),home:recoveryOnly?'/security.html':userView(u).home};
+  }
+  function validSession(s,p,req) {
+    const st=state(s), u=s.users.find(x=>x.username===p.u);
+    if(!u || u.disabled || (p.version||0)!==(u.sessionVersion||0)) return false;
+    const required=st.enabled || (u.username===owner && !!st.mfa);
+    if(!required && !p.sid) return true; // Owner migration session survives until enrolment succeeds.
+    const row=st.sessions[hash(p.sid||'')],c=context(req);
+    return !!row && row.username===u.username && row.expires>Date.now() && row.version===(u.sessionVersion||0) &&
+      (!st.enabled || row.ip===c.ip) && row.device===c.device && row.agent===c.agent;
+  }
+  function recoveryOnly(req) {
+    const token=parseCookies(req).sanki_session;
+    // Read only a session already authenticated by the outer gate.
+    if(!token || !req.user) return false;
+    const row=Object.values(state(loadUsers()).sessions).find(x=>x.username===req.user.username && x.device===context(req).device && x.recoveryOnly && x.expires>Date.now());
+    return !!row;
+  }
+  function login(req,res,u,s) {
+    const st=state(s);
+    if(u.disabled) return res.status(403).json({success:false,error:'This account is disabled.'});
+    if(u.username===owner && st.mfa) {
+      const method=factor(st,req.body.code,true);
+      if(!method) {saveUsers(s);event(req,'LOGIN_MFA_REQUIRED',u.username);return res.status(401).json({success:false,mfaRequired:true,error:'Enter a fresh authenticator code or an unused recovery code.'});}
+      const view=issue(s,u,req,res,{recoveryOnly:method==='recovery'});
+      event(req,method==='recovery'?'OWNER_RECOVERY_LOGIN':'LOGIN_SUCCESS',u.username);
+      return res.json({success:true,...view});
+    }
+    const c=context(req,res,true);
+    if(st.enabled && u.username!==owner) {
+      const known=Object.values(st.devices).some(d=>d.username===u.username && d.device===c.device && d.agent===c.agent && d.ip===c.ip && !d.revoked);
+      if(!known) {
+        const token=random(),id=crypto.randomUUID();
+        for(const [k,v] of Object.entries(st.requests)) if(v.expires<Date.now()) delete st.requests[k];
+        if(Object.values(st.requests).filter(v=>v.username===u.username && v.status==='pending').length>=5) return res.status(429).json({success:false,error:'An approval is already pending. Wait for the Owner.'});
+        st.requests[id]={id,token:hash(token),username:u.username,...c,status:'pending',expires:Date.now()+REQUEST_TTL,version:u.sessionVersion||0};
+        saveUsers(s);res.cookie(PENDING,token,options(REQUEST_TTL));event(req,'LOGIN_APPROVAL_REQUESTED',u.username,{requestId:id});
+        return res.status(202).json({success:false,approvalPending:true,error:'Waiting for Owner approval. Keep this page open.'});
+      }
+    }
+    const view=issue(s,u,req,res);event(req,'LOGIN_SUCCESS',u.username);res.json({success:true,...view});
+  }
+  function ownerSession(req,res,next) {
+    const u=req.user || sessionUser(req);
+    if(!u || u.username!==owner || !u.roles.includes('owner')) return res.status(403).json({success:false,error:'Owner only.'});
+    req.user=u;res.setHeader('Cache-Control','no-store');next();
+  }
+  function credentials(req,res,s,{mfa=true,recoverySession=false}={}) {
+    const u=s.users.find(x=>x.username===owner),st=state(s);
+    if(limited(s,req,owner,'security')) {res.status(429).json({success:false,error:'Too many attempts. Wait 15 minutes.'});return false;}
+    if((recoveryOnly(req) && !recoverySession) || !u || !verifyPassword(req.body.password,u.password) || (mfa && st.mfa && !(recoverySession&&recoveryOnly(req)) && !factor(st,req.body.code))) {
+      saveUsers(s);event(req,'SECURITY_VERIFICATION_FAILED',owner);res.status(403).json({success:false,error:'Enter your password and a fresh authenticator code.'});return false;
+    }
+    return true;
+  }
+  router.get('/api/auth/approval-status',(req,res)=>{
+    res.setHeader('Cache-Control','no-store');const s=loadUsers(),st=state(s), token=parseCookies(req)[PENDING],c=context(req);
+    const r=token && Object.values(st.requests).find(r=>r.token===hash(token));
+    if(!r || r.expires<Date.now() || r.device!==c.device || r.agent!==c.agent || r.ip!==c.ip) return res.status(401).json({success:false,error:'Approval expired. Sign in again.'});
+    const u=s.users.find(x=>x.username===r.username);
+    if(!u || u.disabled || (u.sessionVersion||0)!==r.version) return res.status(401).json({success:false,error:'Sign in again.'});
+    if(r.status!=='approved') return res.json({success:false,approvalPending:r.status==='pending',error:r.status==='pending'?'Waiting for Owner approval.':'Request denied. Contact the Owner.'});
+    delete st.requests[r.id];res.clearCookie(PENDING,options(0));const view=issue(s,u,req,res);event(req,'LOGIN_SUCCESS',u.username);res.json({success:true,...view});
+  });
+  router.get('/api/security/status',ownerSession,(req,res)=>{
+    const st=state(loadUsers());res.json({success:true,enabled:st.enabled,mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
+      recoveryOnly:recoveryOnly(req),smsAvailable:false,proxyConfigured:!!process.env.SECURITY_TRUST_PROXY && publicClientIp(context(req).ip),clientIp:context(req).ip,
+      requests:Object.values(st.requests).filter(x=>x.status==='pending'&&x.expires>Date.now()).map(({token,...r})=>r),
+      sessions:Object.entries(st.sessions).filter(([,s])=>s.expires>Date.now()).map(([id,s])=>({id,...s})),
+      devices:Object.entries(st.devices).map(([id,d])=>({id,...d})),roles:APPROVED_ROLES});
+  });
+  router.post('/api/security/enrol/start',ownerSession,(req,res,next)=>{
+    const s=loadUsers(),st=state(s);
+    if(!credentials(req,res,s,{recoverySession:true})) return;
+    const totp=new OTPAuth.TOTP({issuer:'SANKI',label:owner,algorithm:'SHA1',digits:6,period:30,secret:new OTPAuth.Secret({size:20})});
+    const recovery=Array.from({length:10},()=>crypto.randomBytes(16).toString('hex').match(/.{1,8}/g).join('-'));
+    const uri=totp.toString();
+    st.enrolment={secret:seal(totp.secret.base32),recovery:recovery.map(hash),expires:Date.now()+10*60000,binding:hash(parseCookies(req).sanki_session||'' )};
+    saveUsers(s);event(req,'OWNER_ENROLMENT_STARTED',owner);
+    // Generate QR locally: never send the secret to an external QR service.
+    QRCode.toDataURL(uri,{errorCorrectionLevel:'M',width:240}).then(qr=>res.json({success:true,qr,recovery,manualKey:totp.secret.base32})).catch(next);
+  });
+  router.post('/api/security/enrol/confirm',ownerSession,(req,res)=>{
+    const s=loadUsers(),st=state(s),e=st.enrolment;
+    if(limited(s,req,owner,'enrol')) return res.status(429).json({success:false,error:'Wait 15 minutes.'});
+    if(!e || e.expires<Date.now() || e.binding!==hash(parseCookies(req).sanki_session||'')) return res.status(400).json({success:false,error:'Setup expired. Start again.'});
+    if(!otp(e,req.body.code) || e.recovery[0]!==hash(String(req.body.recoveryCode||'').trim())) return res.status(400).json({success:false,error:'Check the authenticator code and the first saved recovery code.'});
+    st.mfa={secret:e.secret,lastCounter:e.lastCounter,recovery:e.recovery.slice(1),enrolledAt:Date.now()};delete st.enrolment;
+    // A recovered Owner must replace the lost factor; end every previous Owner session.
+    for(const [id,row] of Object.entries(st.sessions)) if(row.username===owner) delete st.sessions[id];
+    const u=s.users.find(x=>x.username===owner);issue(s,u,req,res);event(req,'OWNER_MFA_ENROLLED',owner);
+    res.json({success:true,message:'Authenticator and recovery verified. Nine unused recovery codes remain.'});
+  });
+  router.post('/api/security/activate',ownerSession,(req,res)=>{
+    const s=loadUsers(),st=state(s);
+    if(!st.mfa || st.mfa.recovery.length<2) return res.status(400).json({success:false,error:'Verify your authenticator and recovery codes first.'});
+    if(!process.env.SECURITY_TRUST_PROXY || !publicClientIp(context(req).ip) || /(?:0\.0\.0\.0\/0|::\/0)/.test(process.env.SECURITY_TRUST_PROXY)) return res.status(400).json({success:false,error:'The deployment must verify its trusted proxy configuration before IP restrictions can be activated.'});
+    if(!credentials(req,res,s)) return;
+    if(st.enabled) return res.status(409).json({success:false,error:'Security is already active.'});
+    st.permissionSnapshot=s.users.map(u=>({username:u.username,roles:u.roles,role:u.role,permissions:u.permissions}));
+    for(const u of s.users) {
+      if(u.username===owner) {u.roles=['owner'];delete u.role;continue;}
+      u.roles=APPROVED_ROLES[u.username] || (u.roles||[u.role]).filter(r=>r&&r!=='owner'&&r!=='admin');
+      if(!u.roles.length) u.roles=['claimant'];delete u.role;
+      u.permissions={...u.permissions,businessAccounting:u.username==='prashant',personalAccounting:false,metaAds:false,contentPOA:false};
+      u.sessionVersion=(u.sessionVersion||0)+1;
+    }
+    for(const [id,row] of Object.entries(st.sessions)) if(row.username!==owner) delete st.sessions[id];
+    st.enabled=true;st.activatedAt=Date.now();saveUsers(s);event(req,'SECURITY_ACTIVATED',owner);res.json({success:true});
+  });
+  router.post('/api/security/requests/:id/decision',ownerSession,(req,res)=>{
+    const s=loadUsers(),st=state(s),r=st.requests[req.params.id];
+    if(!r || r.status!=='pending' || r.expires<Date.now()) return res.status(404).json({success:false,error:'Request expired.'});
+    const employee=s.users.find(u=>u.username===r.username);
+    if(!employee || employee.disabled || (employee.sessionVersion||0)!==r.version) {r.status='denied';saveUsers(s);return res.status(409).json({success:false,error:'The account changed. The employee must sign in again.'});}
+    if(!credentials(req,res,s)) return;
+    const approved=req.body.approve===true;r.status=approved?'approved':'denied';
+    if(approved) st.devices[crypto.randomUUID()]={username:r.username,device:r.device,agent:r.agent,ip:r.ip,userAgent:r.userAgent,location:r.location,approvedAt:Date.now()};
+    saveUsers(s);event(req,approved?'LOGIN_APPROVED':'LOGIN_DENIED',r.username,{requestId:r.id,approvedBy:owner});res.json({success:true});
+  });
+  router.post('/api/security/password',ownerSession,(req,res)=>{
+    const s=loadUsers(),st=state(s),next=String(req.body.newPassword||'');
+    if(next.length<12 || next.length>256) return res.status(400).json({success:false,error:'Use a new password between 12 and 256 characters.'});
+    if(!credentials(req,res,s))return;
+    const u=s.users.find(x=>x.username===owner);u.password=hashPassword(next);u.sessionVersion=(u.sessionVersion||0)+1;
+    for(const [id,row] of Object.entries(st.sessions))if(row.username===owner)delete st.sessions[id];
+    issue(s,u,req,res);event(req,'OWNER_PASSWORD_CHANGED',owner);res.json({success:true});
+  });
+  router.post('/api/security/revoke',ownerSession,(req,res)=>{
+    const s=loadUsers(),st=state(s);
+    if(!credentials(req,res,s)) return;
+    const username=String(req.body.username||'');
+    if(username===owner) return res.status(400).json({success:false,error:'Owner recovery and current access must be retained. Replace your authenticator to revoke prior Owner sessions.'});
+    const u=s.users.find(x=>x.username===username);if(!u) return res.status(404).json({success:false,error:'User not found.'});
+    u.sessionVersion=(u.sessionVersion||0)+1;
+    for(const [id,row] of Object.entries(st.sessions)) if(row.username===username) delete st.sessions[id];
+    for(const d of Object.values(st.devices)) if(d.username===username) d.revoked=true;
+    for(const r of Object.values(st.requests)) if(r.username===username) r.status='denied';
+    saveUsers(s);event(req,'USER_SESSIONS_REVOKED',username);res.json({success:true});
+  });
+  router.get('/api/security/history',ownerSession,(req,res)=>{
+    let records=[],nextBefore=null;
+    const search=String(req.query.search||'').toLowerCase();
+    try {
+      const fd=fs.openSync(logPath,'r');
+      try {
+        const size=fs.fstatSync(fd).size,requested=Number(req.query.before);
+        const end=Number.isSafeInteger(requested)&&requested>=0?Math.min(size,requested):size;
+        const start=Math.max(0,end-4*1024*1024),buffer=Buffer.alloc(end-start);
+        fs.readSync(fd,buffer,0,buffer.length,start);
+        let byte=start,lines=buffer.toString('utf8').split('\n');
+        if(start) {byte+=Buffer.byteLength(lines.shift())+1;}
+        const firstComplete=byte;
+        for(const line of lines) {
+          const cursor=byte;byte+=Buffer.byteLength(line)+1;
+          if(!line)continue;
+          try{const row=JSON.parse(line);if(JSON.stringify(row).toLowerCase().includes(search))records.push({row,cursor});}catch{/* Interrupted final log line is skipped. */}
+        }
+        records=records.reverse();
+        if(records.length>500) {records=records.slice(0,500);nextBefore=records.at(-1).cursor;}
+        else if(start>0) nextBefore=firstComplete;
+      }finally{fs.closeSync(fd);}
+    }catch(e){if(e.code!=='ENOENT')throw e;}
+    res.json({success:true,rows:records.map(r=>r.row),nextBefore,note:'Newest first. Use Older history to continue through the retained audit file.'});
+  });
+  function middleware(req,res,next) {
+    if(req.path.startsWith('/api/auth/') || req.path.startsWith('/api/security/') || req.path.startsWith('/api/admin/')) {
+      res.setHeader('Cache-Control','no-store');
+      if(!['GET','HEAD','OPTIONS'].includes(req.method)) {
+        const origin=req.headers.origin;
+        if(req.headers['sec-fetch-site']==='cross-site' || (origin && origin!==(process.env.PUBLIC_APP_ORIGIN||'https://sanki-ops.up.railway.app'))) return res.status(403).json({success:false,error:'Use this app directly to continue.'});
+      }
+    }
+    res.on('finish',()=>{
+      if(req.user && req.path.startsWith('/api/') && !req.path.startsWith('/api/security/') && !req.path.startsWith('/api/auth/') && (!['GET','HEAD','OPTIONS'].includes(req.method) || /export|download|\/photo\/|\/bank-statements\/file\//.test(req.path))) {
+        try{event(req,'APP_ACTIVITY',req.user.username,{method:req.method,path:req.path.slice(0,300),status:res.statusCode});}catch(e){console.error('[security] activity log write failed');}
+      }
+    });next();
+  }
+  return {enabled,login,validSession,recoveryOnly,limited,event,middleware,state};
+};

@@ -34,7 +34,7 @@ const path   = require('path');
 // and enforces which pages each role may open. Basic-auth + x-api-key are
 // kept as admin fallbacks so scripts/automation and the bootstrap admin
 // never get locked out.
-const { verifySession, userCanAccessPath, rolesOf, landingForUser, isPrashant, hasUserPermission } = require('./modules/auth-users');
+const { verifySession, userCanAccessPath, rolesOf, landingForUser, isPrashant, hasUserPermission, security } = require('./modules/auth-users');
 
 // Static asset extensions any logged-in user may fetch regardless of role
 // (JS/CSS/images the shared pages need). Page/navigation requests are gated.
@@ -232,6 +232,7 @@ function gate(req, res, next) {
       p === '/icon-512-maskable.png' ||
       p === '/apple-touch-icon.png' ||
       p === '/api/auth/diagnostic' ||
+      p === '/api/auth/approval-status' ||
       p === '/api/auth/login' ||
       p === '/api/auth/reset-password' ||
       p === '/api/auth/logout') {
@@ -241,7 +242,7 @@ function gate(req, res, next) {
   // Identify the caller: a valid session cookie, else an admin fallback
   // (x-api-key for automation, Basic-auth for the bootstrap/admin login).
   let user = verifySession(req);
-  if (!user) {
+  if (!user && !security.enabled()) {
     if (checkApiKey(req)) user = { username: 'automation', role: 'admin', roles: ['admin'] };
     else if (checkBasic(req)) user = { username: process.env.DASH_USER || 'admin', role: 'admin', roles: ['admin'] };
   }
@@ -253,6 +254,15 @@ function gate(req, res, next) {
     return res.redirect(302, '/login.html');
   }
   req.user = user;
+  if (security.recoveryOnly(req) && !['/security.html','/api/auth/me'].includes(p) && !p.startsWith('/api/security/') && !isAssetPath(p)) {
+    if(p.startsWith('/api/')) return res.status(403).json({success:false,error:'Replace your lost authenticator first.',recoveryOnly:true});
+    return res.redirect(302,'/security.html');
+  }
+  if(p==='/security.html'||p.startsWith('/api/security/')||p==='/admin-users.html'||p.startsWith('/api/admin/')) {
+    return user.username===(process.env.OWNER_USER||'gaganlambasanki') && rolesOf(user).includes('owner') ? next() : res.status(403).json({success:false,error:'Owner only.'});
+  }
+  if(security.enabled() && !rolesOf(user).includes('owner') && /(?:^|\/)(?:export|download)(?:[/.\-]|$)/i.test(p)) return res.status(403).json({success:false,error:'Owner approval is required for exports.'});
+  if(security.enabled() && !rolesOf(user).includes('owner') && /^\/api\/(expenses|salary|incentives|pl)\//.test(p) && /\/(approve|reject|decision|finalize)(?:[/-]|$)/.test(p) && !['GET','HEAD'].includes(req.method)) return res.status(403).json({success:false,error:'Final accounting approval is reserved for the Owner.'});
 
   if (p === '/daily-sop.html' && !isPrashant(user) && !rolesOf(user).includes('owner')) return res.redirect(302, landingForUser(user));
 

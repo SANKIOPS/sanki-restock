@@ -65,14 +65,15 @@
 <body>
   <div class="wrap">
     <a class="back" href="/index.html">&larr; Back to dashboard</a>
+    <p><a href="/security.html">Security, authenticator &amp; login history →</a></p>
     <h1 style="margin-top:12px;">Users &amp; Roles</h1>
-    <p class="sub">Give each employee their own login. Assign one or more roles — access is the union of every role they hold. Admins always see everything.</p>
+    <p class="sub">Give each employee their own login. Assign one or more roles — access is the union of every role they hold. Only the configured Owner has full access.</p>
 
     <div class="card">
       <h2>Add a user</h2>
       <div class="row">
         <div class="field"><label for="n-user">Username</label><input id="n-user" type="text" autocomplete="off" /></div>
-        <div class="field"><label for="n-pass">Password</label><input id="n-pass" type="text" autocomplete="off" placeholder="min 4 characters" /></div>
+        <div class="field"><label for="n-pass">Password</label><input id="n-pass" type="password" autocomplete="off" placeholder="min 12 characters" /></div>
       </div>
       <div style="margin-top:12px;">
         <label>Roles</label>

@@ -27,6 +27,7 @@ function atomicWrite(filePath, data) {
 }
 
 const app  = express();
+if(process.env.SECURITY_TRUST_PROXY) app.set('trust proxy', process.env.SECURITY_TRUST_PROXY.split(',').map(x=>x.trim()));
 const PORT = process.env.PORT || 3000;
 
 // Webhook endpoints need raw body — must come BEFORE express.json()
@@ -36,6 +37,7 @@ app.use(express.json({ limit: '10mb' }));
 
 // AUTH GATE (findings #1–#4) — protects all pages + /api/* except webhooks
 // and /api/health. Must come BEFORE static so HTML is not served unauthenticated.
+app.use(require('./modules/auth-users').security.middleware);
 app.use(gate);
 
 // Accounting and reconciliation responses can contain long evidence histories.
