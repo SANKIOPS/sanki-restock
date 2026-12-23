@@ -38,9 +38,16 @@ test('Owner enrolment, recovery, permissions, trusted-device approval and loggin
  });
  await t.test('cannot activate or enrol without verifying the saved recovery backup',async()=>{
   assert.equal((await owner.call('/api/security/activate',{password})).status,400);
-  assert.equal((await owner.call('/api/security/enrol/confirm',{code:code(setup.manualKey),recoveryCode:'wrong'})).status,400);
+  const wrongOtp=await owner.call('/api/security/enrol/confirm',{code:'not-a-code',recoveryCode:setup.recovery[0]});
+  assert.equal(wrongOtp.status,400);assert.equal(wrongOtp.d.field,'authenticator');
+  const wrongBackup=await owner.call('/api/security/enrol/confirm',{code:code(setup.manualKey),recoveryCode:'wrong'});
+  assert.equal(wrongBackup.status,400);assert.equal(wrongBackup.d.field,'recovery');assert.match(wrongBackup.d.error,/authenticator code is correct/);
   assert.equal(saved().loginSecurity.mfa,undefined);
-  assert.equal((await owner.call('/api/security/enrol/confirm',{code:code(setup.manualKey),recoveryCode:setup.recovery[0]})).d.success,true);
+  // Any saved code proves backup possession; tolerate copying case, spacing and separators.
+  const recoveryCopy=setup.recovery[9].replaceAll('-',' ').toUpperCase();
+  const copiedOtp=code(setup.manualKey).replace(/(.{3})/g,'$1 ').trim();
+  assert.equal((await owner.call('/api/security/enrol/confirm',{code:copiedOtp,recoveryCode:recoveryCopy})).d.success,true);
+  assert.ok(!saved().loginSecurity.mfa.recovery.includes(crypto.createHash('sha256').update(setup.recovery[9]).digest('hex')));
   assert.equal(saved().loginSecurity.mfa.recovery.length,9);
   assert.equal((await owner.call('/api/security/status')).status,200);
  });

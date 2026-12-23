@@ -20,7 +20,7 @@ or use the administrative password-reset route to replace an enrolled Owner's cr
    HTTPS origin if the app moves. Origin validation must not depend on an unconfigured proxy protocol.
 5. From the existing Owner session, open `/admin-users.html` → **Security, authenticator & login history**.
    Enter the Owner password. Scan the locally generated QR in Google Authenticator. Save all ten
-   recovery codes separately from the phone, then enter a new authenticator code and the first saved
+   recovery codes separately from the phone, then enter a new authenticator code and one complete saved
    recovery code. This verifies the backup and leaves nine one-use codes. Setup expires after ten minutes.
    Starting replacement does not disable the old authenticator; only successful confirmation replaces it.
 6. Test recovery on an independent Owner browser while retaining the original session. A recovery code

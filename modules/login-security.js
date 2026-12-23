@@ -11,6 +11,10 @@ const geoip = require('geoip-country');
 const DEVICE = 'sanki_device', PENDING = 'sanki_login_request';
 const TTL = 12 * 3600000, REQUEST_TTL = 15 * 60000;
 const random = () => crypto.randomBytes(32).toString('base64url');
+const normalizeRecovery = value => {
+  const raw=String(value||'').replace(/[\s\-\u2010-\u2015\u2212]/g,'').toLowerCase();
+  return /^[a-f0-9]{32}$/.test(raw)?raw.match(/.{8}/g).join('-'):null;
+};
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 const options = maxAge => ({httpOnly:true, secure:true, sameSite:'strict', path:'/', maxAge});
 const publicClientIp = ip => !!net.isIP(ip) && !/^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/i.test(ip);
@@ -70,7 +74,8 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     saveUsers(s); return denied;
   }
   function otp(mfa, token) {
-    if(!mfa || !/^\d{6}$/.test(String(token||''))) return false;
+    token=String(token||'').replace(/\s/g,'');
+    if(!mfa || !/^\d{6}$/.test(token)) return false;
     let totp;try{totp=new OTPAuth.TOTP({issuer:'SANKI',label:owner,algorithm:'SHA1',digits:6,period:30,secret:OTPAuth.Secret.fromBase32(unseal(mfa.secret))});}catch{return false;}
     const delta=totp.validate({token:String(token),window:1});
     if(delta===null) return false;
@@ -81,7 +86,8 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   function factor(st, code, allowRecovery=false) {
     if(otp(st.mfa,code)) return 'authenticator';
     if(allowRecovery && typeof code==='string' && code.length>=20) {
-      const i=(st.mfa?.recovery||[]).indexOf(hash(code.trim()));
+      const normalized=normalizeRecovery(code);
+      const i=normalized?(st.mfa?.recovery||[]).indexOf(hash(normalized)):-1;
       if(i>=0) {st.mfa.recovery.splice(i,1);return 'recovery';}
     }
     return null;
@@ -178,14 +184,19 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     st.enrolment={secret:seal(totp.secret.base32),recovery:recovery.map(hash),expires:Date.now()+10*60000,binding:hash(parseCookies(req).sanki_session||'' )};
     saveUsers(s);event(req,'OWNER_ENROLMENT_STARTED',owner);
     // Generate QR locally: never send the secret to an external QR service.
-    QRCode.toDataURL(uri,{errorCorrectionLevel:'M',width:240}).then(qr=>res.json({success:true,qr,recovery,manualKey:totp.secret.base32})).catch(next);
+    QRCode.toDataURL(uri,{errorCorrectionLevel:'M',width:240}).then(qr=>res.json({success:true,qr,recovery,manualKey:totp.secret.base32,expiresAt:st.enrolment.expires})).catch(next);
   });
   router.post('/api/security/enrol/confirm',ownerSession,(req,res)=>{
     const s=loadUsers(),st=state(s),e=st.enrolment;
     if(limited(s,req,owner,'enrol')) return res.status(429).json({success:false,error:'Wait 15 minutes.'});
-    if(!e || e.expires<Date.now() || e.binding!==hash(parseCookies(req).sanki_session||'')) return res.status(400).json({success:false,error:'Setup expired. Start again.'});
-    if(!otp(e,req.body.code) || e.recovery[0]!==hash(String(req.body.recoveryCode||'').trim())) return res.status(400).json({success:false,error:'Check the authenticator code and the first saved recovery code.'});
-    st.mfa={secret:e.secret,lastCounter:e.lastCounter,recovery:e.recovery.slice(1),enrolledAt:Date.now()};delete st.enrolment;
+    if(!e || e.expires<Date.now()) return res.status(400).json({success:false,field:'setup',error:'This setup has expired. Start a new setup and add its new key to Google Authenticator.'});
+    if(e.binding!==hash(parseCookies(req).sanki_session||'')) return res.status(400).json({success:false,field:'setup',error:'Your sign-in session changed. Start setup again in this tab.'});
+    // Validate both factors without consuming the TOTP if backup verification fails.
+    const trial={...e};
+    if(!otp(trial,req.body.code)) return res.status(400).json({success:false,field:'authenticator',error:'The six-digit authenticator code does not match this setup. Use the SANKI entry from the latest QR/setup key, choose Time-based, and check that your phone sets its time automatically.'});
+    const recoveryCode=normalizeRecovery(req.body.recoveryCode),index=recoveryCode?e.recovery.indexOf(hash(recoveryCode)):-1;
+    if(index<0) return res.status(400).json({success:false,field:'recovery',error:'The authenticator code is correct, but the recovery code does not match this setup. Copy any one complete code from the recovery list shown below this QR.'});
+    st.mfa={secret:e.secret,lastCounter:trial.lastCounter,recovery:e.recovery.filter((_,i)=>i!==index),enrolledAt:Date.now()};delete st.enrolment;
     // A recovered Owner must replace the lost factor; end every previous Owner session.
     for(const [id,row] of Object.entries(st.sessions)) if(row.username===owner) delete st.sessions[id];
     const u=s.users.find(x=>x.username===owner);issue(s,u,req,res);event(req,'OWNER_MFA_ENROLLED',owner);
