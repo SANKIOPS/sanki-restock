@@ -64,6 +64,19 @@ function seed(nature, account) {
   return { earlier, later };
 }
 
+test('scoped Prashant submits business statements but cannot self-approve or access Personal', async () => {
+  const user={username:'prashant',roles:['accounting','samast_accounting'],permissions:{businessAccounting:true,personalAccounting:false}};
+  const {earlier}=seed('SANKI','Axis Bank 3448');
+  const first=await invoke('POST','/api/expenses/bank-statements/finalize',{body:{draftId:earlier.id},user});
+  assert.equal(first.status,202);assert.equal(first.body.approvalPending,true);
+  const retry=await invoke('POST','/api/expenses/bank-statements/finalize',{body:{draftId:earlier.id,approveRequestId:first.body.approval.id,approveCurrentState:true},user});
+  assert.equal(retry.status,202);assert.equal(retry.body.approvalPending,true);
+  assert.equal(read().bankReconciliationApprovals[first.body.approval.id].status,'pending');
+  assert.deepEqual(read().bankStatements,{});
+  const personal=seed('PERSONAL','ICICI Bank 0993');
+  assert.equal((await invoke('POST','/api/expenses/bank-statements/finalize',{body:{draftId:personal.earlier.id},user})).status,403);
+});
+
 for (const scope of [
   { nature: 'SANKI', account: 'Axis Bank 3448', label: 'business' },
   { nature: 'PERSONAL', account: 'ICICI Bank 0993', label: 'personal' }
