@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const net = require('net');
+const clientIp = require('./client-ip');
 const OTPAuth = require('otpauth');
 const QRCode = require('qrcode');
 const geoip = require('geoip-country');
@@ -18,7 +18,6 @@ const normalizeRecovery = value => {
 };
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 const options = maxAge => ({httpOnly:true, secure:true, sameSite:'strict', path:'/', maxAge});
-const publicClientIp = ip => !!net.isIP(ip) && !/^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/i.test(ip);
 const APPROVED_ROLES = {
   prashant:['accounting','samast_accounting','procurement','inventory','content_team','model_calendar'],
   shivam:['samast_accounting','personal_claimant','claimant'],
@@ -48,16 +47,16 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
       device = create ? random() : '';
       if (device && res) {req.securityDeviceRaw=device;res.cookie(DEVICE, device, options(365*86400000));}
     }
-    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/,'');
+    const network=clientIp.resolve(req),ip=network.ip;
     const ua = String(req.headers['user-agent'] || '').slice(0,500);
     const location = geoip.lookup(ip);
-    return {ip, ipVerified:!!process.env.SECURITY_TRUST_PROXY && publicClientIp(ip), device:device ? hash(device) : '', agent:hash(ua), userAgent:ua,
+    return {ip, ipVerified:network.verified,ipSource:network.source,networkCheck:network, device:device ? hash(device) : '', agent:hash(ua), userAgent:ua,
       location:location ? new Intl.DisplayNames(['en'],{type:'region'}).of(location.country) : 'Unavailable'};
   }
   function event(req, action, username, detail={}) {
     const c = context(req);
     const row = {at:new Date().toISOString(), action, actor:req.user?.username||(['LOGIN_SUCCESS','OWNER_RECOVERY_LOGIN'].includes(action)?username:null), username:String(username || '').slice(0,80), ip:c.ip,
-      location:c.location, ipVerified:c.ipVerified, userAgent:c.userAgent, device:c.device.slice(0,12), auth:req.authTrace||req.user?.authTrace||null, ...detail};
+      location:c.location, ipVerified:c.ipVerified, userAgent:c.userAgent, device:c.device.slice(0,12), auth:req.authTrace||req.user?.authTrace||null, network:c.networkCheck, ...detail};
     // No credentials, OTPs, QR seeds, cookies or request bodies are logged.
     fs.appendFileSync(logPath, JSON.stringify(row)+'\n', {mode:0o600});
   }
@@ -106,6 +105,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     const st=state(s), u=s.users.find(x=>x.username===p.u);
     if(!u || u.disabled || (p.version||0)!==(u.sessionVersion||0)) return false;
     const required=st.enabled || (u.username===owner && !!st.mfa);
+    if(st.enabled&&!clientIp.resolve(req).verified)return false;
     if(!required && !p.sid) return true; // Owner migration session survives until enrolment succeeds.
     const row=st.sessions[hash(p.sid||'')],c=context(req);
     return !!row && row.username===u.username && row.expires>Date.now() && row.version===(u.sessionVersion||0) &&
@@ -120,6 +120,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   }
   function login(req,res,u,s) {
     const st=state(s);
+    if(st.enabled&&!clientIp.resolve(req).verified)return res.status(503).json({success:false,error:'Secure network verification is unavailable. Contact the Owner; access has not been granted.'});
     if(u.disabled) return res.status(403).json({success:false,error:'This account is disabled.'});
     if(u.username===owner && st.mfa) {
       const method=factor(st,req.body.code,true);
@@ -172,7 +173,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   });
   router.get('/api/security/status',ownerSession,(req,res)=>{
     const store=loadUsers(),st=state(store);res.json({success:true,people:store.users.map(u=>u.username).sort(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),enabled:st.enabled,mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
-      recoveryOnly:recoveryOnly(req),smsAvailable:false,proxyConfigured:!!process.env.SECURITY_TRUST_PROXY && publicClientIp(context(req).ip),clientIp:context(req).ip,
+      recoveryOnly:recoveryOnly(req),smsAvailable:false,proxyConfigured:clientIp.resolve(req).verified,clientIp:context(req).ip,ipSource:clientIp.resolve(req).source,networkCheck:clientIp.resolve(req),
       requests:Object.values(st.requests).filter(x=>x.status==='pending'&&x.expires>Date.now()).map(({token,...r})=>r),
       sessions:Object.entries(st.sessions).filter(([,s])=>s.expires>Date.now()).map(([id,s])=>({id,...s})),
       devices:Object.entries(st.devices).map(([id,d])=>({id,...d})),roles:APPROVED_ROLES});
@@ -207,7 +208,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   router.post('/api/security/activate',ownerSession,(req,res)=>{
     const s=loadUsers(),st=state(s);
     if(!st.mfa || st.mfa.recovery.length<2) return res.status(400).json({success:false,error:'Verify your authenticator and recovery codes first.'});
-    if(!process.env.SECURITY_TRUST_PROXY || !publicClientIp(context(req).ip) || /(?:0\.0\.0\.0\/0|::\/0)/.test(process.env.SECURITY_TRUST_PROXY)) return res.status(400).json({success:false,error:'The deployment must verify its trusted proxy configuration before IP restrictions can be activated.'});
+    if(!clientIp.resolve(req).verified) return res.status(400).json({success:false,error:'The deployment must verify its trusted proxy configuration before IP restrictions can be activated.'});
     if(!credentials(req,res,s)) return;
     if(st.enabled) return res.status(409).json({success:false,error:'Security is already active.'});
     st.permissionSnapshot=s.users.map(u=>({username:u.username,roles:u.roles,role:u.role,permissions:u.permissions}));
@@ -219,7 +220,9 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
       u.sessionVersion=(u.sessionVersion||0)+1;
     }
     for(const [id,row] of Object.entries(st.sessions)) if(row.username!==owner) delete st.sessions[id];
-    st.enabled=true;st.activatedAt=Date.now();issue(s,s.users.find(u=>u.username===owner),req,res);event(req,'SECURITY_ACTIVATED',owner);res.json({success:true});
+    for(const d of Object.values(st.devices))if(d.username!==owner)d.revoked=true;
+    for(const r of Object.values(st.requests))if(r.username!==owner)r.status='denied';
+    st.enabled=true;st.activatedAt=Date.now();st.ipSourceAtActivation=clientIp.resolve(req).source;issue(s,s.users.find(u=>u.username===owner),req,res);event(req,'SECURITY_ACTIVATED',owner);res.json({success:true});
   });
   router.post('/api/security/requests/:id/decision',ownerSession,(req,res)=>{
     const s=loadUsers(),st=state(s),r=st.requests[req.params.id];

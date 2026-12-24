@@ -108,3 +108,36 @@ record references for drill-down, while the accounting audit remains the source 
 
 Changing the verified client-IP source during rollout must not lock out the Owner: activation reissues
 the already-verified Owner session using the current validated context before returning its response.
+
+## Railway public HTTPS edge rollout
+
+`SECURITY_CLIENT_IP_SOURCE=railway-http-edge` is the reviewed provider-specific option. It does not enable
+Express trust-all forwarding. It requires the public HTTPS forwarding fields, one valid public `X-Real-IP`,
+the expected official host, Railway edge/request markers, and exact reviewed project/service/environment
+IDs. Missing/mismatched evidence never grants a staff or Owner session once restrictions are active.
+
+Before opting in, audit the production environment for untrusted private callers and public TCP ingress.
+The reviewed deployment has one application service, no TCP proxy and an environment-isolated private
+network. The trust is in Railway's public HTTP edge and the Owner-controlled cloud environment; HTTP
+headers themselves are not signed proof of client identity. Re-audit this boundary before adding private
+services, alternate ingress, a TCP proxy or cloud administrators. Hosting administrators already control
+the application and its credential store.
+
+Set the expected identity values using `SECURITY_RAILWAY_PROJECT_ID`, `SECURITY_RAILWAY_SERVICE_ID` and
+`SECURITY_RAILWAY_ENVIRONMENT_ID`, matching Railway's corresponding automatic environment variables.
+Initially set `SECURITY_RAILWAY_EDGE_CONFIRMED=false`. In this observation stage, candidate edge metadata
+is available in the Owner-only audit records but is not used as an approved IP source. Run controlled
+unknown-account login checks through the public domain, including caller-supplied forwarding fields;
+confirm the provider replaces those fields and identifies a real public address. Only then set
+`SECURITY_RAILWAY_EDGE_CONFIRMED=true`. No user credentials or roles are changed by this network setting.
+
+The authenticated Owner status page must then show the login IP check ready. Final activation still
+requires the Owner password and a fresh authenticator code. It revokes all prior staff sessions, prior
+trusted-device approvals and pending requests; it reissues the verified Owner session for the current
+IP so the ingress correction does not sign out the activating Owner. Existing recovery codes remain valid.
+
+If provider metadata or the reviewed boundary changes, active authentication fails closed. Restore the
+reviewed ingress through the Owner-controlled hosting account; do not disable MFA, restore shared Admin
+credentials or trust arbitrary visitor forwarding headers as a shortcut. Recovery codes recover the
+authenticator, not a broken hosting network. Monitor ingress and keep the cloud Owner recovery route
+available separately from the phone.

@@ -1,0 +1,52 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),os=require('os'),path=require('path'),crypto=require('crypto');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'railway-staff-rollout-'));
+process.env.DATA_PATH=path.join(root,'data.json');process.env.USERS_PATH=path.join(root,'users.json');process.env.SESSION_SECRET='synthetic-railway-rollout';
+process.env.SECURITY_CLIENT_IP_SOURCE='railway-http-edge';process.env.SECURITY_RAILWAY_EDGE_CONFIRMED='false';
+for(const k of ['PROJECT','SERVICE','ENVIRONMENT'])process.env['SECURITY_RAILWAY_'+k+'_ID']=process.env['RAILWAY_'+k+'_ID']='synthetic-'+k;
+const password='synthetic-owner-and-staff-password',salt='synthetic-salt',hash=salt+':'+crypto.scryptSync(password,salt,64).toString('hex');
+fs.writeFileSync(process.env.USERS_PATH,JSON.stringify({users:[{username:'gaganlambasanki',roles:['owner'],password:hash},{username:'prashant',roles:['admin','accounting'],password:hash}]}));
+const express=require('express'),OTPAuth=require('otpauth'),authUsers=require('../modules/auth-users'),{gate}=require('../auth');
+const app=express();app.use(express.json());app.use(authUsers.security.middleware);app.use(gate);app.use(authUsers.router);
+let clock=Date.now(),realNow=Date.now;Date.now=()=>clock;
+const tick=()=>{clock+=31000;};
+const otp=key=>new OTPAuth.TOTP({secret:OTPAuth.Secret.fromBase32(key)}).generate({timestamp:clock});
+test('Railway ingress cutover preserves Owner and enforces staff approval',async t=>{
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>{server.close();Date.now=realNow;fs.rmSync(root,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ function client(ip){const jar={};return {ip,jar,async call(url,body,override={}){const r=await fetch(base+url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','User-Agent':'Synthetic Railway Browser','x-real-ip':this.ip,'x-forwarded-for':'203.0.113.9','x-forwarded-proto':'https','x-forwarded-host':'sanki-ops.up.railway.app','x-railway-edge':'test-pop','x-railway-request-id':'synthetic-id',Cookie:Object.entries(jar).map(([k,v])=>k+'='+v).join('; '),...override},body:body?JSON.stringify(body):undefined,redirect:'manual'});for(const h of r.headers.getSetCookie()){const item=h.split(';')[0],i=item.indexOf('=');jar[item.slice(0,i)]=item.slice(i+1);}return {status:r.status,d:await r.json()};}};}
+ const owner=client('8.8.8.8'),staff=client('1.1.1.2');let key;
+ await t.test('Owner enrolment remains possible before network confirmation',async()=>{
+  assert.equal((await owner.call('/api/auth/login',{username:'gaganlambasanki',password})).status,200);
+  assert.equal((await staff.call('/api/auth/login',{username:'prashant',password})).status,200);
+  const setup=(await owner.call('/api/security/enrol/start',{password})).d;key=setup.manualKey;
+  assert.equal((await owner.call('/api/security/enrol/confirm',{code:otp(key),recoveryCode:setup.recovery[0]})).status,200);
+  assert.equal((await owner.call('/api/security/status')).d.proxyConfigured,false);
+  assert.equal((await owner.call('/api/security/activate',{password,code:otp(key)})).status,400);
+ });
+ await t.test('confirmed real-IP source rebinds Owner on activation and invalidates old staff cookies',async()=>{
+  process.env.SECURITY_RAILWAY_EDGE_CONFIRMED='true';
+  assert.equal((await owner.call('/api/security/status')).d.clientIp,'8.8.8.8');
+  tick();assert.equal((await owner.call('/api/security/activate',{password,code:otp(key)})).status,200);
+  const status=(await owner.call('/api/security/status')).d;assert.equal(status.enabled,true);assert.equal(status.ipSource,'railway-http-edge');
+  assert.equal((await staff.call('/api/auth/me')).status,401);
+ });
+ await t.test('employee cannot complete a new login until the Owner approves that actual IP and device',async()=>{
+  assert.equal((await staff.call('/api/auth/login',{username:'prashant',password})).status,202);
+  assert.equal((await staff.call('/api/auth/approval-status')).d.approvalPending,true);
+  const pending=(await owner.call('/api/security/status')).d.requests[0];assert.equal(pending.ip,'1.1.1.2');assert.equal(pending.ipVerified,true);
+  tick();assert.equal((await owner.call('/api/security/requests/'+pending.id+'/decision',{password,code:otp(key),approve:true})).status,200);
+  assert.equal((await staff.call('/api/auth/approval-status')).d.success,true);
+  assert.equal((await staff.call('/api/auth/me')).status,200);
+ });
+ await t.test('a visitor forwarding chain cannot change the chosen address; an actual new IP needs approval',async()=>{
+  assert.equal((await staff.call('/api/auth/me',undefined,{'x-forwarded-for':'8.8.8.8, 127.0.0.1'})).status,200);
+  staff.ip='1.1.1.3';assert.equal((await staff.call('/api/auth/me')).status,401);
+  assert.equal((await staff.call('/api/auth/login',{username:'prashant',password})).status,202);
+ });
+ await t.test('missing ingress evidence cannot issue a staff or Owner session; restoring it retains the Owner cookie',async()=>{
+  assert.equal((await owner.call('/api/auth/me',undefined,{'x-railway-edge':''})).status,401);
+  tick();assert.equal((await owner.call('/api/auth/login',{username:'gaganlambasanki',password,code:otp(key)},{'x-railway-edge':''})).status,503);
+  assert.equal((await owner.call('/api/security/status')).status,200);
+ });
+});

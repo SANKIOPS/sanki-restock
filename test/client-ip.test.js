@@ -1,0 +1,13 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {resolve,normalize,publicIp}=require('../modules/client-ip');
+const env={SECURITY_CLIENT_IP_SOURCE:'railway-http-edge',SECURITY_RAILWAY_EDGE_CONFIRMED:'true',RAILWAY_PROJECT_ID:'p',RAILWAY_SERVICE_ID:'s',RAILWAY_ENVIRONMENT_ID:'e',SECURITY_RAILWAY_PROJECT_ID:'p',SECURITY_RAILWAY_SERVICE_ID:'s',SECURITY_RAILWAY_ENVIRONMENT_ID:'e',PUBLIC_APP_ORIGIN:'https://example.test'};
+function req(extra={}){return {socket:{remoteAddress:'100.64.0.6'},ip:'100.64.0.6',headers:{'x-real-ip':'8.8.8.8','x-forwarded-proto':'https','x-forwarded-host':'example.test','x-railway-edge':'test-pop','x-railway-request-id':'synthetic-request',...extra}};}
+test('Railway mode uses the reviewed edge address instead of a proxy or a visitor forwarding chain',()=>{const r=resolve(req({'x-forwarded-for':'203.0.113.7, 127.0.0.1'}),env);assert.equal(r.ip,'8.8.8.8');assert.equal(r.verified,true);assert.equal(r.source,'railway-http-edge');});
+test('IP source cannot activate before explicit review',()=>{const r=resolve(req(),{...env,SECURITY_RAILWAY_EDGE_CONFIRMED:'false'});assert.equal(r.verified,false);assert.equal(r.ip,'100.64.0.6');assert.equal(r.candidate,'8.8.8.8');});
+test('Railway environment, service and project must match the reviewed deployment',()=>{for(const k of ['RAILWAY_PROJECT_ID','RAILWAY_SERVICE_ID','RAILWAY_ENVIRONMENT_ID'])assert.equal(resolve(req(),{...env,[k]:'other'}).verified,false);});
+test('missing provider fields fail closed',()=>{for(const k of ['x-real-ip','x-forwarded-proto','x-forwarded-host','x-railway-edge','x-railway-request-id'])assert.equal(resolve(req({[k]:''}),env).verified,false,k);});
+test('HTTP or an unrecognised host cannot attest a client IP',()=>{assert.equal(resolve(req({'x-forwarded-proto':'http'}),env).verified,false);assert.equal(resolve(req({'x-forwarded-host':'forged.invalid'}),env).verified,false);});
+test('a list, port, malformed address, private address or documentation address is rejected',()=>{for(const ip of ['8.8.8.8, 1.1.1.1','8.8.8.8:443','garbage','10.0.0.1','100.64.0.10','127.0.0.1','::1','fd00::1','fe80::1','203.0.113.7'])assert.equal(resolve(req({'x-real-ip':ip}),env).verified,false,ip);});
+test('normalises IPv4-mapped and IPv6 address spelling without trusting a zone identifier',()=>{assert.equal(normalize('::ffff:8.8.8.8'),'8.8.8.8');assert.equal(publicIp('2606:4700:4700::1111'),true);assert.equal(normalize('fe80::1%lo0'),null);});
+test('request headers alone cannot select Railway mode or review scope',()=>{assert.equal(resolve(req(),{}).verified,false);assert.equal(resolve(req(),{...env,SECURITY_CLIENT_IP_SOURCE:'unsupported'}).verified,false);});
