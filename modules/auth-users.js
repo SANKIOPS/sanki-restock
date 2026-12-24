@@ -50,7 +50,7 @@ const PRASHANT_PAGES = [
 // inside an allowed module. Add future switches here so the Owner gets one
 // consistent on/off panel instead of username-specific exceptions.
 const USER_PERMISSION_CATALOG = [
-  {id:'businessAccounting', label:'Business accounting — prepare and reconcile', description:'Operate SANKI and SAMAST books within assigned roles. No Personal access or final Owner approvals.'},
+  {id:'businessAccounting', label:'Business accounting — prepare and reconcile', description:'Operate SANKI and VARDHAN books within assigned roles. No Personal access or final Owner approvals.'},
   {id: 'contentPOA', label: 'Content — create & manage Daily POA', description: 'Create and assign daily content plans. Requires Content & Posting access. Default access: Owner and Janvi.'},
   {
     id: 'personalAccounting',
@@ -104,7 +104,7 @@ const ROLES = [
   { id: 'procurement', label: 'Fresh Procurement' },
   { id: 'accounting',  label: 'Accounting' },
   { id: 'model_calendar', label: 'Model Calendar (bookings and packages; no expenses)' },
-  { id: 'samast_accounting', label: 'Samast Accounting' },
+  { id: 'samast_accounting', label: 'VARDHAN Accounting' },
   { id: 'personal_claimant', label: 'Personal Expense Submitter (Owner approval only)' },
   { id: 'claimant',    label: 'Claimant (log expenses only)' },
   { id: 'revenue',     label: 'Revenue / Accounts' },

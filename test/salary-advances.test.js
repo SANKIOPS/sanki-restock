@@ -289,7 +289,7 @@ test('advance UI merges employee history and exposes approval and proof-backed p
 
 test('salary UI and storage keep SANKI and Samast payrolls independent',()=>{
   const html=fs.readFileSync(path.join(__dirname,'..','public','salary.html'),'utf8'),source=fs.readFileSync(path.join(__dirname,'..','modules','salary.js'),'utf8');
-  assert.match(html,/SANKI Salary/);assert.match(html,/Samast Salary/);assert.match(html,/state\.entity/);assert.match(html,/entity='\+encodeURIComponent\(state\.entity\)/);
+  assert.match(html,/SANKI Salary/);assert.match(html,/data-entity="SAMAST">VARDHAN Salary/);assert.match(html,/state\.entity/);assert.match(html,/entity='\+encodeURIComponent\(state\.entity\)/);
   assert.match(source,/salary-samast\.json/);assert.match(source,/AsyncLocalStorage/);assert.match(source,/entity==='SANKI'&&applyJuly2026AttendanceAndPayroll/);
 });
 

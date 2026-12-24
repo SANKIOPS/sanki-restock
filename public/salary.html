@@ -74,7 +74,7 @@
 
     <div class="tabs" id="salaryEntities" style="margin-bottom:12px">
       <button data-entity="SANKI" class="on">SANKI Salary</button>
-      <button data-entity="SAMAST">Samast Salary</button>
+      <button data-entity="SAMAST">VARDHAN Salary</button>
     </div>
 
     <div class="bar">
@@ -102,6 +102,7 @@
   </div>
 
   <script src="/navigation-state.js?v=bb4a39520dbd"></script>
+  <script src="/entity-display-names.js?v=1" data-sanki-entity-names></script>
   <script src="/sidebar.js"></script>
   <script src="/salary-advance-activity.js?v=20261009-1"></script>
   <script>
@@ -126,7 +127,7 @@
       SankiNavigation.set({tab:state.view,entity:state.entity,month:state.ym});
       Array.prototype.forEach.call(el('tabs').querySelectorAll('[data-v]'),function(b){b.classList.toggle('on',b.dataset.v===state.view);});
       Array.prototype.forEach.call(el('salaryEntities').querySelectorAll('[data-entity]'),function(b){b.classList.toggle('on',b.dataset.entity===state.entity);});
-      el('salaryTitle').textContent=(state.entity==='SAMAST'?'Samast':'SANKI')+' Salary & Attendance';
+      el('salaryTitle').textContent=(state.entity==='SAMAST'?'VARDHAN':'SANKI')+' Salary & Attendance';
       el('mlabel').textContent = ymLabel(state.ym);
       if(state.view==='employees'){ loadEmployees(); return; }
       if(state.view==='increments'){ loadIncrements(); return; }
@@ -138,7 +139,7 @@
       });
     }
 
-    Array.prototype.forEach.call(el('salaryEntities').querySelectorAll('[data-entity]'),function(button){button.onclick=function(){state.entity=this.dataset.entity;state.data=null;state.employees=null;state.accounts=[];state.salaryAccounts=[];state.retiredSalaryAccounts=[];Array.prototype.forEach.call(el('salaryEntities').querySelectorAll('[data-entity]'),function(x){x.classList.toggle('on',x===button);});el('salaryTitle').textContent=(state.entity==='SAMAST'?'Samast':'SANKI')+' Salary & Attendance';load();};});
+    Array.prototype.forEach.call(el('salaryEntities').querySelectorAll('[data-entity]'),function(button){button.onclick=function(){state.entity=this.dataset.entity;state.data=null;state.employees=null;state.accounts=[];state.salaryAccounts=[];state.retiredSalaryAccounts=[];Array.prototype.forEach.call(el('salaryEntities').querySelectorAll('[data-entity]'),function(x){x.classList.toggle('on',x===button);});el('salaryTitle').textContent=(state.entity==='SAMAST'?'VARDHAN':'SANKI')+' Salary & Attendance';load();};});
 
     // ── PAYROLL ──
     function renderPayroll(d){

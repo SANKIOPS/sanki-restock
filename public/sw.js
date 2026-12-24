@@ -5,9 +5,10 @@
 //  • static assets     → stale-while-revalidate (instant from cache, refresh in bg)
 // Only same-origin, status-200, credentialed ("basic") responses are cached, so a
 // login redirect or a cross-origin response never poisons the cache.
-const CACHE = 'sanki-os-v4';
+const CACHE = 'sanki-os-v5';
 const SHELL = [
   '/sidebar.js',
+  '/entity-display-names.js?v=1',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png'

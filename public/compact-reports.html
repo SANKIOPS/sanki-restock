@@ -22,7 +22,7 @@
 <form id="filters" class="panel filters">
 <label>Report<select id="entity">
 <option>SANKI</option>
-<option>SAMAST</option>
+<option value="SAMAST">VARDHAN</option>
 <option>PERSONAL</option>
 <option value="SEWAK_PARK_HOTEL">Sewak Park Hotel (0992)</option>
 </select>
@@ -44,7 +44,7 @@
 </p>
 <nav class="report-tabs" role="tablist" aria-label="Report sections">
 <button type="button" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" tabindex="0" data-view="overview">Overview</button>
-<button type="button" role="tab" id="tab-samast" aria-controls="view-samast" aria-selected="false" tabindex="-1" data-view="samast" hidden>Samast Profit</button>
+<button type="button" role="tab" id="tab-samast" aria-controls="view-samast" aria-selected="false" tabindex="-1" data-view="samast" hidden>VARDHAN Profit</button>
 <button type="button" role="tab" id="tab-personal-spending" aria-controls="view-personal-spending" aria-selected="false" tabindex="-1" data-view="personal-spending" hidden>Spending &amp; Budget</button>
 <button type="button" role="tab" id="tab-personal-money" aria-controls="view-personal-money" aria-selected="false" tabindex="-1" data-view="personal-money" hidden>Money Taken from Entities</button>
 <button type="button" role="tab" id="tab-personal-settle" aria-controls="view-personal-settle" aria-selected="false" tabindex="-1" data-view="personal-settle" hidden>Money to Settle</button>
@@ -78,11 +78,11 @@
 </p>
 </section>
 <section id="view-samast" role="tabpanel" aria-labelledby="tab-samast" hidden>
-<div class="section-heading"><div><h2>Samast</h2><p id="samastPeriod" class="muted"></p></div><button id="refreshSamast" type="button">Refresh</button></div>
-<div class="samast-simple-nav" aria-label="Samast sections"><button type="button" data-samast-panel="register" aria-pressed="true">Rental Register</button><button type="button" data-samast-panel="summary" aria-pressed="false">Summary</button><button type="button" data-samast-panel="gst" aria-pressed="false">GST</button><button type="button" data-samast-panel="tds" aria-pressed="false">TDS</button><button type="button" data-samast-panel="differences" aria-pressed="false">Differences</button><button type="button" data-samast-panel="attention" aria-pressed="false">Needs attention</button></div>
+<div class="section-heading"><div><h2>VARDHAN</h2><p id="samastPeriod" class="muted"></p></div><button id="refreshSamast" type="button">Refresh</button></div>
+<div class="samast-simple-nav" aria-label="VARDHAN sections"><button type="button" data-samast-panel="register" aria-pressed="true">Rental Register</button><button type="button" data-samast-panel="summary" aria-pressed="false">Summary</button><button type="button" data-samast-panel="gst" aria-pressed="false">GST</button><button type="button" data-samast-panel="tds" aria-pressed="false">TDS</button><button type="button" data-samast-panel="differences" aria-pressed="false">Differences</button><button type="button" data-samast-panel="attention" aria-pressed="false">Needs attention</button></div>
 <p id="samastLedgerMessage" class="muted" role="status"></p>
 <div id="samast-register"></div>
-<div id="samast-summary" hidden><div id="samastSummary" class="panel"></div><p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p><section id="samastBankMovement" class="panel" aria-label="Samast bank movement"></section></div>
+<div id="samast-summary" hidden><div id="samastSummary" class="panel"></div><p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p><section id="samastBankMovement" class="panel" aria-label="VARDHAN bank movement"></section></div>
 <div id="samast-gst" hidden></div><div id="samast-tds" hidden></div><div id="samast-differences" hidden></div><div id="samast-attention" hidden></div>
 <dialog id="samastLedgerDialog"><div class="detail-heading"><h2 id="samastLedgerTitle">Tenant ledger</h2><button id="samastLedgerClose" type="button">Close</button></div><div id="samastLedgerBody"></div></dialog>
 </section>
@@ -95,7 +95,7 @@
 </section>
 <section id="view-personal-money" role="tabpanel" aria-labelledby="tab-personal-money" hidden>
 <div class="section-heading"><h2>Money taken from entities</h2></div>
-<h3>Entity receipts, movement and personal use</h3><p class="muted section-note">SANKI, SAMAST and Sewak Park are shown separately. Source receipts are actual finalized SAMAST rent and Sewak Park income; they are not automatically personal money. “Moved to Personal” uses finalized or directly recorded transfers. For shared account 7883, “Used personally” is shown only when the separate Personal and SAMAST sub-ledgers reconcile exactly to the physical bank balance. No verbal funding-source choice changes these figures. Anything not proven remains “Needs review.” Click an amount to expand its exact entries and calculation.</p>
+<h3>Entity receipts, movement and personal use</h3><p class="muted section-note">SANKI, VARDHAN and Sewak Park are shown separately. Source receipts are actual finalized VARDHAN rent and Sewak Park income; they are not automatically personal money. “Moved to Personal” uses finalized or directly recorded transfers. For shared account 7883, “Used personally” is shown only when the separate Personal and VARDHAN sub-ledgers reconcile exactly to the physical bank balance. No verbal funding-source choice changes these figures. Anything not proven remains “Needs review.” Click an amount to expand its exact entries and calculation.</p>
 <div id="personalMoneyTaken" class="panel scroll"></div>
 </section>
 <section id="view-personal-settle" role="tabpanel" aria-labelledby="tab-personal-settle" hidden>
@@ -235,6 +235,7 @@
 <script src="/samast-bank-movement.js?v=20261221-needs-attention-v4"></script>
 <script src="/compact-reports.js?v=20261221-reviewed-payments-v1">
 </script>
+<script src="/entity-display-names.js?v=1" data-sanki-entity-names></script>
 <script src="/sidebar.js">
 </script>
 </body>

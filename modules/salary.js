@@ -24,7 +24,8 @@ const SAL_PATH = path.join(DATA_DIR, 'salary.json');
 const SAMAST_SAL_PATH = path.join(DATA_DIR, 'salary-samast.json');
 const EXP_PATH = path.join(DATA_DIR, 'expenses.json');
 const salaryContext = new AsyncLocalStorage();
-function salaryEntity(value){return String(value||'SANKI').toUpperCase()==='SAMAST'?'SAMAST':'SANKI';}
+const { entityCode } = require('../public/entity-display-names');
+function salaryEntity(value){return entityCode(value)==='SAMAST'?'SAMAST':'SANKI';}
 function activeSalaryEntity(){const context=salaryContext.getStore();return salaryEntity(context&&context.entity);}
 function activeSalaryPath(){return activeSalaryEntity()==='SAMAST'?SAMAST_SAL_PATH:SAL_PATH;}
 

@@ -741,6 +741,7 @@
   </div></dialog>
 
   <script src="/navigation-state.js?v=bb4a39520dbd"></script>
+  <script src="/entity-display-names.js?v=1" data-sanki-entity-names></script>
   <script src="/sidebar.js"></script>
 <script src="/expense-refunds.js?v=061394c40440"></script>
   <script src="/expense-payment-credits.js?v=c6f1629604f4"></script>
@@ -2400,7 +2401,7 @@
         el('vendorManageDlg').close();vendorManageState=null;setMsg('Vendor renamed. '+renamed.updatedExpenses+' linked expense(s) updated.',true);loadConfig().then(loadVendors);return;
       }
       var reason=el('vendorDeleteReason').value.trim();if(!reason){el('vendorManageMsg').className='msg err';el('vendorManageMsg').textContent='Enter the deletion reason.';return;}
-      var targets=state.mode==='delete'?[{nature:state.nature,name:state.name}]:el('vendorDeleteList').value.split(/\r?\n/).map(function(line){var parts=line.split('|');return {nature:String(parts.shift()||'').trim().toUpperCase(),name:parts.join('|').trim()};}).filter(function(x){return x.nature&&x.name;});
+      var targets=state.mode==='delete'?[{nature:state.nature,name:state.name}]:el('vendorDeleteList').value.split(/\r?\n/).map(function(line){var parts=line.split('|');return {nature:SankiEntityNames.entityCode(parts.shift()),name:parts.join('|').trim()};}).filter(function(x){return x.nature&&x.name;});
       var seen={},clean=[];targets.forEach(function(x){var key=x.nature+'|'+x.name.toLowerCase();if(!seen[key]){seen[key]=true;clean.push(x);}});targets=clean;
       if(!targets.length){el('vendorManageMsg').className='msg err';el('vendorManageMsg').textContent='List at least one ledger as ENTITY | Vendor name.';return;}
       btn.disabled=true;var deleted=[],skipped=[],allowed={};(cfg.approvalNatures||cfg.natures||[]).forEach(function(n){allowed[String(n).toUpperCase()]=true;});

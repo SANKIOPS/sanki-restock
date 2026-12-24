@@ -14,6 +14,13 @@
 (function () {
   if (document.getElementById('sanki-shared-sidebar')) return;
 
+  if (!window.SankiEntityNames && !document.querySelector('script[data-sanki-entity-names]')) {
+    var entityNamesScript = document.createElement('script');
+    entityNamesScript.src = '/entity-display-names.js?v=1';
+    entityNamesScript.dataset.sankiEntityNames = '1';
+    document.head.appendChild(entityNamesScript);
+  }
+
   // Every standalone reporting page receives the same inclusive Till Date
   // control, including reports whose filters are rendered after navigation.
   if(!document.querySelector('script[data-sanki-till-date]')){
