@@ -2,8 +2,8 @@
 const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let ctx,data,start='',days=7,filter='',search='',mode='posts',request=0,expanded='',saving=false;
 const labels={design:'To design',awaiting:'Awaiting approval',approved:'Approved',posted:'Posted'};
-async function api(path='',method='GET',body){const r=await fetch(window.ContentWorkflow.contentApiPath('/static-posts'+path,method),{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||'Unable to save posts.');return d;}
-async function calendarApi(path,method,body){const r=await fetch(window.ContentWorkflow.contentApiPath('/static-post-calendar'+path,method),{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||'Unable to save calendar.');return d;}
+async function api(path='',method='GET',body){const r=await window.ContentSession.fetch(window.ContentWorkflow.contentApiPath('/static-posts'+path,method),{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||'Unable to save posts.');return d;}
+async function calendarApi(path,method,body){const r=await window.ContentSession.fetch(window.ContentWorkflow.contentApiPath('/static-post-calendar'+path,method),{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||'Unable to save calendar.');return d;}
 const short=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
 const options=(list,value,blank='')=>(blank?'<option value="">'+e(blank)+'</option>':'')+list.map(v=>'<option value="'+e(v)+'"'+(v===value?' selected':'')+'>'+e(v)+'</option>').join('');
 const types=()=>[...new Set([...(ctx.state.contentTypes||[]),...(data.posts||[]).map(p=>p.category)])];
