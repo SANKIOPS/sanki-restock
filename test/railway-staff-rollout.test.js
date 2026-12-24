@@ -8,6 +8,9 @@ const password='synthetic-owner-and-staff-password',salt='synthetic-salt',hash=s
 fs.writeFileSync(process.env.USERS_PATH,JSON.stringify({users:[{username:'gaganlambasanki',roles:['owner'],password:hash},{username:'prashant',roles:['admin','accounting'],password:hash}]}));
 const express=require('express'),OTPAuth=require('otpauth'),authUsers=require('../modules/auth-users'),{gate}=require('../auth');
 const app=express();app.use(express.json());app.use(authUsers.security.middleware);app.use(gate);app.use(authUsers.router);
+app.post('/api/expenses/:id/approve',(req,res)=>res.json({success:true,delegatedTo:req.user.username}));
+app.post('/api/expenses/bank-statements/test/finalize',(req,res)=>res.json({success:true}));
+app.post('/api/salary/test/approve',(req,res)=>res.json({success:true}));
 let clock=Date.now(),realNow=Date.now;Date.now=()=>clock;
 const tick=()=>{clock+=31000;};
 const otp=key=>new OTPAuth.TOTP({secret:OTPAuth.Secret.fromBase32(key)}).generate({timestamp:clock});
@@ -38,6 +41,17 @@ test('Railway ingress cutover preserves Owner and enforces staff approval',async
   tick();assert.equal((await owner.call('/api/security/requests/'+pending.id+'/decision',{password,code:otp(key),approve:true})).status,200);
   assert.equal((await staff.call('/api/auth/approval-status')).d.success,true);
   assert.equal((await staff.call('/api/auth/me')).status,200);
+ });
+ await t.test('Prashant may approve individual expenses without receiving other final approvals',async()=>{
+  const approval=await staff.call('/api/expenses/EX-02104/approve',{expectedStatus:'pending'});
+  assert.equal(approval.status,200);assert.equal(approval.d.delegatedTo,'prashant');
+  for(const url of ['/api/expenses/bank-statements/test/finalize','/api/salary/test/approve','/api/expenses/gokwik-reports/approve','/api/expenses/EX-02104/reject'])assert.equal((await staff.call(url,{})).status,403,url);
+  const store=JSON.parse(fs.readFileSync(process.env.USERS_PATH,'utf8'));
+  store.users.find(u=>u.username==='prashant').permissions.businessAccounting=false;
+  fs.writeFileSync(process.env.USERS_PATH,JSON.stringify(store));
+  assert.equal((await staff.call('/api/expenses/EX-02104/approve',{})).status,403);
+  store.users.find(u=>u.username==='prashant').permissions.businessAccounting=true;
+  fs.writeFileSync(process.env.USERS_PATH,JSON.stringify(store));
  });
  await t.test('a visitor forwarding chain cannot change the chosen address; an actual new IP needs approval',async()=>{
   assert.equal((await staff.call('/api/auth/me',undefined,{'x-forwarded-for':'8.8.8.8, 127.0.0.1'})).status,200);

@@ -262,7 +262,10 @@ function gate(req, res, next) {
     return user.username===(process.env.OWNER_USER||'gaganlambasanki') && rolesOf(user).includes('owner') ? next() : res.status(403).json({success:false,error:'Owner only.'});
   }
   if(security.enabled() && !rolesOf(user).includes('owner') && /(?:^|\/)(?:export|download)(?:[/.\-]|$)/i.test(p)) return res.status(403).json({success:false,error:'Owner approval is required for exports.'});
-  if(security.enabled() && !rolesOf(user).includes('owner') && /^\/api\/(expenses|salary|incentives|pl)\//.test(p) && /\/(approve|reject|decision|finalize)(?:[/-]|$)/.test(p) && !['GET','HEAD'].includes(req.method)) return res.status(403).json({success:false,error:'Final accounting approval is reserved for the Owner.'});
+  // Owner-authorized delegation for Prashant's individual business expenses.
+  // The expense handler still enforces entity, evidence and reconciliation locks.
+  const delegatedExpenseApproval = isPrashant(user) && user.permissions?.businessAccounting === true && req.method === 'POST' && /^\/api\/expenses\/EX-\d+\/approve$/.test(p);
+  if(security.enabled() && !rolesOf(user).includes('owner') && !delegatedExpenseApproval && /^\/api\/(expenses|salary|incentives|pl)\//.test(p) && /\/(approve|reject|decision|finalize)(?:[/-]|$)/.test(p) && !['GET','HEAD'].includes(req.method)) return res.status(403).json({success:false,error:'Final accounting approval is reserved for the Owner.'});
 
   if (p === '/daily-sop.html' && !isPrashant(user) && !rolesOf(user).includes('owner')) return res.redirect(302, landingForUser(user));
 
