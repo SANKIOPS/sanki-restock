@@ -19,6 +19,59 @@ test('incoming transfer selection metadata is revalidated independently of regis
 test('new reference-verified financial sources block an already staged own-transfer rather than being ignored',async()=>{const d=seed();assert.equal((await dispatch('/api/expenses/bank-statements/resolve',body(d))).status,200);const store=read();store.expenses['EX-NEW-SOURCE']={id:'EX-NEW-SOURCE',nature:'PERSONAL',date,amount:1000,status:'paid',paidAmount:1000,approvedAt:date,vendor:'Synthetic existing source',particulars:'Separate logged bill',ledger:'Shopping',payments:[{id:'PAY-001',date,amount:1000,account,bankReference:d.transactions[0].reference}],reimbursementPayments:[]};fs.writeFileSync(file,JSON.stringify(store));const before=fs.readFileSync(file,'utf8'),finalized=await dispatch('/api/expenses/bank-statements/finalize',{draftId:d.id});assert.equal(finalized.status,409);assert.equal(fs.readFileSync(file,'utf8'),before);assert.equal(read().transfers.length,0);});
 test('finalization submission rechecks current personal-account permission rather than trusting a retained own-mode flag',async()=>{const d=seed(),actor={role:'admin',username:'prashant',permissions:{personalAccounting:true}};assert.equal((await dispatch('/api/expenses/bank-statements/resolve',body(d),actor)).status,200);const before=fs.readFileSync(file,'utf8'),submitted=await dispatch('/api/expenses/bank-statements/finalize',{draftId:d.id},{role:'admin',username:'prashant'});assert.equal(submitted.status,409);assert.match(submitted.body.error,/current account permissions/i);assert.equal(fs.readFileSync(file,'utf8'),before);assert.deepEqual(read().bankReconciliationApprovals,{});});
 
+test('active registered cash ledgers work in manual transfers with an exact delegated withdrawal', async () => {
+  seed();
+  const store = read();
+  const fromAccount = 'Cash New', toAccount = 'Gagan Sir Personal Cash New';
+  store.accountLedgers = {
+    'ACL-0001': { id: 'ACL-0001', name: fromAccount, nature: 'SANKI', type: 'cash', active: true, teamAccess: true },
+    'ACL-0002': { id: 'ACL-0002', name: toAccount, nature: 'PERSONAL', type: 'cash', active: true, teamAccess: true }
+  };
+  fs.writeFileSync(file, JSON.stringify(store));
+  const prashant = { role: 'accounting', username: 'prashant', permissions: { businessAccounting: true } };
+  const config = actor => dispatch('/api/expenses/config', {}, { ...actor, method: 'GET' });
+  const transfer = { fromAccount, toAccount, fromNature: 'SANKI', toNature: 'PERSONAL',
+    classification: 'owner_withdrawal', amount: 100, date, note: 'Synthetic cash handover', proof: '/synthetic-proof.jpg' };
+  const save = (values, actor) => dispatch('/api/expenses/transfers', { ...transfer, ...values }, actor);
+
+  const owner = (await config()).body;
+  for (const name of [fromAccount, toAccount]) assert.ok(owner.manualOwnTransferAccounts.some(item => item.account === name));
+  const staff = (await config(prashant)).body;
+  assert.ok(staff.manualOwnTransferAccounts.some(item => item.account === fromAccount));
+  assert.ok(!staff.manualOwnTransferAccounts.some(item => item.account === toAccount));
+  assert.equal(staff.delegatedCashWithdrawalRoute.toAccount, toAccount);
+  assert.deepEqual(staff.ledgerAccountsByNature.PERSONAL, []);
+  assert.equal((await dispatch('/api/expenses/account-ledger', {}, {
+    ...prashant, method: 'GET', query: { nature: 'PERSONAL', account: toAccount }
+  })).status, 403);
+  assert.equal((await save({ ownAccountTransfer: true }, { ...prashant, permissions: {} })).status, 403);
+  assert.equal((await save({ ownAccountTransfer: true }, { ...prashant, username: 'different-approver' })).status, 403);
+  for (const patch of [{ fromAccount: 'Counter Cash' }, { toAccount: 'Gagan Personal Cash' },
+    { fromAccount: toAccount, toAccount: fromAccount, fromNature: 'PERSONAL', toNature: 'SANKI' }]) {
+    assert.equal((await save({ ...patch, ownAccountTransfer: true }, prashant)).status, 403);
+  }
+  assert.equal((await save({ note: '' }, prashant)).status, 400);
+  assert.equal((await save({ proof: '' }, prashant)).status, 400);
+  const posted = await save({ ownAccountTransfer: true }, prashant);
+  assert.equal(posted.status, 200, JSON.stringify(posted.body));
+  assert.equal(posted.body.transfer.classification, 'owner_withdrawal');
+  assert.equal(posted.body.transfer.toNature, 'PERSONAL');
+  assert.equal((await save({}, prashant)).status, 200);
+  assert.equal((await save({ ownAccountTransfer: true }, {})).status, 200);
+  const latest = read();
+  assert.equal(latest.transfers.length, 3);
+  assert.deepEqual(latest.expenses, {});
+  latest.accountLedgers['ACL-0002'].teamAccess = false;
+  fs.writeFileSync(file, JSON.stringify(latest));
+  assert.equal((await config(prashant)).body.delegatedCashWithdrawalRoute, null);
+  assert.equal((await save({}, prashant)).status, 403);
+  latest.accountLedgers['ACL-0002'].active = false;
+  fs.writeFileSync(file, JSON.stringify(latest));
+  assert.ok(!(await config()).body.manualOwnTransferAccounts.some(item => item.account === toAccount));
+  assert.equal((await save({ ownAccountTransfer: true }, {})).status, 403);
+  assert.equal(read().transfers.length, 3);
+});
+
 for(const reportingEntity of [false,true]) test('a shared-bank receipt and staged own transfer complete Owner approval and history: reporting entity '+reportingEntity, async()=>{
   const d=seed(),s=read(),draft=s.bankReconciliationDrafts[d.id];
   draft.transactions.push({date,credit:2000,debit:0,balance:11000,reference:'990001234567',description:'External refund received'});

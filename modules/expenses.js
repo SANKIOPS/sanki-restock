@@ -2613,29 +2613,60 @@ function claimantTransferEvidenceError(s,draft,req){
   }
   return '';
 }
-function knownOwnTransferAccount(nature,account){
+function knownOwnTransferAccount(nature,account,store){
   const name=canonicalAccountName(account),n=String(nature||'').trim().toUpperCase();
   if(OWNER_PERSONAL_TRANSFER_ACCOUNTS.includes(name))return n==='PERSONAL'?name:'';
-  return NATURES.includes(n)&&companyAccountsForNature(n).includes(name)?name:'';
+  if (!NATURES.includes(n)) return '';
+  if (companyAccountsForNature(n).includes(name)) return name;
+  const ledger = store && accountLedgerRecord(store, name, n);
+  return ledger?.managed && ledger.active && ['bank', 'cash'].includes(ledger.type) ? ledger.name : '';
 }
-function ownTransferAccountsForReq(req){
+function ownTransferAccountsForReq(req,store){
   if(!isOwner(req)&&!(isAdmin(req)&&isPrashant(req))&&!canManagePersonalAccounting(req))return[];
-  return NATURES.flatMap(nature=>companyAccountsForNature(nature).filter(account=>knownOwnTransferAccount(nature,account)&&approvalNatures(req).includes(nature)&&(nature!=='PERSONAL'||canManagePersonalAccounting(req))&&accountVisibleToReq(req,account)).map(account=>({nature,account,label:(nature==='PERSONAL'?'Gagan Sir Personal':nature)+' · '+account}))).concat(canSelectOwnerPersonalTransferAccounts(req)?OWNER_PERSONAL_TRANSFER_ACCOUNTS.filter(account=>!canManagePersonalAccounting(req)||!accountVisibleToReq(req,account)).map(account=>({nature:'PERSONAL',account,label:'Gagan Sir Personal · '+account})):[]);
+  const available = approvalNatures(req).flatMap(nature =>
+    companyAccountsForNature(nature, store)
+      .filter(account => knownOwnTransferAccount(nature, account, store) &&
+        (store ? accountLedgerVisibleToReq(req, store, account, nature) : accountVisibleToReq(req, account)))
+      .map(account => ({ nature, account, label: (nature === 'PERSONAL' ? 'Gagan Sir Personal' : nature) + ' · ' + account }))
+  );
+  if (!canSelectOwnerPersonalTransferAccounts(req)) return available;
+  return available.concat(OWNER_PERSONAL_TRANSFER_ACCOUNTS
+    .filter(account => !canManagePersonalAccounting(req) || !accountVisibleToReq(req, account))
+    .map(account => ({ nature: 'PERSONAL', account, label: 'Gagan Sir Personal · ' + account })));
+}
+function delegatedCashWithdrawalRoute(req, store) {
+  if (!isPrashant(req) || req.user?.permissions?.businessAccounting !== true ||
+      !approvalNatures(req).includes('SANKI')) return null;
+  const route = {
+    fromNature: 'SANKI', fromAccount: 'Cash New',
+    toNature: 'PERSONAL', toAccount: 'Gagan Sir Personal Cash New',
+    classification: 'owner_withdrawal'
+  };
+  const isSharedCashLedger = (nature, account) => {
+    const ledger = accountLedgerRecord(store, account, nature);
+    return ledger?.managed && ledger.name === account && ledger.active && ledger.teamAccess && ledger.type === 'cash';
+  };
+  return isSharedCashLedger(route.fromNature, route.fromAccount) &&
+    isSharedCashLedger(route.toNature, route.toAccount) ? route : null;
+}
+function isDelegatedCashWithdrawal(route, selection) {
+  return !!route && Object.keys(route).every(key => route[key] === selection[key]);
 }
 function ownAccountTransferClassification(fromNature,toNature){return fromNature===toNature?'internal_transfer':fromNature==='PERSONAL'?'owner_contribution':toNature==='PERSONAL'?'owner_withdrawal':'inter_entity_loan';}
 function ownBankOwnership(draft,row,nature){
   const tag=row&&row.entityTag;if(!isSharedBankReconciliationAccount(draft.account)||nature!=='SAMAST'||!tag||tag.nature!==nature||tag.sourceConflict||!['manual','linked_ledger','finalized_bank_record'].includes(tag.source))return null;
   return{nature,account:draft.account,fingerprint:crypto.createHash('sha256').update(JSON.stringify(tag)).digest('hex')};
 }
-function validOwnAccountSelection(selection){
-  const valid=(nature,account)=>knownOwnTransferAccount(nature,account)===account||selection.bankOwnership&&selection.bankOwnership.nature===nature&&selection.bankOwnership.account===account&&nature==='SAMAST'&&isSharedBankReconciliationAccount(account)&&/^[a-f0-9]{64}$/.test(String(selection.bankOwnership.fingerprint||''));
+function validOwnAccountSelection(selection,store){
+  const valid=(nature,account)=>knownOwnTransferAccount(nature,account,store)===account||selection.bankOwnership&&selection.bankOwnership.nature===nature&&selection.bankOwnership.account===account&&nature==='SAMAST'&&isSharedBankReconciliationAccount(account)&&/^[a-f0-9]{64}$/.test(String(selection.bankOwnership.fingerprint||''));
   return !!selection&&selection.version===OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION&&valid(selection.fromNature,selection.fromAccount)&&valid(selection.toNature,selection.toAccount)&&selection.fromAccount!==selection.toAccount&&selection.classification===ownAccountTransferClassification(selection.fromNature,selection.toNature);
 }
-function prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,bankOwnership){
+function prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,bankOwnership,store){
   const selection={version:OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION,fromNature,toNature,fromAccount,toAccount,classification:ownAccountTransferClassification(fromNature,toNature),...(bankOwnership?{bankOwnership}:{})};
-  if(!validOwnAccountSelection(selection))return null;
-  const choices=ownTransferAccountsForReq(req).concat(bankOwnership&&canManagePersonalAccounting(req)&&approvalNatures(req).includes(bankOwnership.nature)&&accountVisibleToReq(req,bankOwnership.account)?[bankOwnership]:[]);if(![ [fromNature,fromAccount],[toNature,toAccount] ].every(([nature,account])=>choices.some(choice=>choice.nature===nature&&choice.account===account)))return null;
-  const managed=canManagePersonalAccounting(req)&&approvalNatures(req).includes(fromNature)&&approvalNatures(req).includes(toNature)&&accountVisibleToReq(req,fromAccount)&&accountVisibleToReq(req,toAccount),special=canRecordOwnerPersonalTransfer(req,fromNature,toNature,fromAccount,toAccount,selection.classification),business=isPrashant(req)&&isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,selection.classification);
+  if(!validOwnAccountSelection(selection,store))return null;
+  if (store && isDelegatedCashWithdrawal(delegatedCashWithdrawalRoute(req, store), selection)) return selection;
+  const choices=ownTransferAccountsForReq(req,store).concat(bankOwnership&&canManagePersonalAccounting(req)&&approvalNatures(req).includes(bankOwnership.nature)&&accountVisibleToReq(req,bankOwnership.account)?[bankOwnership]:[]);if(![ [fromNature,fromAccount],[toNature,toAccount] ].every(([nature,account])=>choices.some(choice=>choice.nature===nature&&choice.account===account)))return null;
+  const managed=canManagePersonalAccounting(req)&&approvalNatures(req).includes(fromNature)&&approvalNatures(req).includes(toNature)&&accountVisibleToReq(req,fromAccount)&&accountVisibleToReq(req,toAccount),special=canRecordOwnerPersonalTransfer(req,fromNature,toNature,fromAccount,toAccount,selection.classification),business=isPrashant(req)&&isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,selection.classification,store);
   return managed||special||business?selection:null;
 }
 function ownTransferInference(draft,row,otherNature,otherAccount){
@@ -2721,9 +2752,16 @@ function ownerPersonalTransferApprovalFingerprint(draft){
 }
 const PRASHANT_RECONCILIATION_TRANSFER_ACCOUNTS=new Set(['Axis Bank 3448','Tiana 0425','Prashant Axis 3645','IndusInd Bank 8181']);
 const ADMIN_OWNER_CONTRIBUTION_SOURCE={nature:'PERSONAL',account:'ICICI Bank 0993',toNature:'SANKI',toAccount:'Axis Bank 3448',classification:'owner_contribution',label:"Sir's personal bank account · ICICI Bank 0993",verifiedBankReferences:['IN12628960317832']};
-function isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification){
+function isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification,store){
   if(fromNature!=='SANKI'||toNature!=='SANKI'||classification!=='internal_transfer')return false;
-  const available=new Set(transferAccountsForNature('SANKI').filter(account=>!OWNER_ONLY_ACCOUNTS.includes(account)||PRASHANT_VISIBLE_OWNER_ACCOUNTS.includes(account)));
+  const available = new Set(transferAccountsForNature('SANKI')
+    .filter(account => !OWNER_ONLY_ACCOUNTS.includes(account) || PRASHANT_VISIBLE_OWNER_ACCOUNTS.includes(account)));
+  if (store) {
+    for (const ledger of accountLedgerRecords(store)) {
+      if (ledger.managed && ledger.nature === 'SANKI' && ledger.active && ledger.teamAccess &&
+          ['bank', 'cash'].includes(ledger.type)) available.add(ledger.name);
+    }
+  }
   return fromAccount!==toAccount&&available.has(fromAccount)&&available.has(toAccount)&&
     (PRASHANT_RECONCILIATION_TRANSFER_ACCOUNTS.has(fromAccount)||PRASHANT_RECONCILIATION_TRANSFER_ACCOUNTS.has(toAccount));
 }
@@ -3177,6 +3215,8 @@ router.get('/api/expenses/config', (req, res) => {
         : (approvalNatures(req).includes(n)?transferAccountsForNature(n,s).filter(name=>accountLedgerVisibleToReq(req,s,name,n)):[])])),
     ownerPersonalTransferAccounts: canSelectOwnerPersonalTransferAccounts(req)?OWNER_PERSONAL_TRANSFER_ACCOUNTS.map(account=>({nature:'PERSONAL',account,label:'Gagan Sir Personal · '+account})):[],
     ownTransferAccounts: ownTransferAccountsForReq(req),
+    manualOwnTransferAccounts: ownTransferAccountsForReq(req, s),
+    delegatedCashWithdrawalRoute: delegatedCashWithdrawalRoute(req, s),
     claimantTransferRoutes: claimantTransferRoutesForReq(req),
     payingAccountsByNature: Object.fromEntries(NATURES.map(n => [n, payingAccountsForReq(req,n,s)])),
     vendorPaymentAccountsByNature: Object.fromEntries(NATURES.map(n => [n, vendorPaymentAccountsForReq(req,n,s)])),
@@ -5477,7 +5517,7 @@ router.post('/api/expenses/transfers', (req, res) => {
   const s = loadStore(); const b = req.body || {};
   const fromNature = normalizedNature(b.fromNature || b.nature), toNature = normalizedNature(b.toNature || b.nature);
   const fromAccount = allowedTransferAccount(fromNature, b.fromAccount, s), toAccount = allowedTransferAccount(toNature, b.toAccount, s);
-  const ownAccountSelection=b.ownAccountTransfer===true?prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount):null;
+  const ownAccountSelection=b.ownAccountTransfer===true?prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,undefined,s):null;
   const claimantTransferSelection=b.claimantTransfer===true?prepareClaimantTransferSelection(req,fromNature,toNature,fromAccount,toAccount):null;
   if(b.claimantTransfer===true&&(!claimantTransferSelection||b.ownAccountTransfer===true))return res.status(403).json({success:false,error:'Choose an authorized 7883 and Arshpreet 1919 claimant-ledger route.'});
   if(b.ownAccountTransfer===true&&!ownAccountSelection)return res.status(403).json({success:false,error:'Choose two different authorized own accounts from the account list.'});
@@ -5488,11 +5528,12 @@ router.post('/api/expenses/transfers', (req, res) => {
   const toNamita=toNature==='PERSONAL'&&(toAccount==='Namita 5464'||toAccount==='Namita Cash');
   if(isOwner(req)&&toNamita)classification=fromNature==='PERSONAL'?'internal_transfer':'owner_withdrawal';
   const ownerPersonalAllowed=canRecordOwnerPersonalTransfer(req,fromNature,toNature,fromAccount,toAccount,classification);
+  const cashWithdrawalAllowed=isDelegatedCashWithdrawal(delegatedCashWithdrawalRoute(req,s),{fromNature,toNature,fromAccount,toAccount,classification});
   const universalTransferAllowed=canManagePersonalAccounting(req)&&approvalNatures(req).includes(fromNature)&&approvalNatures(req).includes(toNature);
-  if ((!approvalNatures(req).includes(fromNature) || !approvalNatures(req).includes(toNature))&&!ownerPersonalAllowed&&!claimantTransferSelection) return res.status(403).json({ success: false, error: 'You cannot transfer funds for one of these accounting entities.' });
-  if((!accountVisibleToReq(req,fromAccount)||!accountVisibleToReq(req,toAccount))&&!ownerPersonalAllowed)return res.status(403).json({success:false,error:'One of these accounts is restricted to the Owner.'});
-  const prashantAllowed=isPrashant(req)&&isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification);
-  if(!isOwner(req)&&!prashantAllowed&&!ownerPersonalAllowed&&!universalTransferAllowed&&!claimantTransferSelection)return res.status(403).json({success:false,error:'You cannot record this transfer route.'});
+  if ((!approvalNatures(req).includes(fromNature) || !approvalNatures(req).includes(toNature))&&!ownerPersonalAllowed&&!cashWithdrawalAllowed&&!claimantTransferSelection) return res.status(403).json({ success: false, error: 'You cannot transfer funds for one of these accounting entities.' });
+  if((!accountLedgerVisibleToReq(req,s,fromAccount,fromNature)||!accountLedgerVisibleToReq(req,s,toAccount,toNature))&&!ownerPersonalAllowed)return res.status(403).json({success:false,error:'One of these accounts is restricted to the Owner.'});
+  const prashantAllowed=isPrashant(req)&&isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification,s);
+  if(!isOwner(req)&&!prashantAllowed&&!ownerPersonalAllowed&&!cashWithdrawalAllowed&&!universalTransferAllowed&&!claimantTransferSelection)return res.status(403).json({success:false,error:'You cannot record this transfer route.'});
   if (!fromAccount || !toAccount) return res.status(400).json({ success: false, error: 'Select both accounts.' });
   if (fromNature===toNature && fromAccount.toLowerCase() === toAccount.toLowerCase()) return res.status(400).json({ success: false, error: 'Source and destination accounts must be different.' });
   if (fromNature!==toNature && !['owner_withdrawal','owner_contribution','inter_entity_loan','reimbursement'].includes(classification)) return res.status(400).json({ success:false,error:'Choose why money is moving between these entities.' });

@@ -331,6 +331,38 @@ test('advanced legacy form cannot bypass the canonical own-account selectors by 
   assert.equal(ui.uploads.length, 0); assert.equal(ui.calls.length, 0);
 });
 
+test('normal and advanced forms submit the same authorized cash withdrawal', async () => {
+  const source = 'Cash New', recipient = 'Gagan Sir Personal Cash New';
+  for (const advanced of [false, true]) {
+    const ui = harness();
+    const cfg = ui.ctx.cfg;
+    cfg.manualOwnTransferAccounts = cfg.ownTransferAccounts.concat({ nature: 'SANKI', account: source });
+    cfg.delegatedCashWithdrawalRoute = { fromNature: 'SANKI', fromAccount: source,
+      toNature: 'PERSONAL', toAccount: recipient, classification: 'owner_withdrawal' };
+    assert.match(ui.ctx.ownTransferOptions(), /Cash New/);
+    assert.doesNotMatch(ui.ctx.ownTransferOptions(), /Gagan Sir Personal Cash New/);
+    assert.match(ui.ctx.ownTransferOptions(source, '', 'SANKI', true), /Gagan Sir Personal Cash New/);
+    assert.doesNotMatch(ui.ctx.ownTransferOptions('Counter Cash', '', 'SANKI', true), /Gagan Sir Personal Cash New/);
+    assert.ok(ui.ctx.otherTransferAccountsForNature('PERSONAL', true).includes(recipient));
+    assert.ok(!ui.ctx.otherTransferAccountsForNature('PERSONAL').includes(recipient));
+    ui.run(section('    function recordTransfer(', '    function ledgerDisplayParts('));
+    const prefix = advanced ? 'tr_other_' : 'tr_';
+    for (const [key, value] of Object.entries({
+      from_nature: 'SANKI', to_nature: 'PERSONAL', from: advanced ? source : 'SANKI|' + source,
+      to: advanced ? recipient : 'PERSONAL|' + recipient, class: 'owner_withdrawal',
+      route: 'direct', amount: 100, note: 'Verified cash handover', date: '2026-12-24'
+    })) ui.ctx.el(prefix + key).value = value;
+    ui.ctx.el(prefix + 'proof').files = [{}];
+    ui.ctx.recordTransfer(advanced);
+    await flush();
+    assert.equal(ui.calls.length, 1);
+    assert.equal(ui.calls[0].body.ownAccountTransfer, true);
+    assert.equal(ui.calls[0].body.fromAccount, source);
+    assert.equal(ui.calls[0].body.toAccount, recipient);
+    assert.equal(ui.calls[0].body.classification, 'owner_withdrawal');
+  }
+});
+
 test('reconciliation counterpart groups preserve approved claimant/clearing routes, with own mode only for registered own accounts', async () => {
   const ui = harness(); ui.ctx.bankReconView.account = 'Axis Bank 3448'; ui.ctx.bankReconView.rows[0].transferAccountNature = 'SANKI';
   ui.ctx.cfg.transferAccountsByNature = { SANKI: ['Axis Bank 3448', 'Counter Cash', 'Arshpreet 1919', 'Paytm Settlement Clearing'] };
