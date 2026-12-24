@@ -90,3 +90,21 @@ Owner enrolment, backup verification, sole-Owner enforcement, partial rollout, e
 IP changes, API-key bypass prevention, password reset revocation, one-use recovery and secret-free history.
 Run existing permission and reconciliation regression tests as well. Do not use real employee passwords,
 Owner secrets or production accounting data in tests.
+
+## Focused sign-in review
+
+Security history defaults to Sign-ins & security. Choose an employee and an India-time date to see
+recorded sign-ins without image thumbnails. Files loaded retains individual proof requests; Background
+checks contains automatic SOP reminder polling. Data-change requests remain separate, including rejected
+requests. Request counts are not counts of individual human actions.
+
+The login summary scans the retained audit file for the selected date and reports its coverage. If no
+login was recorded, it must not conclude that an older session was definitely used. Older events have
+no authentication-source metadata; their session start may be unknowable. New events distinguish recorded
+sessions, legacy signed sessions, shared Basic credentials and service API keys. Legacy start times
+estimated from signed expiry are explicitly labelled as estimates. Safe hashed references correlate
+sessions without logging cookies or bearer credentials. New accounting requests carry audit IDs and
+record references for drill-down, while the accounting audit remains the source of before/after details.
+
+Changing the verified client-IP source during rollout must not lock out the Owner: activation reissues
+the already-verified Owner session using the current validated context before returning its response.

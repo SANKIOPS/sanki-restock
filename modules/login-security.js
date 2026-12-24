@@ -8,6 +8,7 @@ const net = require('net');
 const OTPAuth = require('otpauth');
 const QRCode = require('qrcode');
 const geoip = require('geoip-country');
+const history = require('./security-history');
 const DEVICE = 'sanki_device', PENDING = 'sanki_login_request';
 const TTL = 12 * 3600000, REQUEST_TTL = 15 * 60000;
 const random = () => crypto.randomBytes(32).toString('base64url');
@@ -55,8 +56,8 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   }
   function event(req, action, username, detail={}) {
     const c = context(req);
-    const row = {at:new Date().toISOString(), action, username:String(username || '').slice(0,80), ip:c.ip,
-      location:c.location, ipVerified:c.ipVerified, userAgent:c.userAgent, device:c.device.slice(0,12), ...detail};
+    const row = {at:new Date().toISOString(), action, actor:req.user?.username||(['LOGIN_SUCCESS','OWNER_RECOVERY_LOGIN'].includes(action)?username:null), username:String(username || '').slice(0,80), ip:c.ip,
+      location:c.location, ipVerified:c.ipVerified, userAgent:c.userAgent, device:c.device.slice(0,12), auth:req.authTrace||req.user?.authTrace||null, ...detail};
     // No credentials, OTPs, QR seeds, cookies or request bodies are logged.
     fs.appendFileSync(logPath, JSON.stringify(row)+'\n', {mode:0o600});
   }
@@ -97,6 +98,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     for(const [k,v] of Object.entries(st.sessions)) if(v.expires<=now) delete st.sessions[k];
     st.sessions[hash(sid)]={username:u.username,...c,createdAt:now,expires:now+TTL,recoveryOnly,version:u.sessionVersion||0};
     saveUsers(s);
+    req.authTrace={source:'recorded_session',reference:hash(sid).slice(0,16),issuedAt:now,issuedAtEstimated:false,expiresAt:now+TTL};
     res.cookie('sanki_session',signSession({u:u.username,sid,version:u.sessionVersion||0,exp:now+TTL}),options(TTL));
     return {...userView(u),home:recoveryOnly?'/security.html':userView(u).home};
   }
@@ -169,7 +171,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     delete st.requests[r.id];res.clearCookie(PENDING,options(0));const view=issue(s,u,req,res);event(req,'LOGIN_SUCCESS',u.username);res.json({success:true,...view});
   });
   router.get('/api/security/status',ownerSession,(req,res)=>{
-    const st=state(loadUsers());res.json({success:true,enabled:st.enabled,mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
+    const store=loadUsers(),st=state(store);res.json({success:true,people:store.users.map(u=>u.username).sort(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),enabled:st.enabled,mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
       recoveryOnly:recoveryOnly(req),smsAvailable:false,proxyConfigured:!!process.env.SECURITY_TRUST_PROXY && publicClientIp(context(req).ip),clientIp:context(req).ip,
       requests:Object.values(st.requests).filter(x=>x.status==='pending'&&x.expires>Date.now()).map(({token,...r})=>r),
       sessions:Object.entries(st.sessions).filter(([,s])=>s.expires>Date.now()).map(([id,s])=>({id,...s})),
@@ -217,7 +219,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
       u.sessionVersion=(u.sessionVersion||0)+1;
     }
     for(const [id,row] of Object.entries(st.sessions)) if(row.username!==owner) delete st.sessions[id];
-    st.enabled=true;st.activatedAt=Date.now();saveUsers(s);event(req,'SECURITY_ACTIVATED',owner);res.json({success:true});
+    st.enabled=true;st.activatedAt=Date.now();issue(s,s.users.find(u=>u.username===owner),req,res);event(req,'SECURITY_ACTIVATED',owner);res.json({success:true});
   });
   router.post('/api/security/requests/:id/decision',ownerSession,(req,res)=>{
     const s=loadUsers(),st=state(s),r=st.requests[req.params.id];
@@ -250,29 +252,20 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     saveUsers(s);event(req,'USER_SESSIONS_REVOKED',username);res.json({success:true});
   });
   router.get('/api/security/history',ownerSession,(req,res)=>{
-    let records=[],nextBefore=null;
-    const search=String(req.query.search||'').toLowerCase();
     try {
-      const fd=fs.openSync(logPath,'r');
-      try {
-        const size=fs.fstatSync(fd).size,requested=Number(req.query.before);
-        const end=Number.isSafeInteger(requested)&&requested>=0?Math.min(size,requested):size;
-        const start=Math.max(0,end-4*1024*1024),buffer=Buffer.alloc(end-start);
-        fs.readSync(fd,buffer,0,buffer.length,start);
-        let byte=start,lines=buffer.toString('utf8').split('\n');
-        if(start) {byte+=Buffer.byteLength(lines.shift())+1;}
-        const firstComplete=byte;
-        for(const line of lines) {
-          const cursor=byte;byte+=Buffer.byteLength(line)+1;
-          if(!line)continue;
-          try{const row=JSON.parse(line);if(JSON.stringify(row).toLowerCase().includes(search))records.push({row,cursor});}catch{/* Interrupted final log line is skipped. */}
-        }
-        records=records.reverse();
-        if(records.length>500) {records=records.slice(0,500);nextBefore=records.at(-1).cursor;}
-        else if(start>0) nextBefore=firstComplete;
-      }finally{fs.closeSync(fd);}
-    }catch(e){if(e.code!=='ENOENT')throw e;}
-    res.json({success:true,rows:records.map(r=>r.row),nextBefore,note:'Newest first. Use Older history to continue through the retained audit file.'});
+      const filters={username:String(req.query.username||''),day:String(req.query.day||''),view:String(req.query.view||'security'),search:String(req.query.search||'')};
+      history.dayRange(filters.day);
+      if(!['security','files','changes','background','all'].includes(filters.view))return res.status(400).json({success:false,error:'Choose a valid history view.'});
+      res.json({success:true,...history.page(logPath,filters,req.query.before),note:'Sign-ins & security excludes background image requests. All original requests remain under Files loaded or All events. Times use India time.'});
+    }catch(error){res.status(400).json({success:false,error:error.message});}
+  });
+  router.get('/api/security/login-summary',ownerSession,async(req,res,next)=>{
+    try{
+      const username=String(req.query.username||'').trim(),day=String(req.query.day||'');
+      if(!username)return res.status(400).json({success:false,error:'Choose an employee.'});
+      history.dayRange(day);
+      res.json({success:true,...await history.summary(logPath,loadUsers(),username,day)});
+    }catch(error){if(/Choose/.test(error.message))return res.status(400).json({success:false,error:error.message});next(error);}
   });
   function middleware(req,res,next) {
     if(req.path.startsWith('/api/auth/') || req.path.startsWith('/api/security/') || req.path.startsWith('/api/admin/')) {
@@ -284,7 +277,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     }
     res.on('finish',()=>{
       if(req.user && req.path.startsWith('/api/') && !req.path.startsWith('/api/security/') && !req.path.startsWith('/api/auth/') && (!['GET','HEAD','OPTIONS'].includes(req.method) || /export|download|\/photo\/|\/bank-statements\/file\//.test(req.path))) {
-        try{event(req,'APP_ACTIVITY',req.user.username,{method:req.method,path:req.path.slice(0,300),status:res.statusCode});}catch(e){console.error('[security] activity log write failed');}
+        try{event(req,'APP_ACTIVITY',req.user.username,{method:req.method,path:req.path.slice(0,300),status:res.statusCode,accountingAudit:req.securityAccountingEvents||[]});}catch(e){console.error('[security] activity log write failed');}
       }
     });next();
   }

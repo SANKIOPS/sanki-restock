@@ -15,6 +15,7 @@ fs.writeFileSync(process.env.USERS_PATH,JSON.stringify({users:[
 const express=require('express'),OTPAuth=require('otpauth'),users=require('../modules/auth-users'),{gate}=require('../auth');
 const app=express();app.set('trust proxy','loopback');app.use(express.json());app.use(users.security.middleware);app.use(gate);app.use(users.router);
 app.get('/api/future-feature',(req,res)=>res.json({success:true}));app.get('/api/pl/report/export',(req,res)=>res.json({success:true}));
+app.get('/api/expenses/photo/:file',(req,res)=>res.json({success:true}));
 app.get('/security.html',(req,res)=>res.send('Security'));
 let clock=Date.now(),realNow=Date.now;Date.now=()=>clock;
 const advance=()=>{clock+=31000;};
@@ -36,6 +37,16 @@ test('Owner enrolment, recovery, permissions, trusted-device approval and loggin
   assert.equal(saved().loginSecurity.mfa,undefined);
   assert.ok(!fs.readFileSync(process.env.USERS_PATH,'utf8').includes(setup.manualKey));
  });
+ await t.test('legacy session activity is distinguishable without claiming a new sign-in',async()=>{
+  const legacy=client('203.0.113.22'),payload=Buffer.from(JSON.stringify({u:'prashant',r:'admin',exp:clock+12*3600000})).toString('base64url');
+  legacy.jar.sanki_session=payload+'.'+crypto.createHmac('sha256',process.env.SESSION_SECRET).update(payload).digest('base64url');
+  assert.equal((await legacy.call('/api/expenses/photo/synthetic-legacy.jpeg')).status,200);
+  const rows=(await owner.call('/api/security/history?username=prashant&view=files')).d.rows;
+  assert.equal(rows.length,1);assert.equal(rows[0].auth.source,'legacy_session');assert.equal(rows[0].auth.issuedAtEstimated,true);
+  const clean=(await owner.call('/api/security/history?username=prashant&view=security')).d.rows;assert.equal(clean.length,0);
+  const summary=(await owner.call('/api/security/login-summary?username=prashant&day='+new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date(clock)))).d;
+  assert.equal(summary.signInCount,0);assert.equal(summary.conclusion,'sign_in_time_unknown');
+ });
  await t.test('cannot activate or enrol without verifying the saved recovery backup',async()=>{
   assert.equal((await owner.call('/api/security/activate',{password})).status,400);
   const wrongOtp=await owner.call('/api/security/enrol/confirm',{code:'not-a-code',recoveryCode:setup.recovery[0]});
@@ -54,6 +65,7 @@ test('Owner enrolment, recovery, permissions, trusted-device approval and loggin
  await t.test('activation requires proxy configuration and fresh MFA; Owner stays signed in',async()=>{
   delete process.env.SECURITY_TRUST_PROXY;advance();assert.equal((await owner.call('/api/security/activate',{password,code:code(setup.manualKey)})).status,400);process.env.SECURITY_TRUST_PROXY='loopback';
   assert.equal((await owner.call('/api/security/activate',{password,code:'invalid'})).status,403);
+  owner.ip='203.0.113.11'; // Ingress correction before activation must not invalidate the retained Owner session.
   advance();assert.equal((await owner.call('/api/security/activate',{password,code:code(setup.manualKey)})).d.success,true);
   const s=saved();assert.equal(s.loginSecurity.enabled,true);assert.deepEqual(s.users.find(u=>u.username==='gaganlambasanki').roles,['owner']);
   assert.ok(!s.users.find(u=>u.username==='prashant').roles.includes('admin'));assert.equal(s.users.find(u=>u.username==='prashant').permissions.personalAccounting,false);
@@ -65,6 +77,7 @@ test('Owner enrolment, recovery, permissions, trusted-device approval and loggin
   const status=(await owner.call('/api/security/status')).d;assert.equal(status.requests.length,1);
   advance();assert.equal((await owner.call('/api/security/requests/'+status.requests[0].id+'/decision',{password,code:code(setup.manualKey),approve:true})).status,200);
   assert.equal((await staff.call('/api/auth/approval-status')).d.success,true);assert.ok(staff.jar.sanki_session);
+  assert.equal((await staff.call('/api/security/login-summary?username=prashant&day=2026-12-23')).status,403);
   assert.equal((await staff.call('/api/admin/users')).status,403);
   assert.equal((await staff.call('/api/security/history')).status,403);
   assert.equal((await staff.call('/api/pl/report/export')).status,403);
@@ -119,6 +132,6 @@ test('Owner enrolment, recovery, permissions, trusted-device approval and loggin
  });
  await t.test('history records login/activity context without passwords, OTP seeds or recovery codes',async()=>{
   const d=(await owner.call('/api/security/history')).d;assert.ok(d.rows.some(r=>r.action==='OWNER_RECOVERY_LOGIN'));assert.ok(d.rows.some(r=>r.action==='LOGIN_APPROVED'));
-  const log=fs.readFileSync(path.join(root,'security-activity.jsonl'),'utf8');assert.ok(!log.includes(password));assert.ok(!log.includes(setup.manualKey));assert.ok(!log.includes(setup.recovery[1]));assert.ok(d.rows.every(r=>r.at&&r.ip&&r.userAgent));
+  const log=fs.readFileSync(path.join(root,'security-activity.jsonl'),'utf8');assert.ok(!log.includes(password));assert.ok(!log.includes(setup.manualKey));assert.ok(!log.includes(setup.recovery[1]));assert.ok(!log.includes(owner.jar.sanki_session));assert.ok(d.rows.every(r=>r.at&&r.ip&&r.userAgent));
  });
 });

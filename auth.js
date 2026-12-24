@@ -243,8 +243,8 @@ function gate(req, res, next) {
   // (x-api-key for automation, Basic-auth for the bootstrap/admin login).
   let user = verifySession(req);
   if (!user && !security.enabled()) {
-    if (checkApiKey(req)) user = { username: 'automation', role: 'admin', roles: ['admin'] };
-    else if (checkBasic(req)) user = { username: process.env.DASH_USER || 'admin', role: 'admin', roles: ['admin'] };
+    if (checkApiKey(req)) user = { username: 'automation', role: 'admin', roles: ['admin'], authTrace:{source:'service_key'} };
+    else if (checkBasic(req)) user = { username: process.env.DASH_USER || 'admin', role: 'admin', roles: ['admin'], authTrace:{source:'shared_basic'} };
   }
 
   if (!user) {

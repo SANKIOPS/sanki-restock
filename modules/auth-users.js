@@ -370,7 +370,9 @@ function verifySession(req) {
   const u = store.users.find(x => x.username === p.u);
   if (!u || !security.validSession(store, p, req)) return null;
   const roles = repairMissingRoles(store, u);
-  return { username: u.username, role: primaryRole(roles), roles, permissions: normalizeUserPermissions(u) };
+  const row=store.loginSecurity?.sessions?.[crypto.createHash('sha256').update(p.sid||'').digest('hex')];
+  const authTrace={source:p.sid?'recorded_session':'legacy_session',reference:crypto.createHash('sha256').update(p.sid||parseCookies(req)[COOKIE]).digest('hex').slice(0,16),issuedAt:row?.createdAt||(p.exp-SESSION_TTL_MS),issuedAtEstimated:!row?.createdAt,expiresAt:p.exp};
+  return { username: u.username, role: primaryRole(roles), roles, permissions: normalizeUserPermissions(u), authTrace };
 }
 
 // Privacy-safe live diagnostic for authentication incidents. It never returns
