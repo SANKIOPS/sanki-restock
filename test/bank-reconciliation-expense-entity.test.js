@@ -318,3 +318,43 @@ test('existing reversal, resolved-row and damaged-approval locks cannot be bypas
     assert.ok([400, 409].includes(result.status), JSON.stringify(result.body)); assert.equal(fs.readFileSync(file, 'utf8'), before);
   }
 });
+
+for (const kind of ['transfer','salary_advance']) {
+  test(kind+' matches and links its bank-side source despite a legacy SANKI reporting tag',async()=>{
+    const s=seed({account:'IndusInd Bank 7883',nature:'SAMAST',tag:'SANKI'}),d=s.bankReconciliationDrafts[draftId];
+    d.transactions[0].description='UPI/123456789012/DR /ARSH/INDB';d.transactions[0].reference='123456789012';
+    const id=kind==='transfer'?'TR-09999':'ADV-09999';
+    if(kind==='transfer')s.transfers.push({id,date:bankDate,amount,nature:'PERSONAL',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:d.account,toAccount:'Arshpreet 1919',bankReference:'123456789012',note:'Existing paid transfer'});
+    else fs.writeFileSync(path.join(tempDir,'salary.json'),JSON.stringify({employees:{},advances:{[id]:{id,date:bankDate,amount,account:d.account,payingNature:'PERSONAL',employeeName:'Tushar',reference:'123456789012',active:true}}}));
+    write(s);
+    const before=read(),salaryBefore=fs.readFileSync(path.join(tempDir,'salary.json'),'utf8');
+    const result=await invoke('GET','/api/expenses/bank-statements',{query:{draftId,nature:'SAMAST',account:d.account}});
+    assert.equal(result.status,200,JSON.stringify(result.body));
+    const row=result.body.draft.rows.find(r=>r.id==='bank-0');
+    assert.equal(row.status,'matched');assert.equal(row.app.id,id);assert.equal(row.entityTag.nature,'PERSONAL');
+    assert.equal(row.entityTag.reportingNature,'SANKI');assert.equal(row.entityTag.sourceConflict,false);
+    const linked=await invoke('POST','/api/expenses/bank-statements/resolve',{body:{draftId,rowId:'bank-0',action:'link_existing',appId:id,reason:'Link the existing paid bank transaction'},role:'accounting',username:'prashant',permissions:{businessAccounting:true,personalAccounting:true}});
+    assert.equal(linked.status,200,JSON.stringify(linked.body));
+    const after=read();assert.equal(after.bankReconciliationDrafts[draftId].resolutions['bank-0'].appId,id);
+    assert.equal(after.bankReconciliationDrafts[draftId].resolutions['bank-0'].postingNature,'PERSONAL');
+    assert.deepEqual(after.transfers,before.transfers);assert.deepEqual(after.expenses,before.expenses);
+    assert.deepEqual(after.bankStatements,before.bankStatements);assert.deepEqual(after.bankReconciliationDrafts[draftId].transactions,before.bankReconciliationDrafts[draftId].transactions);
+    assert.deepEqual(after.bankReconciliationDrafts[draftId].transactionOwnership,before.bankReconciliationDrafts[draftId].transactionOwnership);
+    assert.equal(fs.readFileSync(path.join(tempDir,'salary.json'),'utf8'),salaryBefore);
+  });
+}
+
+test('linking a Personal account source still requires the Personal grant',async()=>{
+  const s=seed({account:'IndusInd Bank 7883',nature:'SAMAST',tag:'SANKI'});
+  s.transfers.push({id:'TR-09999',date:bankDate,amount,nature:'PERSONAL',fromNature:'PERSONAL',toNature:'SANKI',fromAccount:'IndusInd Bank 7883',toAccount:'Arshpreet 1919'});write(s);
+  const before=fs.readFileSync(file,'utf8');
+  const result=await invoke('POST','/api/expenses/bank-statements/resolve',{body:{draftId,rowId:'bank-0',action:'link_existing',appId:'TR-09999',reason:'Link existing source'},role:'accounting',username:'prashant',permissions:{businessAccounting:true}});
+  assert.equal(result.status,403,JSON.stringify(result.body));assert.equal(fs.readFileSync(file,'utf8'),before);
+});
+
+test('ordinary expense entity conflicts remain protected',async()=>{
+  const s=seed({account:'IndusInd Bank 7883',nature:'SAMAST',tag:'SANKI'});
+  s.expenses['EX-09999']={id:'EX-09999',date:bankDate,nature:'PERSONAL',amount,status:'paid',approvedAt:bankDate,vendor:'Test vendor',ledger:'Other',particulars:'Private expense',payments:[{id:'PAY-001',date:bankDate,account:'IndusInd Bank 7883',amount,proof:'existing-proof'}]};write(s);
+  const result=await invoke('POST','/api/expenses/bank-statements/resolve',{body:{draftId,rowId:'bank-0',action:'link_existing',appId:'EX-09999/PAY-001',reason:'Attempt conflicting expense link'}});
+  assert.equal(result.status,409,JSON.stringify(result.body));assert.match(result.body.error,/manual transaction tag conflicts/);
+});

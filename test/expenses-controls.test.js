@@ -2619,9 +2619,13 @@ test('strict matching suggests a unique generic IndusInd credit against an exist
   transfer.toNature=draft.nature='SAMAST';
   draft.transactionOwnership={'bank-0':{nature:'SANKI',reason:'Manually reviewed'}};
   const held=preview().rows.find(row=>row.bank);
-  assert.equal(held.status,'missing_in_app');
-  assert.equal(held.ownershipCandidateSuppressed.appId,transferId);
-  assert.equal(held.ownershipCandidateSuppressed.entity,'SAMAST');
+  assert.equal(held.status,'possible_match','a legacy reporting tag must not hide a valid transfer suggestion');
+  assert.equal(held.app.id,transferId);
+  assert.equal(held.ownershipCandidateSuppressed,undefined);
+  const confirmed=invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId,rowId:held.id,action:'accept_match',reason:'Verified existing transfer proof'}});
+  assert.equal(confirmed.status,200,JSON.stringify(confirmed.body));
+  assert.equal(confirmed.body.rows.find(row=>row.bank).entityTag.sourceConflict,false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).transfers,[transfer]);
 });
 
 test('balanced policy auto-matches unique exact date amount and direction despite different narration',()=>{
