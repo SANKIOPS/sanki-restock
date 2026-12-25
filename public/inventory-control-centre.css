@@ -40,7 +40,7 @@
 .size-grid-head{color:var(--muted);font-weight:700}
 .size-grid-available{background:#e6f5ee;color:#11643d;font-weight:700}
 .owned-stock-summary{margin:4px 0 0;font-size:10px;line-height:1.25;font-variant-numeric:tabular-nums}
-.owned-stock-summary>div{display:flex;justify-content:space-between;gap:3px;margin-top:2px}
+.owned-stock-summary>div{display:grid;grid-template-columns:minmax(max-content,1fr) max-content;align-items:baseline;gap:4px;margin-top:2px;white-space:nowrap}
 .owned-stock-summary dt{color:var(--muted)}
 .owned-stock-summary dd{margin:0;text-align:right;font-weight:700}
 @container inventory-list (max-width:1050px){.inventory-list tr[data-handle]>td:nth-child(5){grid-column:span 2}}

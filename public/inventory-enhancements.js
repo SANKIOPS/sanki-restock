@@ -88,7 +88,7 @@ function historyCount(total,key,missing){
  return Number(total[key]).toLocaleString()+(known<total.variants?'+':'');
 }
 function receivedNote(){
- return 'Recorded quantities from posted purchases and submitted receipts. A dash means no receipt quantity is recorded; + means some SKU records are missing.';
+ return 'Pieces recorded for matching SKUs in posted purchases and submitted receipts. A dash means the receipt quantity is missing; + means some SKUs have no receipt quantity.';
 }
 function soldNote(){
  if(!salesCoverage)return 'Shopify sales history unavailable.';
@@ -99,9 +99,9 @@ function ownedStockSummary(p){
  var held=Number(p.cleaningQty||0)+Number(p.notForSaleQty||0)+Number(p.committedQty||0)+Number(p.otherUnavailableQty||0);
  if(!p.stockTotals||!canCosts)return held?'<small class="catalog-note">'+held+' held / unavailable</small>':'';
  var rows=[
-  ['Received',historyCount(p.stockTotals,'received','Not recorded'),receivedNote()],
+  ['Received',historyCount(p.stockTotals,'received','—'),receivedNote()],
   ['Available',Number(p.availableQty||0).toLocaleString(),'Available pieces in the current view.'],
-  ['Sold',historyCount(p.stockTotals,'sold','Not recorded'),soldNote()]
+  ['Sold',historyCount(p.stockTotals,'sold','—'),soldNote()]
  ];
  if(held>0)rows.push(['Held',held.toLocaleString(),'Pieces in cleaning, committed or otherwise unavailable.']);
  return '<dl class="owned-stock-summary">'+rows.map(function(row){

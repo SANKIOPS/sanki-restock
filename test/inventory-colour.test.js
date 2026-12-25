@@ -99,7 +99,11 @@ test('compact size tables show only recorded sizes, stock history, zero stock an
   assert.match(ownedSummary,/<dt>Available<\/dt><dd>3<\/dd>/);
   assert.match(ownedSummary,/<dt>Sold<\/dt><dd>7<\/dd>/);
   assert.doesNotMatch(ownedSummary,/<dt>Held<\/dt>/);
-  assert.match(c.ownedStockSummary({stockTotals:waist.totals,availableQty:0}),/<dt>Received<\/dt><dd>Not recorded<\/dd>/);
+  const missingSummary=c.ownedStockSummary({stockTotals:waist.totals,availableQty:0});
+  assert.match(missingSummary,/<dt>Received<\/dt><dd>—<\/dd>/);
+  assert.match(missingSummary,/<dt>Available<\/dt><dd>0<\/dd>/);
+  assert.match(missingSummary,/<dt>Sold<\/dt><dd>—<\/dd>/);
+  assert.match(missingSummary,/A dash means the receipt quantity is missing/);
 });
 
 test('default category ranking counts recorded units sold including sizes that have sold out',()=>{
