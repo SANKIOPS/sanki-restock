@@ -95,8 +95,26 @@ test('PERSONAL expense creation requires existing private-accounting permission,
 });
 
 test('changing the requested entity cannot grant access to a private bank draft or claimant mutation', async () => {
-  seed({ account: 'ICICI Bank 0992', nature: 'PERSONAL' }); await denied({ nature: 'SANKI' }, 403, { role: 'admin' });
+  seed({ account: 'ICICI Bank 0992', nature: 'PERSONAL' }); await denied({ nature: 'SANKI' }, 403, { role: 'admin', username: 'unassigned-admin' });
+  seed({ account: 'Namita 5464', nature: 'PERSONAL' }); await denied({ nature: 'SANKI' }, 403, { role: 'admin' });
   seed(); await denied({ nature: 'SANKI' }, 403, { role: 'claimant' });
+});
+
+test('Prashant can assign verified expenses from each approved bank to all three reporting entities', async () => {
+  for (const [account, book] of [['IndusInd Bank 7883', 'SAMAST'], ['ICICI Bank 0992', 'PERSONAL'], ['ICICI Bank 0993', 'PERSONAL']]) {
+    for (const nature of ['SANKI', 'SAMAST', 'PERSONAL']) {
+      const before = seed({ account, nature: book, tag: book });
+      const hotelTreatment = account.endsWith('0992') && nature === 'PERSONAL' ? 'personal_use' : '';
+      const made = await create({ nature, hotelTreatment }, { role: 'admin', username: 'prashant' });
+      assert.equal(made.status, 200, made.body.error);
+      assert.deepEqual([made.body.expense.nature, made.body.expense.account, made.body.expense.paidAmount], [nature, account, amount]);
+      const after = read(), savedDraft = after.bankReconciliationDrafts[draftId];
+      assert.equal(savedDraft.nature, book);
+      assert.deepEqual(savedDraft.transactions, before.bankReconciliationDrafts[draftId].transactions);
+      assert.equal(appBankMovements(after, account, book).filter(row => row.debit === amount).length, 1);
+      assert.deepEqual(after.bankStatements, before.bankStatements);
+    }
+  }
 });
 
 test('legacy omitted entity retains the derived expense entity without changing ownership metadata', async () => {
@@ -126,9 +144,9 @@ test('shared 7883 entity choice and new expense save atomically after every cate
 });
 
 test('shared 7883 still prevents an unauthorized Admin overriding an existing PERSONAL transaction tag', async () => {
-  seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST', tag: 'PERSONAL' }); await denied({ nature: 'SAMAST' }, 403, { role: 'admin' });
+  seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST', tag: 'PERSONAL' }); await denied({ nature: 'SAMAST' }, 403, { role: 'admin', username: 'unassigned-admin' });
   seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST', tag: 'PERSONAL' }); await denied({}, 403, { role: 'admin' });
-  seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST' }); await denied({ nature: 'PERSONAL' }, 403, { role: 'admin' });
+  seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST' }); await denied({ nature: 'PERSONAL' }, 403, { role: 'admin', username: 'unassigned-admin' });
   seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST' }); await denied({ nature: 'PERSONAL' }, 403, { role: 'accounting', permissions: { personalAccounting: true } });
   seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST', tag: 'SAMAST' }); await denied({ nature: 'PERSONAL' }, 403, { role: 'accounting', permissions: { personalAccounting: true } });
   seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST' });
@@ -188,7 +206,7 @@ test('SANKI shared-bank expense preserves required categories, vendor, bill and 
 
 test('shared SANKI choice does not permit Admin to reclassify PERSONAL evidence or conflict with linked sources', async () => {
   seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST', tag: 'PERSONAL' });
-  await denied({ nature: 'SANKI' }, 403, { role: 'admin' });
+  await denied({ nature: 'SANKI' }, 403, { role: 'admin', username: 'unassigned-admin' });
   const store = seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST', tag: 'SAMAST' });
   store.expenses['EX-SOURCE-CONFLICT'] = { id: 'EX-SOURCE-CONFLICT', date: bankDate, nature: 'PERSONAL', vendor: 'Entity test vendor',
     particulars: 'Existing private payment', ledger: 'FOOD EXPENSE', amount, paidAmount: amount, status: 'paid',
@@ -233,11 +251,13 @@ test('SANKI expense remains source-derived after reload and Owner-approved final
   assert.deepEqual(Object.keys(after.bankStatements), ['IndusInd Bank 7883']);
 });
 
-test('new direct SANKI expense support does not permit general SANKI transaction tags or synthetic adjustments', async () => {
+test('a SANKI reporting tag does not authorize a synthetic adjustment in the shared bank', async () => {
   seed({ account: 'IndusInd Bank 7883', nature: 'SAMAST' });
+  const tagged = await invoke('POST', '/api/expenses/bank-statements/retag', { body: { draftId, rowId: 'bank-0', nature: 'SANKI', reason: 'SANKI reporting applies to this bank row' } });
+  assert.equal(tagged.status, 200);
+  assert.deepEqual(read().expenses, {});
+  assert.deepEqual(read().adjustments, []);
   const before = fs.readFileSync(file, 'utf8');
-  const tagged = await invoke('POST', '/api/expenses/bank-statements/retag', { body: { draftId, rowId: 'bank-0', nature: 'SANKI', reason: 'Not a direct expense workflow' } });
-  assert.equal(tagged.status, 400); assert.equal(fs.readFileSync(file, 'utf8'), before);
   const synthetic = await invoke('POST', '/api/expenses/bank-statements/resolve', { body: { draftId, rowId: 'bank-0', action: 'create_adjustment', nature: 'SANKI', category: 'FOOD EXPENSE', reason: 'Do not expand generic shared bank SANKI postings' } });
   assert.notEqual(synthetic.status, 200); assert.equal(fs.readFileSync(file, 'utf8'), before);
 });

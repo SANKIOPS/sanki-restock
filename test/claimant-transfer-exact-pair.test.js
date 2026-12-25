@@ -241,6 +241,32 @@ test('manual SAMAST cannot be coerced into a different claimant book or canonica
   }
 });
 
+test('Prashant can review the ₹750 7883 debit to Arshpreet 1919 with a legacy SANKI tag', async () => {
+  const draft = fixture();
+  draft.transactions[0] = { ...draft.transactions[0], debit: 750, balance: opening - 750, reference: '321400327494', description: 'UPI/321400327494/DR/ARSH/INDB/681919@superyes' };
+  Object.assign(draft.summary, { totalDebits: 750, closingBalance: opening - 750 });
+  draft.transactionOwnership = { 'bank-0': { nature: 'SANKI', source: 'manual', reason: 'Legacy expense reporting tag' } };
+  reset(draft);
+  const payload = resolveBody(draft, 'SANKI', { principalAmount: 750, reason: 'For Haryana Trading Co- Ration Donation Expense' });
+  const reviewed = await dispatch('/api/expenses/bank-statements/resolve', payload, admin);
+  assert.equal(reviewed.status, 200, reviewed.body.error);
+  const staged = read();
+  const savedDraft = staged.bankReconciliationDrafts[draft.id];
+  assert.deepEqual(savedDraft.transactionOwnership, draft.transactionOwnership);
+  assert.equal(savedDraft.resolutions['bank-0'].postingNature, 'PERSONAL');
+  assert.equal(reviewed.body.rows.find(row => row.id === 'bank-0').entityTag.reportingNature, 'SANKI');
+  assert.equal(staged.transfers.length, 0);
+
+  const submitted = await dispatch('/api/expenses/bank-statements/finalize', { draftId: draft.id }, admin);
+  assert.equal(submitted.status, 202, submitted.body.error);
+  const approved = await dispatch('/api/expenses/bank-statements/finalize', { draftId: draft.id, approveRequestId: submitted.body.approval.id });
+  assert.equal(approved.status, 200, approved.body.error);
+  const store = read(), transfer = store.transfers[0];
+  assert.deepEqual([transfer.fromAccount, transfer.toAccount, transfer.amount, transfer.bankReference], [bank, claimant, 750, '321400327494']);
+  assert.equal(store.transfers.length, 1);
+  assertNoDerivedEntries(store);
+});
+
 test('changed authoritative manual attribution blocks finalization without partial accounting writes', async () => {
   const draft = fixture({ manual: true });
   assert.equal((await dispatch('/api/expenses/bank-statements/resolve', resolveBody(draft, 'SAMAST'), admin)).status, 200);

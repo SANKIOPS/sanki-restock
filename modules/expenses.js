@@ -379,6 +379,13 @@ const PRASHANT_VISIBLE_OWNER_ACCOUNTS = ['Services'];
 // ledger and reconciliation access to the Owner's private accounts.
 const OWNER_PERSONAL_TRANSFER_ACCOUNTS = ['IndusInd Bank 7883','ICICI Bank 0992','ICICI Bank 0993'];
 const OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION = 'own-account-transfer-v1';
+function hasNamedBankAccess(req,account){
+  return OWNER_PERSONAL_TRANSFER_ACCOUNTS.includes(canonicalAccountName(account))
+    && (isOwner(req)||isPrashant(req)&&isAdmin(req)&&!claimantPolicy.claimantOnly(req));
+}
+function bankExpenseNaturesForReq(req,account){
+  return hasNamedBankAccess(req,account)?NATURES.slice():approvalNatures(req);
+}
 const ACCOUNT_RENAMES = { 'Axis Bank 3645':'Prashant Axis 3645', 'Cash':'Counter Cash', 'prashant Cash':'Prashant Cash' };
 
 function canonicalAccountName(value) {
@@ -491,7 +498,7 @@ function receiptLabel(receiptType){return{loan_received:'Loan received — repay
 function accountVisibleToReq(req,account){
   const name=canonicalAccountName(account),restricted=OWNER_ONLY_ACCOUNTS.some(value=>value.toLowerCase()===name.toLowerCase());
   const personalAccount=(ENTITY_ACCOUNTS.PERSONAL||[]).some(value=>value.toLowerCase()===name.toLowerCase());
-  return isOwner(req)||(canManagePersonalAccounting(req)&&personalAccount)||(isPrashant(req)&&PRASHANT_VISIBLE_OWNER_ACCOUNTS.some(value=>value.toLowerCase()===name.toLowerCase()))||!restricted;
+  return isOwner(req)||hasNamedBankAccess(req,name)||(canManagePersonalAccounting(req)&&personalAccount)||(isPrashant(req)&&PRASHANT_VISIBLE_OWNER_ACCOUNTS.some(value=>value.toLowerCase()===name.toLowerCase()))||!restricted;
 }
 function accountLedgerVisibleToReq(req,s,account,nature){
   const record=accountLedgerRecord(s,account,nature);
@@ -2395,6 +2402,7 @@ function reimbursementClaimantForExpense(expense){
 }
 function vendorPaymentAccountsForReq(req,nature,s) {
   const company=payingAccountsForReq(req,nature,s);
+  company.push(...OWNER_PERSONAL_TRANSFER_ACCOUNTS.filter(account=>hasNamedBankAccess(req,account)));
   // Recording an actual SAMAST payment from Sir's 0992 account does not
   // grant access to the private ledger, payroll or other payment purposes.
   if(isAdmin(req)&&normalizedNature(nature)==='SAMAST')company.push('ICICI Bank 0992');
@@ -2577,7 +2585,7 @@ function claimantTransferBankNature(draft,row){
   const tag=row.entityTag;
   if(tag&&(tag.sourceConflict||['mixed_linked_entries','ambiguous_candidates'].includes(tag.source)))return '';
   const retained=reconciliationPostingNature(draft,row.id,row);
-  if(draft.account==='IndusInd Bank 7883')return retained||'PERSONAL';
+  if(draft.account==='IndusInd Bank 7883')return retained==='SAMAST'?'SAMAST':'PERSONAL';
   return draft.account==='Arshpreet 1919'&&['SANKI','SAMAST'].includes(retained)?retained:'';
 }
 function claimantTransferOwnershipEvidence(draft,rowId,row){
@@ -2641,12 +2649,12 @@ function ownTransferAccountsForReq(req,store){
     companyAccountsForNature(nature, store)
       .filter(account => knownOwnTransferAccount(nature, account, store) &&
         (store ? accountLedgerVisibleToReq(req, store, account, nature) : accountVisibleToReq(req, account)))
-      .map(account => ({ nature, account, label: (nature === 'PERSONAL' ? 'Gagan Sir Personal' : nature) + ' · ' + account }))
+      .map(account => ({ nature, account, label: (isSharedBankReconciliationAccount(account) ? 'Shared bank' : nature === 'PERSONAL' ? 'Gagan Sir Personal' : nature === 'SAMAST' ? 'VARDHAN' : nature) + ' · ' + account }))
   );
-  if (!canSelectOwnerPersonalTransferAccounts(req)) return available;
+  if (!hasNamedBankAccess(req, SHARED_BANK_RECONCILIATION_ACCOUNT)) return available;
   return available.concat(OWNER_PERSONAL_TRANSFER_ACCOUNTS
-    .filter(account => !canManagePersonalAccounting(req) || !accountVisibleToReq(req, account))
-    .map(account => ({ nature: 'PERSONAL', account, label: 'Gagan Sir Personal · ' + account })));
+    .filter(account => !available.some(item=>item.nature==='PERSONAL'&&item.account===account))
+    .map(account => ({ nature: 'PERSONAL', account, label: (isSharedBankReconciliationAccount(account) ? 'Shared bank' : 'Gagan Sir Personal') + ' · ' + account })));
 }
 function delegatedCashWithdrawalRoute(req, store) {
   if (!isPrashant(req) || req.user?.permissions?.businessAccounting !== true ||
@@ -2668,26 +2676,34 @@ function isDelegatedCashWithdrawal(route, selection) {
 }
 function ownAccountTransferClassification(fromNature,toNature){return fromNature===toNature?'internal_transfer':fromNature==='PERSONAL'?'owner_contribution':toNature==='PERSONAL'?'owner_withdrawal':'inter_entity_loan';}
 function ownBankOwnership(draft,row,nature){
-  const tag=row&&row.entityTag;if(!isSharedBankReconciliationAccount(draft.account)||nature!=='SAMAST'||!tag||tag.nature!==nature||tag.sourceConflict||!['manual','linked_ledger','finalized_bank_record'].includes(tag.source))return null;
+  const tag=row&&row.entityTag;if(nature==='SAMAST'&&draft.nature==='SAMAST'&&OWNER_PERSONAL_TRANSFER_ACCOUNTS.includes(draft.account)&&!isSharedBankReconciliationAccount(draft.account)){
+    return {nature,account:draft.account,fingerprint:crypto.createHash('sha256').update(reconciliationBankStrongSignature(row.bank)).digest('hex')};
+  }
+  if(!isSharedBankReconciliationAccount(draft.account)||nature!=='SAMAST'||!tag||tag.nature!==nature||tag.sourceConflict||!['manual','linked_ledger','finalized_bank_record'].includes(tag.source))return null;
   return{nature,account:draft.account,fingerprint:crypto.createHash('sha256').update(JSON.stringify(tag)).digest('hex')};
 }
 function validOwnAccountSelection(selection,store){
-  const valid=(nature,account)=>knownOwnTransferAccount(nature,account,store)===account||selection.bankOwnership&&selection.bankOwnership.nature===nature&&selection.bankOwnership.account===account&&nature==='SAMAST'&&isSharedBankReconciliationAccount(account)&&/^[a-f0-9]{64}$/.test(String(selection.bankOwnership.fingerprint||''));
+  const valid=(nature,account)=>knownOwnTransferAccount(nature,account,store)===account||selection.bankOwnership&&selection.bankOwnership.nature===nature&&selection.bankOwnership.account===account&&nature==='SAMAST'&&OWNER_PERSONAL_TRANSFER_ACCOUNTS.includes(account)&&/^[a-f0-9]{64}$/.test(String(selection.bankOwnership.fingerprint||''));
   return !!selection&&selection.version===OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION&&valid(selection.fromNature,selection.fromAccount)&&valid(selection.toNature,selection.toAccount)&&selection.fromAccount!==selection.toAccount&&selection.classification===ownAccountTransferClassification(selection.fromNature,selection.toNature);
 }
 function prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,bankOwnership,store){
   const selection={version:OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION,fromNature,toNature,fromAccount,toAccount,classification:ownAccountTransferClassification(fromNature,toNature),...(bankOwnership?{bankOwnership}:{})};
   if(!validOwnAccountSelection(selection,store))return null;
   if (store && isDelegatedCashWithdrawal(delegatedCashWithdrawalRoute(req, store), selection)) return selection;
-  const choices=ownTransferAccountsForReq(req,store).concat(bankOwnership&&canManagePersonalAccounting(req)&&approvalNatures(req).includes(bankOwnership.nature)&&accountVisibleToReq(req,bankOwnership.account)?[bankOwnership]:[]);if(![ [fromNature,fromAccount],[toNature,toAccount] ].every(([nature,account])=>choices.some(choice=>choice.nature===nature&&choice.account===account)))return null;
+  const choices=ownTransferAccountsForReq(req,store).concat(bankOwnership&&(canManagePersonalAccounting(req)||hasNamedBankAccess(req,bankOwnership.account))&&approvalNatures(req).includes(bankOwnership.nature)&&accountVisibleToReq(req,bankOwnership.account)?[bankOwnership]:[]);if(![ [fromNature,fromAccount],[toNature,toAccount] ].every(([nature,account])=>choices.some(choice=>choice.nature===nature&&choice.account===account)))return null;
   const managed=canManagePersonalAccounting(req)&&approvalNatures(req).includes(fromNature)&&approvalNatures(req).includes(toNature)&&accountVisibleToReq(req,fromAccount)&&accountVisibleToReq(req,toAccount),special=canRecordOwnerPersonalTransfer(req,fromNature,toNature,fromAccount,toAccount,selection.classification),business=isPrashant(req)&&isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,selection.classification,store);
-  return managed||special||business?selection:null;
+  const authorizedCrossEntity=isPrashant(req)&&isAdmin(req)&&!claimantPolicy.claimantOnly(req)
+    &&[[fromNature,fromAccount],[toNature,toAccount]].every(([nature,account])=>
+      nature==='PERSONAL'&&hasNamedBankAccess(req,account)
+      ||approvalNatures(req).includes(nature)&&(store?accountLedgerVisibleToReq(req,store,account,nature):accountVisibleToReq(req,account)));
+  return managed||special||business||authorizedCrossEntity?selection:null;
 }
-function ownTransferInference(draft,row,otherNature,otherAccount){
+function ownTransferInference(draft,row,otherNature,otherAccount,store){
   if(!isSharedBankReconciliationAccount(draft&&draft.account)||!OWNER_PERSONAL_TRANSFER_ACCOUNTS.includes(draft.account)||!row||!row.bank||row.app||row.resolution||row.status!=='missing_in_app')return null;
-  if(reconciliationPostingNature(draft,row.id,row)||row.entityTag&&(row.entityTag.sourceConflict||row.entityTag.source==='mixed_linked_entries'||row.entityTag.source==='ambiguous_candidates'))return null;
-  const counterpart=knownOwnTransferAccount(otherNature,otherAccount);if(!counterpart||counterpart===draft.account)return null;
-  return{version:OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION,nature:'PERSONAL',account:draft.account,otherNature,otherAccount:counterpart,bankSignature:reconciliationBankStrongSignature(row.bank)};
+  const tag=row.entityTag,retained=reconciliationPostingNature(draft,row.id,row);
+  if(retained&&retained!=='SANKI'||tag&&(tag.sourceConflict||['mixed_linked_entries','ambiguous_candidates','linked_ledger','finalized_bank_record'].includes(tag.source)))return null;
+  const counterpart=knownOwnTransferAccount(otherNature,otherAccount,store);if(!counterpart||counterpart===draft.account)return null;
+  return{version:OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION,nature:'PERSONAL',account:draft.account,otherNature,otherAccount:counterpart,bankSignature:reconciliationBankStrongSignature(row.bank),...(retained==='SANKI'?{reportingTagFingerprint:claimantTransferOwnershipFingerprint(draft,row.id,row)}:{})};
 }
 function ownTransferReviewRow(s,draft,rowId,resolution){
   const index=Number(String(rowId).replace('bank-','')),cleanDraft=JSON.parse(JSON.stringify(draft));delete cleanDraft.resolutions[rowId];
@@ -2700,7 +2716,7 @@ function ownTransferEvidenceError(s,draft){
     const selection=resolution&&resolution.ownAccountSelection;
     if(selection){
       const bankIndex=String(rowId).match(/^bank-(\d+)$/),bank=bankIndex&&(draft.transactions||[])[Number(bankIndex[1])],incoming=bank&&num(bank.credit)>0,postingNature=reconciliationPostingNature(draft,rowId),otherNature=incoming?selection.fromNature:selection.toNature,otherAccount=incoming?selection.fromAccount:selection.toAccount;
-      if(!validOwnAccountSelection(selection)||!bank||selection.bankSignature!==reconciliationBankStrongSignature(bank)||!['create_internal_transfer','create_transfer'].includes(resolution.action)||(incoming?selection.toAccount:selection.fromAccount)!==draft.account||(incoming?selection.toNature:selection.fromNature)!==postingNature||resolution.action==='create_internal_transfer'&&(resolution.otherNature!==otherNature||resolution.otherAccount!==otherAccount||resolution.classification!==selection.classification))return 'The selected own-account transfer route no longer matches this statement. Review the accounts again.';
+      if(!validOwnAccountSelection(selection,s)||!bank||selection.bankSignature!==reconciliationBankStrongSignature(bank)||!['create_internal_transfer','create_transfer'].includes(resolution.action)||(incoming?selection.toAccount:selection.fromAccount)!==draft.account||(incoming?selection.toNature:selection.fromNature)!==postingNature||resolution.action==='create_internal_transfer'&&(resolution.otherNature!==otherNature||resolution.otherAccount!==otherAccount||resolution.classification!==selection.classification))return 'The selected own-account transfer route no longer matches this statement. Review the accounts again.';
       if(resolution.action==='create_transfer'){
         const matches=(s.transfers||[]).filter(t=>t.id===resolution.transferId&&!t.accountingExcluded),transfer=matches[0];
         if(matches.length!==1||JSON.stringify(transfer.ownAccountSelection)!==JSON.stringify(selection)||transfer.fromNature!==selection.fromNature||transfer.toNature!==selection.toNature||transfer.fromAccount!==selection.fromAccount||transfer.toAccount!==selection.toAccount||transfer.classification!==selection.classification||transfer.date!==bank.date||Math.abs(num(transfer.amount)-num(bank.credit))>.005||!transfer.bankReconciliationEvidence||transfer.bankReconciliationEvidence.draftId!==draft.id||transfer.bankReconciliationEvidence.rowId!==rowId||String(transfer.bankReconciliationEvidence.reference||'')!==String(bank.reference||'')||String(transfer.bankReconciliationEvidence.description||'')!==String(bank.description||''))return 'The created own-account transfer no longer matches its recorded selection and bank evidence.';
@@ -2709,16 +2725,16 @@ function ownTransferEvidenceError(s,draft){
       if(!clean.row||clean.row.app||clean.row.status==='already_reconciled'||clean.row.entityTag&&clean.row.entityTag.sourceConflict)return 'An existing or conflicting source now affects this own-account transfer. Review or link it instead.';
       if(isSharedBankReconciliationAccount(draft.account)){
         const authoritativeNature=reconciliationPostingNature(clean.draft,rowId,clean.row);
-        if(authoritativeNature&&authoritativeNature!==postingNature||!authoritativeNature&&!resolution.ownAccountTransfer)return 'This own-account transfer has no retained authoritative bank-side ownership or verified registry inference. Review the original evidence again.';
+        if(!resolution.ownAccountTransfer&&authoritativeNature!==postingNature)return 'This own-account transfer has no retained authoritative bank-side ownership or verified registry inference. Review the original evidence again.';
       }
       if(selection.bankOwnership&&JSON.stringify(ownBankOwnership(clean.draft,clean.row,postingNature))!==JSON.stringify(selection.bankOwnership))return 'The authoritative bank-side entity changed after the own-account selection. Review the transfer again.';
     }
     const provenance=resolution&&resolution.ownAccountTransfer;if(!provenance)continue;
     if(!['create_internal_transfer','create_transfer'].includes(resolution.action))return 'The own-account transfer decision is no longer active.';
-    const otherNature=String(provenance.otherNature||'').trim().toUpperCase(),otherAccount=knownOwnTransferAccount(otherNature,provenance.otherAccount),index=String(rowId).match(/^bank-(\d+)$/),bank=index&&(draft.transactions||[])[Number(index[1])];
+    const otherNature=String(provenance.otherNature||'').trim().toUpperCase(),otherAccount=knownOwnTransferAccount(otherNature,provenance.otherAccount,s),index=String(rowId).match(/^bank-(\d+)$/),bank=index&&(draft.transactions||[])[Number(index[1])];
     if(!bank||!otherAccount||provenance.version!==OWN_ACCOUNT_TRANSFER_REGISTRY_VERSION||provenance.account!==draft.account||provenance.nature!=='PERSONAL'||provenance.bankSignature!==reconciliationBankStrongSignature(bank)||resolution.postingNature!=='PERSONAL')return 'The own-account registry or bank evidence changed. Review the transfer again.';
     if(resolution.action==='create_internal_transfer'&&(resolution.otherNature!==otherNature||resolution.otherAccount!==otherAccount))return 'The own-account transfer counterpart changed. Review the transfer again.';
-    const clean=ownTransferReviewRow(s,draft,rowId,resolution),current=ownTransferInference(clean.draft,clean.row,otherNature,otherAccount);
+    const clean=ownTransferReviewRow(s,draft,rowId,resolution),current=ownTransferInference(clean.draft,clean.row,otherNature,otherAccount,s);
     if(!current||JSON.stringify(current)!==JSON.stringify(provenance))return 'The own-account transfer has conflicting or changed ownership evidence. Review or link its existing source.';
     const incoming=num(bank.credit)>0,fromNature=incoming?otherNature:'PERSONAL',toNature=incoming?'PERSONAL':otherNature,fromAccount=incoming?otherAccount:draft.account,toAccount=incoming?draft.account:otherAccount,classification=fromNature===toNature?'internal_transfer':ownerPersonalTransferClassification(fromNature,toNature);
     if(!selection&&(fromNature!==toNature&&!isOwnerPersonalTransferRoute(fromNature,toNature,fromAccount,toAccount,classification)||fromNature===toNature&&fromNature!=='PERSONAL'))return 'The own-account transfer route is invalid.';
@@ -2741,7 +2757,7 @@ function stagedOwnerPersonalTransferError(draft,store,req){
   const receiptError=receiptAccountEvidenceError(store||loadStore(),draft,req);if(receiptError)return receiptError;
   const claimantError=claimantTransferEvidenceError(store||loadStore(),draft,req);if(claimantError)return claimantError;
   const ownError=ownTransferEvidenceError(store||loadStore(),draft);if(ownError)return ownError;
-  if(req&&Object.values(draft.resolutions||{}).some(resolution=>{const selection=resolution&&resolution.ownAccountSelection;return selection&&!prepareOwnAccountSelection(req,selection.fromNature,selection.toNature,selection.fromAccount,selection.toAccount,selection.bankOwnership);}))return 'Your current account permissions no longer authorize this own-account transfer route.';
+  if(req&&Object.values(draft.resolutions||{}).some(resolution=>{const selection=resolution&&resolution.ownAccountSelection;return selection&&!prepareOwnAccountSelection(req,selection.fromNature,selection.toNature,selection.fromAccount,selection.toAccount,selection.bankOwnership,store);}))return 'Your current account permissions no longer authorize this own-account transfer route.';
   for(const [rowId,resolution] of Object.entries(draft.resolutions||{})){
     if(!resolution||resolution.action!=='create_internal_transfer')continue;
     const explicitNature=resolution.otherNature!=null;
@@ -2875,7 +2891,8 @@ function reconciliationAccountsForNature(s,nature,cardsSnapshot){
   const n=normalizedNature(nature),cards=n==='SANKI'?Object.values((cardsSnapshot===undefined?loadCreditCards():cardsSnapshot).cards||{}).filter(card=>card.active!==false).map(creditCardName):[];
   return Array.from(new Set(ledgerAccountsForNature(s,n).concat(cards))).filter(account=>account&&!(n==='PERSONAL'&&isSharedBankReconciliationAccount(account))).sort((a,b)=>a.localeCompare(b));
 }
-function canAccessBankReconciliation(req,s,nature,account,cardsSnapshot){const n=normalizedNature(nature),name=String(account||''),card=creditCardByAccount(name,cardsSnapshot);if(sharedBankBookConflict(s,name))return false;if(isSharedBankReconciliationAccount(name)){if(n!=='SAMAST'||!(canManagePersonalAccounting(req)||isPrashant(req))||!accountLedgerVisibleToReq(req,s,name,n))return false;return reconciliationAccountsForNature(s,'SAMAST',cardsSnapshot).some(x=>x.toLowerCase()===name.toLowerCase());}if((!isAdmin(req)&&!(n==='PERSONAL'&&canManagePersonalAccounting(req)))||!approvalNatures(req).includes(n)||!accountLedgerVisibleToReq(req,s,name,n))return false;if(n==='PERSONAL'&&!canManagePersonalAccounting(req))return false;if(card&&!canManageRestrictedCard(req,card))return false;return reconciliationAccountsForNature(s,n,cardsSnapshot).some(x=>x.toLowerCase()===name.toLowerCase());}
+function canAccessBankReconciliation(req,s,nature,account,cardsSnapshot){const n=normalizedNature(nature),name=String(account||''),card=creditCardByAccount(name,cardsSnapshot);if(sharedBankBookConflict(s,name))return false;
+  if(n==='PERSONAL'&&!isSharedBankReconciliationAccount(name)&&hasNamedBankAccess(req,name))return reconciliationAccountsForNature(s,n,cardsSnapshot).includes(name);if(isSharedBankReconciliationAccount(name)){if(n!=='SAMAST'||!(canManagePersonalAccounting(req)||isPrashant(req))||!accountLedgerVisibleToReq(req,s,name,n))return false;return reconciliationAccountsForNature(s,'SAMAST',cardsSnapshot).some(x=>x.toLowerCase()===name.toLowerCase());}if((!isAdmin(req)&&!(n==='PERSONAL'&&canManagePersonalAccounting(req)))||!approvalNatures(req).includes(n)||!accountLedgerVisibleToReq(req,s,name,n))return false;if(n==='PERSONAL'&&!canManagePersonalAccounting(req))return false;if(card&&!canManageRestrictedCard(req,card))return false;return reconciliationAccountsForNature(s,n,cardsSnapshot).some(x=>x.toLowerCase()===name.toLowerCase());}
 function isBankLedgerName(name,s,nature){const record=accountLedgerRecord(s,name,nature);if(record&&record.managed)return record.type==='bank';return !/cash|wallet|clearing|services/i.test(String(name||''))&&![PAYTM_CLEARING_ACCOUNT,VELOCITY_CLEARING_ACCOUNT,'Velocity Shipping Wallet',gokwikAccounting.CLEARING].includes(String(name||''));}
 function canAccessBankDraft(req,s,draft){return !!draft&&canAccessBankReconciliation(req,s,draft.nature,draft.account);}
 // Who may APPROVE & PAY: admin or accounting. A pure claimant may only LOG.
@@ -3210,7 +3227,8 @@ router.get('/api/expenses/config', (req, res) => {
   res.json({
     success: true,
     ledgers: pickableLedgers(s),
-    ledgersByNature: Object.fromEntries(allowed.map(n=>[n,pickableLedgers(s,n==='PERSONAL'&&!personalView?undefined:n)])),
+    ledgersByNature: Object.fromEntries(Array.from(new Set(allowed.concat(hasNamedBankAccess(req,SHARED_BANK_RECONCILIATION_ACCOUNT)?['PERSONAL']:[]))).map(n=>[n,pickableLedgers(s,n==='PERSONAL'&&!personalView&&!hasNamedBankAccess(req,SHARED_BANK_RECONCILIATION_ACCOUNT)?undefined:n)])),
+    crossEntityExpenseBanks: OWNER_PERSONAL_TRANSFER_ACCOUNTS.filter(account=>hasNamedBankAccess(req,account)),
     categoryGroups: categoryGroups(s),
     vendors: vendorsByNature.SANKI,
     vendorsByNature,
@@ -4114,7 +4132,8 @@ router.post('/api/expenses/:id/pay', (req, res) => {
   const paymentType=PAYMENT_TYPES.includes(b.paymentType)?b.paymentType:(e.paymentType||'UPI'),card=paymentType==='Credit'&&resolveCreditCard(req,b.creditCardId||b.account);
   const account = card?creditCardName(card):String(b.account || '').trim();
   if (!account) return res.status(400).json({ success: false, error: paymentType==='Credit'?'Select the credit card used.':'Select the account used for this payment.' });
-  const allowedAccount = card?account:allowedPayingAccount(req, e.nature, account, s);
+  const allowedAccount = card?account:hasNamedBankAccess(req,canonicalAccountName(account))
+    ?allowedVendorPaymentAccount(req,e.nature,account,s)?.name:allowedPayingAccount(req, e.nature, account, s);
   if (!allowedAccount) return res.status(400).json({ success: false, error: paymentType==='Credit'?'Select an accessible credit card.':'Select a paying account assigned to this accounting entity.' });
   const reconIssues = card?[]:reconciliationIssues(s, normalizedNature(e.nature), allowedAccount);
   const overrideReason = String(b.reconciliationOverrideReason || '').trim();
@@ -5547,12 +5566,12 @@ router.post('/api/expenses/transfers', (req, res) => {
   const ownerPersonalAllowed=canRecordOwnerPersonalTransfer(req,fromNature,toNature,fromAccount,toAccount,classification);
   const cashWithdrawalAllowed=isDelegatedCashWithdrawal(delegatedCashWithdrawalRoute(req,s),{fromNature,toNature,fromAccount,toAccount,classification});
   const universalTransferAllowed=canManagePersonalAccounting(req)&&approvalNatures(req).includes(fromNature)&&approvalNatures(req).includes(toNature);
-  if ((!approvalNatures(req).includes(fromNature) || !approvalNatures(req).includes(toNature))&&!ownerPersonalAllowed&&!cashWithdrawalAllowed&&!claimantTransferSelection) return res.status(403).json({ success: false, error: 'You cannot transfer funds for one of these accounting entities.' });
-  if((!accountLedgerVisibleToReq(req,s,fromAccount,fromNature)||!accountLedgerVisibleToReq(req,s,toAccount,toNature))&&!ownerPersonalAllowed)return res.status(403).json({success:false,error:'One of these accounts is restricted to the Owner.'});
+  if ((!approvalNatures(req).includes(fromNature) || !approvalNatures(req).includes(toNature))&&!ownerPersonalAllowed&&!cashWithdrawalAllowed&&!claimantTransferSelection&&!ownAccountSelection) return res.status(403).json({ success: false, error: 'You cannot transfer funds for one of these accounting entities.' });
+  if((!accountLedgerVisibleToReq(req,s,fromAccount,fromNature)||!accountLedgerVisibleToReq(req,s,toAccount,toNature))&&!ownerPersonalAllowed&&!ownAccountSelection)return res.status(403).json({success:false,error:'One of these accounts is restricted to the Owner.'});
   const prashantAllowed=isPrashant(req)&&isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification,s);
-  if(!isOwner(req)&&!prashantAllowed&&!ownerPersonalAllowed&&!cashWithdrawalAllowed&&!universalTransferAllowed&&!claimantTransferSelection)return res.status(403).json({success:false,error:'You cannot record this transfer route.'});
+  if(!isOwner(req)&&!prashantAllowed&&!ownerPersonalAllowed&&!cashWithdrawalAllowed&&!universalTransferAllowed&&!claimantTransferSelection&&!ownAccountSelection)return res.status(403).json({success:false,error:'You cannot record this transfer route.'});
   if (!fromAccount || !toAccount) return res.status(400).json({ success: false, error: 'Select both accounts.' });
-  if (fromNature===toNature && fromAccount.toLowerCase() === toAccount.toLowerCase()) return res.status(400).json({ success: false, error: 'Source and destination accounts must be different.' });
+  if (fromAccount.toLowerCase() === toAccount.toLowerCase()) return res.status(400).json({ success: false, error: 'Source and destination accounts must be different.' });
   if (fromNature!==toNature && !['owner_withdrawal','owner_contribution','inter_entity_loan','reimbursement'].includes(classification)) return res.status(400).json({ success:false,error:'Choose why money is moving between these entities.' });
   if (!(amount > 0)) return res.status(400).json({ success: false, error: 'Transfer amount must be greater than 0.' });
   if (!note) return res.status(400).json({ success:false, error:'Enter why this transfer was made.' });
@@ -6668,6 +6687,14 @@ function reconciliationUsesAccountOwnership(movement){
 function reconciliationTransactionOwnership(draft,row,movements){
   if(!isSharedBankReconciliationAccount(draft&&draft.account)||!row||!row.bank)return null;
   const linked=reconciliationLinkedMovements(row),linkedIds=new Set(linked.map(value=>String(value.id||'')));resolutionLinkedAppIds(row.resolution).forEach(id=>{const movement=(movements||[]).find(value=>value.id===id||(value.sourceIds||[]).includes(id));if(movement&&!linkedIds.has(String(movement.id||''))){linked.push(movement);linkedIds.add(String(movement.id||''));}});const linkedRecordIds=Array.from(new Set(linked.map(value=>String(value.id||'')).filter(Boolean))),sourceNatures=Array.from(new Set(linked.map(value=>reconciliationLinkedOwnershipNature(value.entity)).filter(Boolean))),sourceNature=sourceNatures.length===1?sourceNatures[0]:'',manual=draft.transactionOwnership&&draft.transactionOwnership[row.id],manualNature=reconciliationOwnershipNature(manual&&manual.nature),previous=row.previousOwnership&&typeof row.previousOwnership==='object'?row.previousOwnership:null,explicitLink=!!(row.resolution&&resolutionLinkedAppIds(row.resolution).length),referenceVerified=row.referenceVerified===true,authoritativeSourceNature=explicitLink||referenceVerified?sourceNature:'';
+  const transferSelection=row.resolution&&(row.resolution.claimantTransferSelection||row.resolution.ownAccountSelection);
+  if(transferSelection&&['create_internal_transfer','create_transfer'].includes(row.resolution.action)&&transferSelection.bankSignature===reconciliationBankStrongSignature(row.bank)){
+    const bankNature=String(transferSelection.fromAccount===draft.account?transferSelection.fromNature:transferSelection.toNature);
+    if(manualNature&&manualNature!==bankNature)return {nature:bankNature,status:'derived',source:'account_transfer',confidence:'registry',linkedRecordIds,sourceConflict:false,reportingNature:manualNature,legacyManualTag:Object.assign({},manual)};
+  }
+  if(row.resolution?.action==='create_expense'&&explicitLink&&sourceNature===row.resolution.postingNature&&sourceNature==='SANKI'&&(!manualNature||manualNature===sourceNature)){
+    return {nature:sourceNature,status:'derived',source:'linked_ledger',confidence:'exact',sourceNature,linkedRecordIds,sourceConflict:false};
+  }
   if(manualNature&&sourceNature&&linked.length&&linked.every(reconciliationUsesAccountOwnership)&&(authoritativeSourceNature||row.status==='matched'))return{nature:sourceNature,status:'derived',source:'linked_ledger',confidence:referenceVerified?'exact':'strong',sourceNature,linkedRecordIds,reportingNature:manualNature,legacyManualTag:Object.assign({},manual),reason:'Bank-side ownership comes from the existing transfer or salary advance; the saved manual reporting tag is retained separately.',sourceConflict:false};
   if(manualNature)return{nature:manualNature,status:'manual',source:'manual',confidence:'manual',sourceNature:authoritativeSourceNature,linkedRecordIds,reason:String(manual.reason||''),by:String(manual.by||''),at:String(manual.at||''),sourceConflict:!!authoritativeSourceNature&&authoritativeSourceNature!==manualNature};
   if(previous&&reconciliationLinkedOwnershipNature(previous.nature))return Object.assign({},previous,{nature:reconciliationLinkedOwnershipNature(previous.nature),status:'finalized',source:'finalized_bank_record',confidence:previous.confidence||'exact',linkedRecordIds:Array.isArray(previous.linkedRecordIds)?previous.linkedRecordIds:[]});
@@ -6681,7 +6708,10 @@ function reconciliationTransactionOwnership(draft,row,movements){
   return{nature:'',status:sourceNatures.length>1?'needs_review':'unknown',source:sourceNatures.length>1?'mixed_linked_entries':'unlinked',confidence:'unknown',sourceNature:'',candidateNatures:Array.from(new Set(candidateNatures.concat(sourceNatures))),linkedRecordIds,reason:sourceNatures.length>1?'Linked entries belong to different entities. Review the transaction ownership.':'No reliable linked source accounting entity exists yet.',sourceConflict:false};
 }
 function reconciliationPostingNature(draft,rowId,row){
-  const resolution=draft&&draft.resolutions&&draft.resolutions[rowId],manual=draft&&draft.transactionOwnership&&draft.transactionOwnership[rowId],nature=reconciliationOwnershipNature(manual&&manual.nature)||reconciliationOwnershipNature(resolution&&resolution.postingNature)||reconciliationOwnershipNature(row&&row.entityTag&&row.entityTag.nature);
+  const resolution=draft&&draft.resolutions&&draft.resolutions[rowId],manual=draft&&draft.transactionOwnership&&draft.transactionOwnership[rowId];
+  // Only an explicitly saved transfer selection overrides an older reporting tag.
+  if(resolution&&(resolution.claimantTransferSelection||resolution.ownAccountSelection)&&['create_internal_transfer','create_transfer'].includes(resolution.action))return reconciliationOwnershipNature(resolution.postingNature);
+  const nature=reconciliationOwnershipNature(manual&&manual.nature)||reconciliationOwnershipNature(resolution&&resolution.postingNature)||reconciliationOwnershipNature(row&&row.entityTag&&row.entityTag.nature);
   if(nature)return nature;
   const tag=row&&row.entityTag,linkedActions=['accept_match','link_existing','link_multiple_existing','link_multiple_bank_entries','link_with_rounding','vendor_advance_split','split_allocation','opening_vendor_payable_split','create_expense','exclude'];
   const linkedSanki=tag&&tag.nature==='SANKI'&&tag.source==='linked_ledger'&&!tag.sourceConflict&&Array.isArray(tag.linkedRecordIds)&&tag.linkedRecordIds.length;
@@ -7059,7 +7089,7 @@ function draftReconciliationBase(s,draft,options={}){
   const groupOrder={possible_match:0,amount_mismatch:0,matched:1,resolved:1,already_reconciled:1,missing_in_app:2,missing_in_bank:2},rowDate=x=>String((x.bank&&x.bank.date)||(x.app&&x.app.date)||''),rowTime=x=>String((x.bank&&x.bank.timestamp)||(x.bank&&x.bank.date)||(x.app&&x.app.createdAt)||(x.app&&x.app.date)||''),rowSequence=x=>{const match=String(x.id||'').match(/(\d+)$/);return match?Number(match[1]):-1;};rows.sort((x,y)=>{const gx=groupOrder[x.status]??9,gy=groupOrder[y.status]??9;if(gx!==gy)return gx-gy;if(gx===2)return rowDate(x).localeCompare(rowDate(y))||(x.status==='missing_in_app'?0:1)-(y.status==='missing_in_app'?0:1)||rowTime(x).localeCompare(rowTime(y))||rowSequence(x)-rowSequence(y);return Number(!!y.matchingExclusion)-Number(!!x.matchingExclusion)||rowDate(y).localeCompare(rowDate(x))||rowTime(y).localeCompare(rowTime(x))||rowSequence(y)-rowSequence(x);});
   rows.forEach(x=>{if(x.resolution&&x.status!=='already_reconciled')x.originalStatus=x.status,x.status='resolved';});
   const sharedOwnership=isSharedBankReconciliationAccount(draft.account);rows.forEach(row=>{const tag=reconciliationTransactionOwnership(draft,row,allApp);if(!tag)return;row.entityTag=tag;row.ownershipTag=tag;row.transactionNature=tag.nature;row.ownershipEditable=row.status!=='already_reconciled';row.ownershipRequired=row.status!=='already_reconciled'&&!(row.resolution&&row.resolution.action==='bank_reversal_pair');row.ownershipUnresolved=!!tag.sourceConflict||row.ownershipRequired&&!tag.nature;});
-  rows.forEach(row=>{const resolution=row.resolution,selection=resolution&&resolution.ownAccountSelection;if(row.bank&&selection&&['create_internal_transfer','create_transfer'].includes(resolution.action)&&validOwnAccountSelection(selection)&&selection.bankSignature===reconciliationBankStrongSignature(row.bank)&&!(row.entityTag&&row.entityTag.sourceConflict))row.transferAccountNature=reconciliationPostingNature(draft,row.id,row);});
+  rows.forEach(row=>{const resolution=row.resolution,selection=resolution&&resolution.ownAccountSelection;if(row.bank&&selection&&['create_internal_transfer','create_transfer'].includes(resolution.action)&&validOwnAccountSelection(selection,s)&&selection.bankSignature===reconciliationBankStrongSignature(row.bank)&&!(row.entityTag&&row.entityTag.sourceConflict))row.transferAccountNature=reconciliationPostingNature(draft,row.id,row);});
   addPersonalHistoricalSuggestions(s,draft,rows);
   const summary=rows.reduce((o,x)=>(o[x.status]=(o[x.status]||0)+1,o),{}),decisionUnresolvedRows=rows.filter(x=>!['matched','resolved','already_reconciled'].includes(x.status)),ownershipUnresolvedRows=rows.filter(x=>x.ownershipUnresolved).map(x=>x.id),unresolvedRows=rows.filter(x=>decisionUnresolvedRows.includes(x)||x.ownershipUnresolved),unresolved=unresolvedRows.length;
   const card=creditCardByAccount(draft.account),baseOpening=card?num(card.openingOutstanding):reconciliationOpeningBalance(s,draft),priorClosing=openingAnchor.previousClosing;
@@ -8325,28 +8355,28 @@ router.post('/api/expenses/bank-statements/create-incoming',(req,res)=>{
   if(row&&row.reversalReviewRequired)return res.status(409).json({success:false,error:'This credit is marked as a bank reversal. Review its matching debit; do not record it as incoming money or an account transfer.'});
   if(!row||!bank||!(amount>0))return res.status(400).json({success:false,error:'Choose an incoming bank transaction that is missing in the app.'});
   if(!note)return res.status(400).json({success:false,error:'Enter particulars explaining the incoming money.'});
-  const now=new Date().toISOString(),user=req.user&&req.user.username||'system',ownAccountTransfer=sourceKind==='internal'&&b.ownAccountTransfer===true?ownTransferInference(draft,row,String(b.fromNature||'').trim().toUpperCase(),b.fromAccount):null;
-  if(b.claimantTransfer===true&&(draft.originalStatementPeriod||Object.values(s.bankReconciliationApprovals||{}).some(a=>a.draftId===draft.id&&bankReconciliationApprovalIsProtected(a))))return res.status(409).json({success:false,error:'This reconciliation is locked or already approved. Review that approval before changing its transfers.'});
+  const now=new Date().toISOString(),user=req.user&&req.user.username||'system',ownAccountTransfer=sourceKind==='internal'&&b.ownAccountTransfer===true?ownTransferInference(draft,row,String(b.fromNature||'').trim().toUpperCase(),b.fromAccount,s):null;
+  if(sourceKind==='internal'&&(b.claimantTransfer===true||b.ownAccountTransfer===true)&&(draft.originalStatementPeriod||draft.reconstructedFromFinalized||Object.values(s.bankReconciliationApprovals||{}).some(a=>a.draftId===draft.id&&bankReconciliationApprovalIsProtected(a))))return res.status(409).json({success:false,error:'This reconciliation is locked or already approved. Review that approval before changing its transfers.'});
   const claimantTransferSelection=sourceKind==='internal'&&b.claimantTransfer===true?claimantTransferBankSelection(req,draft,row,String(b.fromNature||'').trim().toUpperCase(),allowedTransferAccount(String(b.fromNature||'').trim().toUpperCase(),b.fromAccount,s)):null;
   if(b.claimantTransfer===true&&(!claimantTransferSelection||b.ownAccountTransfer===true))return res.status(403).json({success:false,error:'Choose an authorized claimant transfer with unchanged bank-side evidence.'});
   const receiptAccount=sourceKind==='external'?receiptAccountInference(draft,row):null;
-  let toNature=reconciliationPostingNature(draft,b.rowId,row);if(!toNature&&ownAccountTransfer)toNature=ownAccountTransfer.nature;if(!toNature&&claimantTransferSelection)toNature=claimantTransferSelection.bankNature;if(!toNature&&receiptAccount)toNature=receiptAccount.nature;
+  let toNature=reconciliationPostingNature(draft,b.rowId,row);if(ownAccountTransfer)toNature=ownAccountTransfer.nature;if(claimantTransferSelection)toNature=claimantTransferSelection.bankNature;if(!toNature&&receiptAccount)toNature=receiptAccount.nature;
   if(!toNature)return res.status(409).json({success:false,error:sourceKind==='internal'?'This shared-bank receipt has no reliable bank-side entity. The source account alone cannot prove whether it belongs to SAMAST or PERSONAL. Link an existing verified transaction or review the bank-side ownership evidence; nothing has been recorded.':'This shared-bank receipt has no reliable SAMAST or PERSONAL ownership. Review the receipt evidence before recording it; nothing has been recorded.'});
   const toAccount=allowedTransferAccount(toNature,draft.account,s);
   if(!toAccount)return res.status(400).json({success:false,error:'The receiving account is not valid for this entity.'});
   let transfer=null,receipt=null;
   if(sourceKind==='internal'){
     if(b.ownAccountTransfer===true&&b.classification==='salary_advance_funding')return res.status(400).json({success:false,error:'Use the salary-advance funding workflow so its advance and amount checks remain intact.'});
-    const fromNature=normalizedNature(b.fromNature),fromAccount=allowedTransferAccount(fromNature,b.fromAccount,s),ownAccountSelection=b.ownAccountTransfer===true?prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,ownBankOwnership(draft,row,toNature)):null,classification=claimantTransferSelection?claimantTransferSelection.classification:ownAccountSelection?ownAccountSelection.classification:String(b.classification||(fromNature===toNature?'internal_transfer':'')).trim();
+    const fromNature=normalizedNature(b.fromNature),fromAccount=allowedTransferAccount(fromNature,b.fromAccount,s),ownAccountSelection=b.ownAccountTransfer===true?prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,ownBankOwnership(draft,row,toNature),s):null,classification=claimantTransferSelection?claimantTransferSelection.classification:ownAccountSelection?ownAccountSelection.classification:String(b.classification||(fromNature===toNature?'internal_transfer':'')).trim();
     if(claimantTransferSelection&&b.classification&&b.classification!==classification)return res.status(400).json({success:false,error:'The claimant transfer classification must match its account direction.'});
     if(b.ownAccountTransfer===true&&!ownAccountSelection)return res.status(403).json({success:false,error:'Choose an authorized own-account transfer route.'});
     if(ownAccountSelection)ownAccountSelection.bankSignature=reconciliationBankStrongSignature(bank);
     if(row.entityTag&&(row.entityTag.sourceConflict||row.entityTag.source==='mixed_linked_entries'))return res.status(409).json({success:false,error:'Resolve the conflicting bank-side ownership before recording this transfer.'});
     const adminOwnerContribution=isAdminOwnerContributionTransfer(req,fromNature,toNature,fromAccount,toAccount,classification,bank);
     const ownerPersonalAllowed=canRecordOwnerPersonalTransfer(req,fromNature,toNature,fromAccount,toAccount,classification);
-    if((!approvalNatures(req).includes(fromNature)||!approvalNatures(req).includes(toNature))&&!adminOwnerContribution&&!ownerPersonalAllowed&&!claimantTransferSelection)return res.status(403).json({success:false,error:'You cannot transfer funds for one of these accounting entities.'});
+    if((!approvalNatures(req).includes(fromNature)||!approvalNatures(req).includes(toNature))&&!adminOwnerContribution&&!ownerPersonalAllowed&&!claimantTransferSelection&&!ownAccountSelection)return res.status(403).json({success:false,error:'You cannot transfer funds for one of these accounting entities.'});
     if(!fromAccount)return res.status(400).json({success:false,error:'Choose the internal source account.'});
-    if(fromNature===toNature&&fromAccount.toLowerCase()===toAccount.toLowerCase())return res.status(400).json({success:false,error:'Source and receiving accounts must be different.'});
+    if(fromAccount.toLowerCase()===toAccount.toLowerCase())return res.status(400).json({success:false,error:'Source and receiving accounts must be different.'});
     if(fromNature!==toNature&&!['owner_withdrawal','owner_contribution','inter_entity_loan','reimbursement','salary_advance_funding'].includes(classification))return res.status(400).json({success:false,error:'Choose why money is moving between these entities.'});
     const managedPersonalAllowed=canRecordManagedPersonalInternalTransfer(req,fromNature,toNature,fromAccount,toAccount,classification);
     if(!isOwner(req)&&!(isPrashant(req)&&isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification))&&!adminOwnerContribution&&!ownerPersonalAllowed&&!managedPersonalAllowed&&!ownAccountSelection&&!claimantTransferSelection)return res.status(403).json({success:false,error:'This reconciliation can use only an approved internal-transfer route.'});
@@ -8446,7 +8476,7 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
   if(row.resolution&&(row.resolution.claimantTransferSelection||row.resolution.ownAccountTransfer||row.resolution.ownAccountSelection))return res.status(409).json({success:false,error:'Undo this account-transfer decision before choosing a different transaction action. Its transfer-only ownership must not be reused for an expense or receipt.'});
   if(row.resolution&&row.resolution.rentalBankSplitId)return res.status(409).json({success:false,error:'Undo the combined rent/security receipt first so both accounting parts are reversed safely before changing this decision.'});
   let postingNature=reconciliationPostingNature(draft,b.rowId,row),expenseOwnershipChange=null,ownAccountTransfer=null,ownAccountSelection=null,claimantTransferSelection=null;const postingActions=['link_with_rounding','vendor_advance_split','create_adjustment','create_split_adjustment','create_internal_transfer','split_allocation','opening_vendor_payable_split','exclude'];
-  if(isSharedBankReconciliationAccount(draft.account)&&postingNature==='SANKI'&&['create_adjustment','create_split_adjustment','create_internal_transfer'].includes(b.action))return res.status(409).json({success:false,error:'This SANKI entity comes from an existing vendor payment. Link that payment; it cannot authorize a new shared-bank expense, balance entry or transfer.'});
+  if(isSharedBankReconciliationAccount(draft.account)&&postingNature==='SANKI'&&['create_adjustment','create_split_adjustment','create_internal_transfer'].includes(b.action)&&!(b.action==='create_internal_transfer'&&(b.claimantTransfer===true||b.ownAccountTransfer===true)))return res.status(409).json({success:false,error:'This SANKI entity comes from an existing vendor payment. Link that payment; it cannot authorize a new shared-bank expense, balance entry or transfer.'});
   const categoryExpenseAction=['create_adjustment','create_split_adjustment'].includes(b.action),hasExpenseNature=categoryExpenseAction&&Object.prototype.hasOwnProperty.call(b,'nature');
   if(reconciliationEntityAssignment.stale(draft,b.rowId))return res.status(409).json({success:false,error:'This transaction changed after its bulk entity assignment. Review the original bank evidence before resolving it.'});
   const assignedExpense=categoryExpenseAction&&reconciliationEntityAssignment.assignment(draft,b.rowId);if(assignedExpense&&!hasExpenseNature)postingNature=assignedExpense.nature;
@@ -8575,31 +8605,31 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
     b.paytmTransferTargets=transferTargets;b.paytmOrderTargets=orderTargets;
   }
   if(b.action==='create_internal_transfer'){
+    if((b.claimantTransfer===true||b.ownAccountTransfer===true)&&(draft.originalStatementPeriod||draft.reconstructedFromFinalized||Object.values(s.bankReconciliationApprovals||{}).some(a=>a.draftId===draft.id&&bankReconciliationApprovalIsProtected(a))))return res.status(409).json({success:false,error:'This reconciliation is locked or already approved. Review that approval before changing its transfers.'});
     if(b.claimantTransfer===true){
-      if(draft.originalStatementPeriod||Object.values(s.bankReconciliationApprovals||{}).some(a=>a.draftId===draft.id&&bankReconciliationApprovalIsProtected(a)))return res.status(409).json({success:false,error:'This reconciliation is locked or already approved. Review that approval before changing its transfers.'});
       claimantTransferSelection=claimantTransferBankSelection(req,draft,row,String(b.otherNature||'').trim().toUpperCase(),allowedTransferAccount(String(b.otherNature||'').trim().toUpperCase(),b.otherAccount,s));
       if(!claimantTransferSelection||b.ownAccountTransfer===true)return res.status(403).json({success:false,error:'Choose an authorized claimant transfer with unchanged bank-side evidence.'});
-      if(!postingNature)postingNature=claimantTransferSelection.bankNature;
+      postingNature=claimantTransferSelection.bankNature;
     }
     if(b.ownAccountTransfer===true){
       if(row.entityTag&&(row.entityTag.sourceConflict||row.entityTag.source==='mixed_linked_entries')||row.app||row.resolution)return res.status(409).json({success:false,error:'Review or unmatch the existing source before creating an own-account transfer.'});
-      ownAccountTransfer=ownTransferInference(draft,row,String(b.otherNature||'').trim().toUpperCase(),b.otherAccount);if(!postingNature&&ownAccountTransfer)postingNature=ownAccountTransfer.nature;
+      ownAccountTransfer=ownTransferInference(draft,row,String(b.otherNature||'').trim().toUpperCase(),b.otherAccount,s);if(ownAccountTransfer)postingNature=ownAccountTransfer.nature;
     }
     if(isSharedBankReconciliationAccount(draft.account)&&!postingNature)return res.status(409).json({success:false,error:'This shared-bank transfer has no reliable bank-side entity. The other account alone cannot prove whether this side belongs to SAMAST or PERSONAL. Link an existing verified transfer or review the bank-side ownership evidence; nothing has been recorded.'});
     if(b.otherNature!=null&&!NATURES.includes(String(b.otherNature).trim().toUpperCase()))return res.status(400).json({success:false,error:'Choose a valid transfer counterpart entity.'});
     const reconciledNature=postingNature||normalizedNature(draft.nature),otherNature=String(b.otherNature||reconciledNature).trim().toUpperCase(),otherAccount=allowedTransferAccount(otherNature,b.otherAccount,s),amount=num(row.bank&&row.bank.debit||row.bank&&row.bank.credit);
     if(!row.bank||!(amount>0)||!otherAccount||(otherNature===reconciledNature&&otherAccount===draft.account))return res.status(400).json({success:false,error:'Choose the other account for this bank-confirmed internal transfer.'});
     const incoming=num(row.bank.credit)>0,fromNature=incoming?otherNature:reconciledNature,toNature=incoming?reconciledNature:otherNature,fromAccount=incoming?otherAccount:draft.account,toAccount=incoming?draft.account:otherAccount;
-    ownAccountSelection=b.ownAccountTransfer===true?prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,ownBankOwnership(draft,row,reconciledNature)):null;
+    ownAccountSelection=b.ownAccountTransfer===true?prepareOwnAccountSelection(req,fromNature,toNature,fromAccount,toAccount,ownBankOwnership(draft,row,reconciledNature),s):null;
     if(b.ownAccountTransfer===true&&!ownAccountSelection)return res.status(403).json({success:false,error:'Choose an authorized own-account transfer route.'});
     if(ownAccountSelection)ownAccountSelection.bankSignature=reconciliationBankStrongSignature(row.bank);
     const classification=claimantTransferSelection?claimantTransferSelection.classification:ownAccountSelection?ownAccountSelection.classification:fromNature===toNature?'internal_transfer':ownerPersonalTransferClassification(fromNature,toNature);
     if(b.classification&&String(b.classification)!==classification)return res.status(400).json({success:false,error:'The transfer classification must match the direction of the Owner contribution or withdrawal.'});
     const ownerPersonalAllowed=canRecordOwnerPersonalTransfer(req,fromNature,toNature,fromAccount,toAccount,classification);
     if(otherNature!==reconciledNature&&!ownerPersonalAllowed&&!ownAccountSelection&&!claimantTransferSelection)return res.status(403).json({success:false,error:'Choose a listed Gagan Sir personal bank account and an accessible SANKI business account.'});
-    if((!accountVisibleToReq(req,fromAccount)||!accountVisibleToReq(req,toAccount))&&!ownerPersonalAllowed)return res.status(403).json({success:false,error:'One of these accounts is restricted to the Owner.'});
+    if((!accountVisibleToReq(req,fromAccount)||!accountVisibleToReq(req,toAccount))&&!ownerPersonalAllowed&&!ownAccountSelection)return res.status(403).json({success:false,error:'One of these accounts is restricted to the Owner.'});
     const managedPersonalAllowed=canRecordManagedPersonalInternalTransfer(req,fromNature,toNature,fromAccount,toAccount,classification);
-    if(!isOwner(req)&&isPrashant(req)&&!isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification)&&!ownerPersonalAllowed&&!managedPersonalAllowed&&!claimantTransferSelection)return res.status(403).json({success:false,error:'Choose an approved business internal transfer, an authorized PERSONAL transfer, or Gagan Sir personal contribution/withdrawal.'});
+    if(!isOwner(req)&&isPrashant(req)&&!isPrashantApprovedTransfer(fromNature,toNature,fromAccount,toAccount,classification)&&!ownerPersonalAllowed&&!managedPersonalAllowed&&!claimantTransferSelection&&!ownAccountSelection)return res.status(403).json({success:false,error:'Choose an approved business internal transfer, an authorized PERSONAL transfer, or Gagan Sir personal contribution/withdrawal.'});
     const split=ledgerConnections.transferSplit(row.bank,b.principalAmount,b.chargeAmount);
     if(!split)return res.status(400).json({success:false,error:'Amount received plus bank charge must exactly equal the bank transaction. A bank credit cannot include a sender-side charge.'});
     if(otherNature!==reconciledNature&&split.charge>0&&(reconciledNature!=='SANKI'||!isBankLedgerName(draft.account,s,reconciledNature)))return res.status(400).json({success:false,error:'A confirmed bank charge can be recorded only against the reconciled business bank account.'});
@@ -8685,7 +8715,7 @@ router.post('/api/expenses/bank-statements/create-expense',(req,res)=>{
   const creationConflict=gstRetry?'':bankExpenseCreationConflict(s,draft,row);if(creationConflict)return res.status(409).json({success:false,error:creationConflict});
   if(hasRequestedNature&&(typeof b.nature!=='string'||!NATURES.includes(requestedNature)))return res.status(400).json({success:false,error:'Choose a valid expense entity.'});
   if(!postingNature)return res.status(409).json({success:false,error:'Choose the expense entity before creating this shared-bank expense.'});
-  if(!approvalNatures(req).includes(postingNature)||postingNature==='PERSONAL'&&!canManagePersonalAccounting(req))return res.status(403).json({success:false,error:'You cannot create expenses for the selected accounting entity.'});
+  if(!(hasRequestedNature?bankExpenseNaturesForReq(req,draft.account):approvalNatures(req)).includes(postingNature))return res.status(403).json({success:false,error:'You cannot create expenses for the selected accounting entity.'});
   const selectedHotelTreatment=String(b.hotelTreatment||'').trim(),hotelFields=selectedHotelTreatment?hotelTreatmentFields(selectedHotelTreatment):{};
   if(postingNature==='PERSONAL'&&hotelReporting.isHotelAccount(draft.account)&&!selectedHotelTreatment)return res.status(400).json({success:false,error:'Choose whether this ICICI Bank 0992 payment was a Sewak Park Hotel operating expense or personal use of hotel money.'});
   if(selectedHotelTreatment&&!hotelFields)return res.status(400).json({success:false,error:'Choose Sewak Park Hotel operating expense or Personal expense using hotel funds.'});
@@ -8695,9 +8725,9 @@ router.post('/api/expenses/bank-statements/create-expense',(req,res)=>{
   // generic SANKI ownership tags, transfers, receipts or balance adjustments.
   if(shared&&postingNature==='SANKI'){
     const paying=allowedVendorPaymentAccount(req,'SANKI',draft.account,s);
-    if(!isAdmin(req)||!accountVisibleToReq(req,draft.account)||!paying||paying.claimant||paying.name!==canonicalAccountName(draft.account)||!isSharedBankReconciliationAccount(paying.name))return res.status(403).json({success:false,error:'You cannot fund a SANKI expense from this shared bank account.'});
+    if(!isAdmin(req)||!paying||paying.claimant||paying.name!==canonicalAccountName(draft.account)||!isSharedBankReconciliationAccount(paying.name))return res.status(403).json({success:false,error:'You cannot fund a SANKI expense from this shared bank account.'});
   }
-  if(hasRequestedNature&&!canManagePersonalAccounting(req)&&(assignedExpense&&assignedExpense.nature==='PERSONAL'||reconciliationPostingNature(draft,b.rowId,row)==='PERSONAL'||row.entityTag&&(row.entityTag.nature==='PERSONAL'||row.entityTag.sourceNature==='PERSONAL')))return res.status(403).json({success:false,error:'The Owner must review this PERSONAL transaction before its expense entity can be changed.'});
+  if(hasRequestedNature&&!hasNamedBankAccess(req,draft.account)&&!canManagePersonalAccounting(req)&&(assignedExpense&&assignedExpense.nature==='PERSONAL'||reconciliationPostingNature(draft,b.rowId,row)==='PERSONAL'||row.entityTag&&(row.entityTag.nature==='PERSONAL'||row.entityTag.sourceNature==='PERSONAL')))return res.status(403).json({success:false,error:'The Owner must review this PERSONAL transaction before its expense entity can be changed.'});
   const retainedSharedTag=shared&&row.entityTag&&row.entityTag.nature===postingNature&&!row.entityTag.sourceConflict&&reconciliationPostingNature(draft,b.rowId,row)===postingNature,changeSharedTag=shared&&hasRequestedNature&&!retainedSharedTag;
   if(changeSharedTag&&!isAdmin(req))return res.status(403).json({success:false,error:'Only the Owner or an Admin can choose the transaction entity for this shared-bank expense.'});
   if(shared&&hasRequestedNature&&row.entityTag&&(row.entityTag.sourceConflict||row.entityTag.source==='mixed_linked_entries'||row.entityTag.source==='linked_ledger'&&row.entityTag.sourceNature&&row.entityTag.sourceNature!==postingNature))return res.status(409).json({success:false,error:'This transaction has conflicting linked-source ownership. Review or unmatch the existing source before creating an expense.'});
@@ -8839,7 +8869,7 @@ function applyFinalizedInternalTransfers(draft,username){
     if(duplicate){const error=managedPersonalTransferConflictMessage(duplicate);result.blocked.push({bankRowId,error});audit(s,null,'BANK_CONFIRMED_PERSONAL_TRANSFER_DUPLICATE_BLOCKED','bank_reconciliation',draft.id,{user:username,device:'Web',nature:reconciledNature,account:draft.account,after:personalCandidate,note:error});return;}
     let transfer=(s.transfers||[]).find(x=>!x.accountingExcluded&&x.reconciliationDraft===draft.id&&x.bankRowId===bankRowId);
     const created=!transfer;
-    if(created){s.transferSeq=num(s.transferSeq)+1;transfer={id:'TR-'+String(s.transferSeq).padStart(5,'0'),nature:fromNature,fromNature,toNature,classification,fromAccount,toAccount,amount:split.principal,date:bank.date,proof:'',bankStatementEvidence:true,bankReference:bank.reference||'',note:r.reason,bankRowId,reconciliationDraft:draft.id,createdBy:username,createdAt:now,...(r.ownAccountSelection?{ownAccountSelection:r.ownAccountSelection}:{}),...(r.ownAccountTransfer?{ownAccountTransfer:r.ownAccountTransfer}:{}),...(r.claimantTransferSelection?{claimantTransferSelection:r.claimantTransferSelection}:{})};s.transfers.push(transfer);}
+    if(created){s.transferSeq=num(s.transferSeq)+1;transfer={id:'TR-'+String(s.transferSeq).padStart(5,'0'),nature:fromNature,fromNature,toNature,classification,fromAccount,toAccount,amount:split.principal,date:bank.date,proof:'',bankStatementEvidence:true,bankReference:bank.reference||'',note:r.reason,bankRowId,reconciliationDraft:draft.id,createdBy:username,createdAt:now,...(r.ownAccountSelection?{ownAccountSelection:r.ownAccountSelection}:{}),...(r.ownAccountTransfer?{ownAccountTransfer:r.ownAccountTransfer}:{}),...(r.claimantTransferSelection?{claimantTransferSelection:r.claimantTransferSelection}:{})};tagHotelTransferAccounts(transfer);s.transfers.push(transfer);}
     const chargeRow={id:bankRowId,bank,status:'resolved',resolution:{action:'split_allocation',chargeAmount:split.charge}};
     const pendingCharge=-pendingReconciliationAmount({row:chargeRow,postedMovements:postedBankRowMovements({store:s,draft,rowId:bankRowId,bank,movements:appBankMovements(s,draft.account,draft.nature)})});
     if(pendingCharge>.005){

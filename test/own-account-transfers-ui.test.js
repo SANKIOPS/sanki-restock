@@ -166,7 +166,7 @@ test('new claimant manual mode cannot authorize other PERSONAL routes or incorre
   const ui = claimantHarness(); ui.run(section('    function recordTransfer(', '    function ledgerDisplayParts('));
   ui.fields({ tr_other_from_nature: 'PERSONAL', tr_other_from: 'IndusInd Bank 7883', tr_other_to_nature: 'SAMAST', tr_other_to: 'Arshpreet 1919', tr_other_class: 'reimbursement', tr_other_route: 'direct', tr_other_intermediary: '', tr_other_amount: '100', tr_other_date: '2098-04-23', tr_other_note: 'Reason' }); ui.ctx.el('tr_other_proof').files = [{}];
   ui.ctx.recordTransfer(true); assert.match(ui.messages.at(-1), /approved claimant pair requires/);
-  ui.fields({ tr_other_class: 'owner_contribution', tr_other_to: 'Different claimant' }); ui.ctx.recordTransfer(true); assert.match(ui.messages.at(-1), /only with a SANKI/);
+  ui.fields({ tr_other_class: 'owner_contribution', tr_other_to: 'Different claimant' }); ui.ctx.recordTransfer(true); assert.match(ui.messages.at(-1), /transfer route you have access to/);
   assert.equal(ui.calls.length, 0); assert.equal(ui.uploads.length, 0);
 });
 
@@ -286,7 +286,7 @@ test('unknown accounts, self-transfers, missing proof and unsupported personal r
   const ui = harness(); ui.run(section('    function recordTransfer(', '    function ledgerDisplayParts('));
   ui.fields({ tr_from: 'SAMAST|IndusInd Bank 7883', tr_to: 'SANKI|Axis Bank 3448', tr_amount: '100', tr_class: 'owner_contribution', tr_date: '2026-10-23', tr_note: 'Reason', tr_route: 'direct', tr_intermediary: '' }); ui.ctx.el('tr_proof').files = [{}];
   ui.ctx.recordTransfer(); assert.match(ui.messages.at(-1), /Unknown or ambiguous/);
-  ui.fields({ tr_from: 'PERSONAL|IndusInd Bank 7883', tr_to: 'SAMAST|Samast Bank' }); ui.ctx.recordTransfer(); assert.match(ui.messages.at(-1), /only with a SANKI/);
+  ui.fields({ tr_from: 'PERSONAL|IndusInd Bank 7883', tr_to: 'SAMAST|Samast Bank' }); ui.ctx.recordTransfer(); assert.match(ui.messages.at(-1), /transfer route you have access to/);
   ui.fields({ tr_from: 'SANKI|Axis Bank 3448', tr_to: 'SANKI|Axis Bank 3448' }); ui.ctx.recordTransfer(); assert.match(ui.messages.at(-1), /different accounts/);
   ui.fields({ tr_to: 'SANKI|Counter Cash' }); ui.ctx.el('tr_proof').files = []; ui.ctx.recordTransfer(); assert.match(ui.messages.at(-1), /proof is required/);
   assert.equal(ui.uploads.length, 0); assert.equal(ui.calls.length, 0);
@@ -425,4 +425,28 @@ test('legacy bank-side fallback never supplies expense-container ownership to un
   ui.ctx.bankReconView.account = 'Arshpreet 1919'; ui.ctx.bankEntityTaggingActive = () => false;
   ui.ctx.bankReconView.rows[0].entityTag.sourceConflict = true;
   assert.equal(ui.ctx.bankTransferNature(ui.ctx.bankReconView.rows[0]), '');
+});
+
+test('a SANKI tag on an unmatched 7883 debit preserves the approved Arshpreet route', async () => {
+  const ui = claimantHarness(), row = ui.ctx.bankReconView.rows[0];
+  ui.ctx.cfg.crossEntityExpenseBanks = ['IndusInd Bank 7883', 'ICICI Bank 0992', 'ICICI Bank 0993'];
+  row.status = 'missing_in_app';
+  row.entityTag = { nature: 'SANKI', source: 'manual' };
+  row.bank.debit = 750;
+  assert.equal(ui.ctx.bankTransferNature(row), 'PERSONAL');
+  const option = ui.ctx.bankTransferCounterpart('SANKI|Arshpreet 1919', 'PERSONAL', 'IndusInd Bank 7883');
+  assert.equal(option.claimant, true);
+  assert.equal(option.own, false);
+  assert.equal(row.entityTag.nature, 'SANKI');
+
+  ui.ctx.bankReconForm = { draftId: 'DRAFT-1', rowId: 'bank-1', mode: 'assign' };
+  ui.ctx.bankReconAmount = () => 750;
+  ui.ctx.finishBankReconForm = () => {};
+  ui.fields({ brKind: 'internal_transfer', brRemark: 'Ration donation funds', brPrincipal: '750', brCharge: '0', brOtherAccount: 'SANKI|Arshpreet 1919' });
+  ui.run(line("other=bankTransferCounterpart(el('brOtherAccount').value"));
+  ui.nodes.brSave.listeners.click[0]({ preventDefault() {}, stopImmediatePropagation() {} });
+  await flush();
+  assert.equal(ui.calls[0].body.claimantTransfer, true);
+  assert.equal(ui.calls[0].body.principalAmount, 750);
+  assert.equal(ui.calls[0].body.otherAccount, 'Arshpreet 1919');
 });

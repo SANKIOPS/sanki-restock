@@ -102,7 +102,7 @@ test('an authorized own-transfer preserves manual SAMAST ownership instead of ov
   assert.equal((await view(current)).rows[0].entityTag.nature, 'SAMAST');
   assert.deepEqual(financialSnapshot(), before);
   await seed(current);
-  const deniedBefore = fs.readFileSync(file, 'utf8'), denied = await resolve(current, {}, { role: 'admin', username: 'prashant' });
+  const deniedBefore = fs.readFileSync(file, 'utf8'), denied = await resolve(current, {}, { role: 'admin', username: 'unrelated-admin' });
   assert.equal(denied.status, 403);
   assert.equal(fs.readFileSync(file, 'utf8'), deniedBefore);
 });
@@ -119,7 +119,7 @@ test('a reference-verified SAMAST source cannot be replaced through an own-trans
 });
 
 test('forged own-transfer flag does not grant private-book or private-account privileges', async () => {
-  for (const who of [{ role: 'admin', username: 'unrelated-admin' }, { role: 'admin', username: 'prashant' }, { role: 'accounting', username: 'ordinary-accountant' }, { role: 'claimant', username: 'prashant' }]) {
+  for (const who of [{ role: 'admin', username: 'unrelated-admin' }, { role: 'accounting', username: 'ordinary-accountant' }, { role: 'claimant', username: 'prashant' }]) {
     const current = await seed(), before = fs.readFileSync(file, 'utf8'), rejected = await resolve(current, {}, who);
     assert.equal(rejected.status, 403, JSON.stringify({ who, response: rejected.body }));
     assert.equal(fs.readFileSync(file, 'utf8'), before);
@@ -137,7 +137,7 @@ test('the own-account picker does not turn counterpart selection into private-le
   assert.equal(config.status, 200);
   assert.deepEqual(config.body.accountsByNature.PERSONAL, []);
   for (const route of ['/api/expenses/account-ledger', '/api/expenses/bank-statements']) {
-    const denied = await dispatch(route, { method: 'GET', ...who, query: { nature: 'PERSONAL', account: 'ICICI Bank 0992' } });
+    const denied = await dispatch(route, { method: 'GET', ...who, query: { nature: 'PERSONAL', account: 'Namita 5464' } });
     assert.equal(denied.status, 403);
   }
 });

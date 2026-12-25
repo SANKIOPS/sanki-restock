@@ -17,7 +17,7 @@ function harness(overrides = {}) {
     bankReconView: { account: 'Business Bank', rows: [{ id: 'bank-1', bank: { debit: 100, credit: 0, date: '2098-06-01', reference: 'BANK-REF', description: 'Bank source narration' } }] },
     el(id) {
       if (nodes[id]) return nodes[id];
-      const node = { value: '', _html: '', textContent: '', disabled: false, files: [], style: {}, listeners: {}, options: [], addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }, showModal() { this.open = true; }, close() { this.open = false; }, focus() {} };
+      const node = { value: '', _html: '', textContent: '', disabled: false, files: [], style: {}, listeners: {}, options: [], addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }, replaceChildren() { this._html = ''; }, showModal() { this.open = true; }, close() { this.open = false; }, focus() {} };
       Object.defineProperty(node, 'innerHTML', { get() { return this._html; }, set(value) { this._html = String(value); this.options = [...this._html.matchAll(/<option\b([^>]*)>([^<]*)/g)].map(match => ({ value: (match[1].match(/value="([^"]*)"/) || [null, match[2]])[1], selected: /\bselected\b/.test(match[1]) })); if (this.options.length) this.value = (this.options.find(item => item.selected) || this.options[0]).value; } });
       return nodes[id] = node;
     },
@@ -46,7 +46,7 @@ function harness(overrides = {}) {
   run(section('    function opts(', '    function payingAccountsForNature('));
   run(line('function bankRowNature('));
   return { context, nodes, calls, uploads, categoryReads, vendorReads, run,
-    expense() { ['bankExpenseNatures', 'syncBankExpenseNature'].forEach(name => run(line('function ' + name + '('))); run(line('window.openBankExpense=function')); run(line("el('beSave').addEventListener")); },
+    expense() { ['bankExpenseNatures', 'syncBankExpenseNature', 'samastExpensePayload'].forEach(name => run(line('function ' + name + '('))); run(line('window.openBankExpense=function')); run(line("el('beSave').addEventListener")); },
     incoming() { ['bankIncomingTransferNature', 'bankIncomingSources', 'bankIncomingSource', 'loadSalaryAdvanceCandidates', 'syncBankIncomingClassification', 'syncBankIncomingSource', 'syncBankIncomingAccount', 'syncBankIncoming'].forEach(name => run(line('function ' + name + '('))); run(line("el('biSave').addEventListener")); }
   };
 }
@@ -119,6 +119,25 @@ test('authorized shared-bank vendor-payment access enables SANKI only for direct
     assert.match(h.nodes.beLedgerList.innerHTML, /SANKI Category/);
     assert.equal(h.calls.length, 0, 'opening the form never saves or retags a bank row');
   }
+});
+
+test('authorized bank expense picker offers all three reporting entities and keeps the physical bank fixed', async () => {
+  const h = harness(); h.expense();
+  h.context.cfg.crossEntityExpenseBanks = ['IndusInd Bank 7883', 'ICICI Bank 0992', 'ICICI Bank 0993'];
+  for (const account of h.context.cfg.crossEntityExpenseBanks) {
+    h.context.bankReconView.account = account;
+    h.context.openBankExpense('bank-1');
+    assert.deepEqual(h.nodes.beNature.options.map(item => item.value), ['', 'SANKI', 'SAMAST', 'PERSONAL']);
+    assert.match(h.nodes.beNature.innerHTML, /value="SAMAST">VARDHAN/);
+    assert.equal(h.nodes.beNature.value, '');
+    assert.equal(h.nodes.beAccount.value, account);
+  }
+  fields(h, { beNature: 'PERSONAL', beLedger: 'PERSONAL Category', beVendor: 'Personal Vendor', beParticulars: 'Verified bill', beRemark: 'Bank source checked' });
+  h.context.el('beBillPhoto').files = [{}];
+  click(h, 'beSave'); await flush();
+  assert.equal(h.calls[0].body.nature, 'PERSONAL');
+  assert.equal(h.calls[0].body.rowId, 'bank-1');
+  assert.equal(Object.hasOwn(h.calls[0].body, 'account'), false);
 });
 
 test('shared SANKI choice fails closed without exact vendor-payment, role and approval permissions', () => {
