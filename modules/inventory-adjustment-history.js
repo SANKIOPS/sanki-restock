@@ -68,10 +68,31 @@ async function fetchAdjustmentHistory(query, now = new Date()) {
   throw new Error('Shopify inventory adjustment report exceeded its page limit.');
 }
 
+function readAdjustmentExport(filename, contents, now = new Date()) {
+  const dates = String(filename || '').match(/ - (\d{4}-\d{2}-\d{2}) - (\d{4}-\d{2}-\d{2})\.jsonl$/i);
+  if (!dates || dates[1] !== SINCE || dates[2] < SINCE || dates[2] > dayInStore(now)) {
+    throw new Error('Use the Shopify JSON Lines report covering 1 April 2026 through the export date.');
+  }
+  if (typeof contents !== 'string' || !contents.trim() || contents.length > 5000000) {
+    throw new Error('Select a non-empty Shopify JSON Lines export under 5 MB.');
+  }
+  const until = dates[2], seen = new Set();
+  const rows = contents.trim().split(/\r?\n/).map(line => {
+    let row;
+    try { row = JSON.parse(line); } catch (_) { throw new Error('The file contains invalid JSON Lines.'); }
+    if (!row || row.day < SINCE || row.day > until) throw new Error('A report row is outside the export date range.');
+    const key = JSON.stringify([row.day, row.inventory_item_id, row.inventory_change_reason]);
+    if (seen.has(key)) throw new Error('Group the report by day, inventory item ID and inventory change reason before exporting.');
+    seen.add(key);
+    return row;
+  });
+  return { at: now.toISOString(), since: SINCE, until, byItem: summarize(rows), imported: true };
+}
+
 function validAdjustmentHistory(saved) {
   return Number.isFinite(Date.parse(saved?.at)) && saved.since === SINCE &&
     /^\d{4}-\d{2}-\d{2}$/.test(saved.until) && saved.byItem && typeof saved.byItem === 'object' &&
     !Array.isArray(saved.byItem);
 }
 
-module.exports = { dayInStore, itemKey, summarize, fetchAdjustmentHistory, validAdjustmentHistory };
+module.exports = { dayInStore, itemKey, summarize, fetchAdjustmentHistory, readAdjustmentExport, validAdjustmentHistory };

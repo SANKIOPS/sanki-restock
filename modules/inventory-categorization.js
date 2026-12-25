@@ -252,6 +252,24 @@ router.post('/api/owner/inventory-trousers/move-to-men', async (req, res) => {
   }
 });
 
+router.post('/api/owner/inventory-adjustments/import', (req, res) => {
+  if (!isInventoryOwner(req)) return res.status(403).json({ success: false, error: 'Owner only.' });
+  let imported;
+  try {
+    imported = adjustmentHistory.readAdjustmentExport(req.body?.filename, req.body?.contents);
+  } catch (error) {
+    return res.status(400).json({ success: false, error: error.message });
+  }
+  const previous = adjustmentsCache.read().snapshot;
+  if (previous && previous.until > imported.until) {
+    return res.status(409).json({ success: false, error: 'A more recent Shopify report is already loaded.' });
+  }
+  if (!adjustmentsCache.importSnapshot(imported)) {
+    return res.status(503).json({ success: false, error: 'The import could not be saved.' });
+  }
+  res.json({ success: true, until: imported.until });
+});
+
 router.get('/api/inventory-categorization/catalog', async (req, res) => {
   try {
     res.set('Cache-Control', 'private, no-store');
@@ -265,11 +283,12 @@ router.get('/api/inventory-categorization/catalog', async (req, res) => {
     const options = { includeCosts: owner, includeVendors: owner, includeTrouserMoves: owner };
     if (owner && changed) options.sizeHistory = { sales, adjustments, receipts: sizeHistory.readReceipts() };
     const salesCoverage = sales ? { asOf: sales.asOf, oldestOrderAt: sales.oldestOrderAt } : null;
-    const adjustmentCoverage = adjustments ? { since: adjustments.since, until: adjustments.until, asOf: adjustments.at } : null;
+    const adjustmentCoverage = adjustments ? { since: adjustments.since, until: adjustments.until, asOf: adjustments.at, imported: !!adjustments.imported } : null;
+    const adjustmentAccessDenied = !!report?.refreshError && /access denied|read_reports|not authorized|protected customer/i.test(report.refreshError);
     res.json({ success: true, source: 'Shopify quantities', at: live?.at || null,
       products: changed ? inventoryState.catalog(live, DATA, undefined, options) : null,
       ...(owner ? { historyRevision, salesCoverage, adjustmentCoverage, adjustmentsRefreshing: report.refreshing,
-        adjustmentsUnavailable: !!report.refreshError } : {}), ...refresh });
+        adjustmentsUnavailable: !!report.refreshError, adjustmentAccessDenied } : {}), ...refresh });
   } catch (error) { res.status(502).json({ success: false, error: String(error.message || error) }); }
 });
 

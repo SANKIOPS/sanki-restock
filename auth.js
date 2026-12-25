@@ -152,6 +152,7 @@ function apiRuleFor(p) {
 }
 
 function apiAllowedForUser(user, p, method='GET') {
+  if (p === '/api/owner/inventory-adjustments/import') return rolesOf(user).includes('owner');
   if (/^\/api\/inventory-costs(?:\/|$)/i.test(p)) return rolesOf(user).includes('owner');
   if (p === '/api/daily-sop' || p.startsWith('/api/daily-sop/')) return isPrashant(user) || rolesOf(user).includes('owner');
   // Meta Ads is independently delegated per person. Grant the complete

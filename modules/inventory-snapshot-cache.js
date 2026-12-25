@@ -21,13 +21,14 @@ function createSnapshotCache({ fetchSnapshot, file, now = Date.now, ttl = 60000,
     } catch (_) { /* A missing or invalid display cache requires an initial read. */ }
   }
   function save(value) {
-    if (!file) return;
+    if (!file) return true;
     const temporary = file + '.' + crypto.randomUUID() + '.tmp';
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
       fs.renameSync(temporary, file);
-    } catch (_) { try { fs.unlinkSync(temporary); } catch (_) {} }
+      return true;
+    } catch (_) { try { fs.unlinkSync(temporary); } catch (_) {} return false; }
   }
   async function snapshot(force = false) {
     if (!force && current && now() - Date.parse(current.at) < ttl) return current;
@@ -53,6 +54,13 @@ function createSnapshotCache({ fetchSnapshot, file, now = Date.now, ttl = 60000,
     return { snapshot: display || null, refreshing: !!inflight, stale: !current || !!inflight || now() - Date.parse(current.at) >= ttl, refreshError: error };
   }
   function invalidate() { generation++; current = null; error = null; retryAt = 0; }
-  return { snapshot, read, invalidate };
+  function importSnapshot(value) {
+    if (!validate(value) || !save(value)) return false;
+    generation++;
+    display = value;
+    current = null;
+    return true;
+  }
+  return { snapshot, read, invalidate, importSnapshot };
 }
 module.exports = { createSnapshotCache };

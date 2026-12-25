@@ -238,7 +238,7 @@ function productOpenRefreshHarness() {
     setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},fetch:url=>new Promise((resolve,reject)=>requests.push({url,resolve:body=>resolve({ok:true,json:async()=>body}),reject}))};
   vm.runInNewContext(ui.slice(ui.indexOf('function cancelProductOpen('),ui.indexOf('var lightbox=')),c);
   vm.runInNewContext(ui.slice(ui.indexOf('function afterTrouserMove('),ui.indexOf('function renderTrouserActions(')),c);
-  vm.runInNewContext(ui.slice(ui.indexOf('function refreshStock('),ui.indexOf("document.getElementById('refreshStock').onclick=")),c);
+  vm.runInNewContext(ui.slice(ui.indexOf('function refreshStock('),ui.indexOf("document.getElementById('adjustmentFile').onchange=")),c);
   const hook=ui.indexOf("window.addEventListener('inventory:open-product'");vm.runInNewContext(ui.slice(hook,ui.indexOf('\n})();',hook)),c);
   const input=ui.indexOf("document.getElementById('search').oninput=");vm.runInNewContext(ui.slice(input,ui.indexOf("document.getElementById('reset').onclick=",input)),c);
   vm.runInNewContext(ui.slice(ui.indexOf('function buildFilters('),ui.indexOf('function thumb(')),c);

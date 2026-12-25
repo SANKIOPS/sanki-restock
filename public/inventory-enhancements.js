@@ -373,14 +373,35 @@ function refreshStock(force){
   }
   document.getElementById('stockSource').textContent=(stockAt?'Shopify quantities · Last confirmed update '+new Date(stockAt).toLocaleString():'Waiting for the first confirmed Shopify quantities')+(d.refreshing?' · Refreshing in the background…':'')+(d.refreshError?' · Refresh failed: '+d.refreshError+' · Previous quantities remain visible.':'')+' · Total owned includes cleaning, not-for-sale and committed pieces. Warehouse racks follow RIS SHEET NEW UPDATE.xlsx and approved movements. Display is one location.';
   if(!stockAt)document.getElementById('rows').innerHTML='<tr><td colspan="9" class="empty">'+(d.refreshError?'Unable to confirm quantities. Use Refresh quantities to retry.':'Loading confirmed quantities. The catalogue will appear when Shopify responds.')+'</td></tr>';
-  if(d.adjustmentsUnavailable||d.adjustmentsRefreshing&&!d.adjustmentCoverage){
-   document.getElementById('stockSource').textContent+=d.adjustmentsRefreshing?' · Loading Shopify stock adjustments…':
-    d.adjustmentCoverage?' · Showing last synced stock adjustments.':' · Shopify stock adjustment history unavailable.';
+  if(d.adjustmentsUnavailable||d.adjustmentsRefreshing&&!d.adjustmentCoverage||d.adjustmentCoverage?.imported){
+   document.getElementById('stockSource').textContent+=d.adjustmentCoverage?.imported
+    ? ' · Shopify stock adjustments imported through '+d.adjustmentCoverage.until+'.'
+    : d.adjustmentsRefreshing?' · Loading Shopify stock adjustments…':
+      d.adjustmentCoverage?' · Showing last synced stock adjustments.':' · Shopify stock adjustment history unavailable.';
   }
+  var importControl=document.getElementById('adjustmentImport');
+  if(importControl)importControl.hidden=!(d.historyRevision&&(d.adjustmentsUnavailable||d.adjustmentCoverage?.imported));
   if(d.refreshing||d.adjustmentsRefreshing&&!d.adjustmentCoverage)stockTimer=setTimeout(function(){refreshStock(false)},3000);
   if(!stockQueued)retryProductOpen(!!d.refreshing,d.refreshError);
  }).catch(function(e){if(request!==stockRequest)return;document.getElementById('stockSource').textContent='Shopify inventory could not be refreshed: '+e.message+(stockAt?' · Last confirmed update '+new Date(stockAt).toLocaleString()+'. Previous quantities remain visible.':'');if(!stockQueued)retryProductOpen(false,e.message);if(!stockAt)document.getElementById('rows').innerHTML='<tr><td colspan="9" class="empty">Unable to confirm quantities. Use Refresh quantities to retry.</td></tr>'}).finally(function(){stockLoading=false;b.disabled=false;if(stockQueued){stockQueued=false;refreshStock(true)}})
 }
+document.getElementById('adjustmentFile').onchange=async function(event){
+ var input=event.currentTarget,file=input.files[0],status=document.getElementById('adjustmentImportStatus');
+ if(!file)return;
+ if(file.size>5000000){status.textContent='Choose a JSON Lines export under 5 MB.';input.value='';return}
+ input.disabled=true;status.textContent='Importing Shopify history…';
+ try{
+  var response=await fetch('/api/owner/inventory-adjustments/import',{
+   method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({filename:file.name,contents:await file.text()})
+  });
+  var result=await response.json();
+  if(!response.ok||!result.success)throw new Error(result.error||'Could not import Shopify history.');
+  status.textContent='Imported through '+result.until+'.';
+  refreshStock(false);
+ }catch(error){status.textContent=error.message}
+ finally{input.value='';input.disabled=false}
+};
 document.getElementById('refreshStock').onclick=function(){refreshStock(true)};window.addEventListener('storage',function(e){if(e.key==='sanki_inventory_care_updated')refreshStock(false)});setInterval(function(){if(!document.hidden)refreshStock(false)},60000);refreshStock(false);
 window.addEventListener('inventory:barcode-match',function(e){cancelProductOpen();barcodeHandle=e.detail.handle;var p=products.find(function(x){return x.handle===barcodeHandle}),matched=p&&(p.variants||[]).find(function(v){return String(v.sku||'').trim().toLowerCase()===e.detail.sku.trim().toLowerCase()});if(p&&typeof activeStore!=='undefined')activeStore=String(p.collection||'')==='SANKI Funky'?'stockly':'sanki';mode=matched?(Number(matched.availableQty||0)>0?'all':'outOfStock'):p&&!view.includes(p,'all')?'outOfStock':'all';filters={};page=1;q=e.detail.sku.trim().toLowerCase();document.getElementById('search').value=e.detail.sku;expandedHandle=p?p.handle:'';normalizeFilters();render();if(p)loadDetails(p)});
 window.addEventListener('inventory:open-product',function(e){requestProductOpen(e.detail.handle)});

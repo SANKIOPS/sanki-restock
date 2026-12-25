@@ -148,3 +148,21 @@ test('custom POS SKU sales, later corrections, and inter-location movements reco
   assert.equal(stockHistory(items[3], receiptStore, sales, unique, null, 0).recordedAdjustedOutQty, undefined);
   assert.equal(stockHistory(items[3], receiptStore, sales, unique, { ...report, byItem: {} }, 0).unexplainedQty, 1);
 });
+
+test('the owner can load an official adjustment export without changing inventory quantities', () => {
+  const { readAdjustmentExport } = require('../modules/inventory-adjustment-history');
+  const endpoint = '/api/owner/inventory-adjustments/import';
+  assert.equal(apiAllowedForUser({ roles: ['admin'] }, endpoint, 'POST'), false);
+  assert.equal(apiAllowedForUser({ roles: ['inventory'] }, endpoint, 'POST'), false);
+  assert.equal(apiAllowedForUser({ roles: ['owner'] }, endpoint, 'POST'), true);
+  const now = new Date('2026-12-25T08:00:00Z');
+  const filename = 'Inventory adjustment changes - 2026-04-01 - 2026-12-25.jsonl';
+  const row = JSON.stringify({ day: '2026-10-08', inventory_item_id: 32,
+    inventory_change_reason: 'manual_adjustment', inventory_adjustment_change: -1 });
+  const imported = readAdjustmentExport(filename, row, now);
+  assert.equal(imported.imported, true);
+  assert.equal(imported.until, '2026-12-25');
+  assert.deepEqual(imported.byItem[32], [{ day: '2026-10-08', removed: 1, manual: 1 }]);
+  assert.throws(() => readAdjustmentExport(filename, row + '\n' + row, now), /Group the report/);
+  assert.throws(() => readAdjustmentExport(filename.replace('04-01', '11-01'), row, now), /1 April/);
+});
