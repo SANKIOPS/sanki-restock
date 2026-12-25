@@ -2583,6 +2583,47 @@ test('unmatched reconciliation rows are grouped into chronological date blocks',
 
 test('expanding account trails cannot destroy or hide the universal reconciliation panel',()=>{const html=fs.readFileSync(path.join(__dirname,'..','public','expenses.html'),'utf8'),trail=html.slice(html.indexOf('window.loadMoneyTrail='),html.indexOf('window.deleteTransfer='));assert.doesNotMatch(trail,/appendChild\(recon\)/);assert.match(trail,/Upload or reconcile statement/);assert.match(html,/if\(recon\).*recon\.style\.display=reconcileEligible&&!isPaytmClearing\?'block':'none'/);assert.ok(html.indexOf('id="ledgerRecon"')<html.indexOf('id="ledgerTable"'));assert.match(html,/\(el\('ledgerRecon'\)\|\|el\('lg_account'\)\)\.scrollIntoView/);});
 
+test('strict matching suggests a unique generic IndusInd credit against an existing incoming transfer',t=>{
+  const file=path.join(tempDir,'expenses.json'),original=fs.existsSync(file)?fs.readFileSync(file,'utf8'):null;
+  t.after(()=>original===null?fs.rmSync(file,{force:true}):fs.writeFileSync(file,original));
+  const store=original===null?{}:JSON.parse(original),account='IndusInd Bank 8181',date='2098-12-23',draftId='BRD-INDUSIND-SUGGEST',transferId='TR-40001';
+  const reference='66481768584',bank={date,description:'Credit-Transfer From IndusInd Account/'+reference+' 2',reference,credit:50000,debit:0,balance:50000};
+  const transfer={id:transferId,nature:'SANKI',fromNature:'SANKI',toNature:'SANKI',fromAccount:'Arshpreet Cash',toAccount:account,date,amount:50000};
+  store.oneTimeMigrations={...store.oneTimeMigrations,'auto-match-balanced-same-date-amount-groups-v1':{appliedAt:date}};
+  store.transfers=[transfer];
+  const draft={id:draftId,account,nature:'SANKI',transactions:[bank],summary:{from:date,to:date,openingBalance:0,closingBalance:50000,totalCredits:50000,totalDebits:0,validated:true},resolutions:{},matchingPolicy:'strict_identity_v3',expiresAt:'2099-01-01T00:00:00.000Z'};
+  store.bankReconciliationDrafts={[draftId]:draft};
+  const preview=()=>{fs.writeFileSync(file,JSON.stringify(store));return invoke('POST','/api/expenses/bank-statements/reconcile',{role:'owner',body:{draftId,account:draft.account}}).body;};
+  const first=preview(),suggestion=first.rows.find(row=>row.bank);
+  assert.equal(suggestion.status,'possible_match');
+  assert.equal(suggestion.app.id,transferId);
+  assert.match(suggestion.matchExplanation,/confirm against the transfer proof/);
+  assert.equal(first.rows.some(row=>row.status==='missing_in_bank'&&row.app?.id===transferId),false);
+  const decision=invoke('POST','/api/expenses/bank-statements/resolve',{role:'owner',body:{draftId,rowId:suggestion.id,action:'accept_match',reason:'Verified original transfer proof and bank reference'}});
+  assert.equal(decision.status,200,JSON.stringify(decision.body));
+  const saved=JSON.parse(fs.readFileSync(file,'utf8'));
+  assert.equal(saved.bankReconciliationDrafts[draftId].resolutions[suggestion.id].appId,transferId);
+  assert.deepEqual(saved.transfers,[transfer]);
+
+  store.transfers.push({...transfer,id:'TR-40002'});
+  assert.equal(preview().rows.find(row=>row.bank).status,'missing_in_app','an equal-amount competing transfer requires separate review');
+  store.transfers.pop();
+
+  transfer.bankReference='OTHER-REFERENCE';
+  assert.equal(preview().rows.find(row=>row.bank).status,'missing_in_app','an existing different reference cannot be replaced by the amount');
+  transfer.bankReference=reference;
+  assert.equal(preview().rows.find(row=>row.bank).status,'matched','the exact bank reference permits automatic matching');
+
+  transfer.bankReference='';
+  transfer.toAccount=draft.account='IndusInd Bank 7883';
+  transfer.toNature=draft.nature='SAMAST';
+  draft.transactionOwnership={'bank-0':{nature:'SANKI',reason:'Manually reviewed'}};
+  const held=preview().rows.find(row=>row.bank);
+  assert.equal(held.status,'missing_in_app');
+  assert.equal(held.ownershipCandidateSuppressed.appId,transferId);
+  assert.equal(held.ownershipCandidateSuppressed.entity,'SAMAST');
+});
+
 test('balanced policy auto-matches unique exact date amount and direction despite different narration',()=>{
   const expenseFile=path.join(tempDir,'expenses.json'),stored=JSON.parse(fs.readFileSync(expenseFile,'utf8')),baseline=JSON.parse(JSON.stringify(stored)),account='ICICI Bank 0993',date='2098-03-01';
   stored.expenses['EX-ZOMATO-UNIQUE']={id:'EX-ZOMATO-UNIQUE',date,nature:'PERSONAL',status:'paid',approvedAt:date+'T10:00:00Z',vendor:'Onl UPI',particulars:'Meal',amount:571.17,paidAmount:571.17,payments:[{id:'PAY-001',date,amount:571.17,account}]};
