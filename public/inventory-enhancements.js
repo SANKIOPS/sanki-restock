@@ -5,7 +5,7 @@ window.sankiInventoryAccess.then(function(access){accessReady=true;canCare=acces
 var barcodeHandle='',detailInflight={},pendingProductOpen=null,view=window.SankiInventoryView;
 var products=[],legacyMode=SankiNavigation.choice('view',['all','catalogue','owned','soldOut','outOfStock','lowStock','available','cleaning','miscellaneous','other','funky','casuals','display','warehouse','attention'],'all'),activeStore=SankiNavigation.choice('store',['sanki','stockly'],legacyMode==='funky'?'stockly':'sanki'),mode=legacyMode==='funky'||legacyMode==='casuals'?'all':legacyMode,filters={},q=SankiNavigation.text('search',/^[^<>]*$/,''),expandedHandle='',details={},attentionData=null,attentionLoading=false,attentionFilters={articleGroup:'',category:'',productType:'',gender:'',collection:''},attentionSelected=new Set();
 var selectedTrousers=new Set(),recentTrouserMoves=new Set(),savingTrouserMoves=false,trouserMoveMessage='';
-var sizeFamilyChoice=new Map(),salesCoverage=null;
+var sizeFamilyChoice=new Map(),salesCoverage=null,adjustmentCoverage=null,historyRevision="";
 var fields={Category:'category','Product type':'productType',Gender:'gender',Collection:'collection',Fit:'fit',Design:'design',Fabric:'fabric',Season:'season',Sleeves:'sleeves'};
 var filterKeys={Vendor:'vendor',Colour:'colour',Size:'size',Location:'location','Cost status':'cost_status'};
 Object.keys(fields).concat(Object.keys(filterKeys)).forEach(function(label){filters[label]=SankiNavigation.text('filter_'+(fields[label]||filterKeys[label]),/^[^<>]*$/,'');});
@@ -92,8 +92,17 @@ function receivedNote(){
 }
 function soldNote(){
  if(!salesCoverage)return 'Shopify sales history unavailable.';
- return 'Recorded Shopify sales after item refunds. Synced '+new Date(salesCoverage.asOf).toLocaleDateString()+
+ return 'Recorded Shopify sales after item refunds, including custom POS lines named with an exact, unique SKU. Synced '+new Date(salesCoverage.asOf).toLocaleDateString()+
   (salesCoverage.oldestOrderAt?' · earliest recorded order '+new Date(salesCoverage.oldestOrderAt).toLocaleDateString():'')+'.';
+}
+function adjustmentNote(){
+ return adjustmentCoverage
+  ? 'Net pieces removed in recorded Shopify stock adjustments from '+adjustmentCoverage.since+' through '+adjustmentCoverage.until+
+    '. Matching manual deductions for custom POS sales are counted under Sold.'
+  : 'Shopify stock adjustment history is unavailable.';
+}
+function unexplainedNote(){
+ return 'Recorded receipts minus sales, stock adjustments and stock still owned. An incomplete history can leave a gap.';
 }
 function ownedStockSummary(p){
  var held=Number(p.cleaningQty||0)+Number(p.notForSaleQty||0)+Number(p.committedQty||0)+Number(p.otherUnavailableQty||0);
@@ -101,8 +110,10 @@ function ownedStockSummary(p){
  var rows=[
   ['Received',historyCount(p.stockTotals,'received','—'),receivedNote()],
   ['Available',Number(p.availableQty||0).toLocaleString(),'Available pieces in the current view.'],
-  ['Sold',historyCount(p.stockTotals,'sold','—'),soldNote()]
+  ['Sold',historyCount(p.stockTotals,'sold','—'),soldNote()],
+  ['Adjusted out',historyCount(p.stockTotals,'adjustedOut','—'),adjustmentNote()]
  ];
+ if(p.stockTotals.unexplained>0)rows.push(['Unexplained',historyCount(p.stockTotals,'unexplained','—'),unexplainedNote()]);
  if(held>0)rows.push(['Held',held.toLocaleString(),'Pieces in cleaning, committed or otherwise unavailable.']);
  return '<dl class="owned-stock-summary">'+rows.map(function(row){
   return '<div title="'+esc(row[2])+'"><dt>'+row[0]+'</dt><dd>'+row[1]+'</dd></div>';
@@ -112,7 +123,8 @@ function sizeHistoryRows(table){
  var entries=[table.totals].concat(table.cells);
  var rows=[['Available','available','Shopify available stock across locations.']];
  if(canMoveTrousers){
-  rows=[['Received','received',receivedNote()]].concat(rows,[['Sold','sold',soldNote()]]);
+  rows=[['Received','received',receivedNote()]].concat(rows,[['Sold','sold',soldNote()],['Adjusted out','adjustedOut',adjustmentNote()]]);
+  if(table.totals.unexplained>0)rows.push(['Unexplained','unexplained',unexplainedNote()]);
  }
  return '<div class="size-grid" role="table" aria-label="Stock by size">'+
   '<div role="row" class="size-grid-head"><span role="columnheader">Size</span>'+
@@ -123,7 +135,7 @@ function sizeHistoryRows(table){
     entries.map(function(cell){
      var known=key==='available'?cell.variants:cell[key+'Known'];
      var display=historyCount(cell,key,'—');
-     var explanation=known?title:'No confirmed '+row[0].toLowerCase()+' quantity.';
+     var explanation=known||key==='adjustedOut'?title:'No confirmed '+row[0].toLowerCase()+' quantity.';
      return '<span role="cell" title="'+explanation+'">'+display+'</span>';
     }).join('')+'</div>';
   }).join('')+'</div>';
@@ -353,12 +365,19 @@ function renderPagination(pages,count){var nav=document.getElementById('paginati
 function refreshStock(force){
  if(stockLoading){stockQueued=stockQueued||force;return}
  stockLoading=true;clearTimeout(stockTimer);var request=++stockRequest,b=document.getElementById('refreshStock');b.disabled=true;
- fetch('/api/inventory-categorization/catalog?knownAt='+encodeURIComponent(stockAt)+(force?'&refresh=1':'')).then(function(r){return r.json().then(function(d){if(!r.ok||!d.success)throw new Error(d.error||'Shopify quantities unavailable');return d})}).then(function(d){
+ fetch('/api/inventory-categorization/catalog?knownAt='+encodeURIComponent(stockAt)+'&knownHistory='+encodeURIComponent(historyRevision)+(force?'&refresh=1':'')).then(function(r){return r.json().then(function(d){if(!r.ok||!d.success)throw new Error(d.error||'Shopify quantities unavailable');return d})}).then(function(d){
   if(request!==stockRequest)return;
-  if(d.products){products=d.products.map(afterTrouserMove);stockAt=d.at;salesCoverage=d.salesCoverage||null;normalizeFilters();render()}
+  if(d.products){
+   products=d.products.map(afterTrouserMove);stockAt=d.at;historyRevision=d.historyRevision||'';
+   salesCoverage=d.salesCoverage||null;adjustmentCoverage=d.adjustmentCoverage||null;normalizeFilters();render();
+  }
   document.getElementById('stockSource').textContent=(stockAt?'Shopify quantities · Last confirmed update '+new Date(stockAt).toLocaleString():'Waiting for the first confirmed Shopify quantities')+(d.refreshing?' · Refreshing in the background…':'')+(d.refreshError?' · Refresh failed: '+d.refreshError+' · Previous quantities remain visible.':'')+' · Total owned includes cleaning, not-for-sale and committed pieces. Warehouse racks follow RIS SHEET NEW UPDATE.xlsx and approved movements. Display is one location.';
   if(!stockAt)document.getElementById('rows').innerHTML='<tr><td colspan="9" class="empty">'+(d.refreshError?'Unable to confirm quantities. Use Refresh quantities to retry.':'Loading confirmed quantities. The catalogue will appear when Shopify responds.')+'</td></tr>';
-  if(d.refreshing)stockTimer=setTimeout(function(){refreshStock(false)},3000);
+  if(d.adjustmentsUnavailable||d.adjustmentsRefreshing&&!d.adjustmentCoverage){
+   document.getElementById('stockSource').textContent+=d.adjustmentsRefreshing?' · Loading Shopify stock adjustments…':
+    d.adjustmentCoverage?' · Showing last synced stock adjustments.':' · Shopify stock adjustment history unavailable.';
+  }
+  if(d.refreshing||d.adjustmentsRefreshing&&!d.adjustmentCoverage)stockTimer=setTimeout(function(){refreshStock(false)},3000);
   if(!stockQueued)retryProductOpen(!!d.refreshing,d.refreshError);
  }).catch(function(e){if(request!==stockRequest)return;document.getElementById('stockSource').textContent='Shopify inventory could not be refreshed: '+e.message+(stockAt?' · Last confirmed update '+new Date(stockAt).toLocaleString()+'. Previous quantities remain visible.':'');if(!stockQueued)retryProductOpen(false,e.message);if(!stockAt)document.getElementById('rows').innerHTML='<tr><td colspan="9" class="empty">Unable to confirm quantities. Use Refresh quantities to retry.</td></tr>'}).finally(function(){stockLoading=false;b.disabled=false;if(stockQueued){stockQueued=false;refreshStock(true)}})
 }

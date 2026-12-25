@@ -5,13 +5,19 @@ const crypto = require('crypto');
 
 // Display snapshots can survive a restart. They are never used to authorize a
 // stock write: snapshot(true) always waits for a current Shopify result.
-function createSnapshotCache({ fetchSnapshot, file, now = Date.now, ttl = 60000, retryDelay = 30000 }) {
+function validInventorySnapshot(saved) {
+  const names = ['available', 'on_hand', 'committed', 'quality_control', 'damaged', 'reserved', 'safety_stock'];
+  return Number.isFinite(Date.parse(saved.at)) && saved.mapping && Array.isArray(saved.items) &&
+    saved.items.every(i => i.id && i.product?.handle && Array.isArray(i.levels) &&
+      i.levels.every(l => names.every(k => Number.isSafeInteger(l[k]))));
+}
+
+function createSnapshotCache({ fetchSnapshot, file, now = Date.now, ttl = 60000, retryDelay = 30000, validate = validInventorySnapshot }) {
   let current, display, inflight, generation = 0, error = null, retryAt = 0;
   if (file) {
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const names = ['available', 'on_hand', 'committed', 'quality_control', 'damaged', 'reserved', 'safety_stock'];
-      if (Number.isFinite(Date.parse(saved.at)) && saved.mapping && Array.isArray(saved.items) && saved.items.every(i => i.id && i.product?.handle && Array.isArray(i.levels) && i.levels.every(l => names.every(k => Number.isSafeInteger(l[k]))))) display = saved;
+      if (validate(saved)) display = saved;
     } catch (_) { /* A missing or invalid display cache requires an initial read. */ }
   }
   function save(value) {

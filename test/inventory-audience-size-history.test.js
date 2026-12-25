@@ -113,3 +113,38 @@ test('per-size history uses confirmed receipts and net recorded sales independen
   assert.deepEqual(stockHistory({ sku: 'CC' }, receipts, null, unique), { recordedReceivedQty: null, recordedSoldQty: null });
   assert.deepEqual(stockHistory(item, receipts, sales, uniqueSkus([item, { ...item, variantId: '31' }])), { recordedReceivedQty: null, recordedSoldQty: null });
 });
+
+test('custom POS SKU sales, later corrections, and inter-location movements reconcile once', async () => {
+  const { fetchAdjustmentHistory } = require('../modules/inventory-adjustment-history');
+  const line = (day, id, reason, qty) => ({
+    day, inventory_item_id: id, inventory_change_reason: reason, inventory_adjustment_change: qty
+  });
+  const received = ['A26', 'A28', 'A30', 'A32'].map((sku, i) => ({ sku, qty: i === 3 ? 2 : 1 }));
+  const items = received.map(({sku}, i) => ({ id: String(i + 1), variantId: String(i + 11), sku, tracked: true }));
+  const receiptStore = recordedReceipts({ pos: { po: { status: 'posted', lines: received } } });
+  const orders = Object.fromEntries(items.map((item, i) => [item.sku, {
+    sourceName: 'pos', createdAt: '2026-09-29T12:00:00Z', financialStatus: 'paid',
+    lineItems: [i === 1 ? { title: 'a28', qty: 1 } : { variantId: item.variantId, qty: 1 }]
+  }]));
+  orders.website = { sourceName: 'web', financialStatus: 'paid', lineItems: [{ title: 'A32', qty: 1 }] };
+  orders.cancelled = { sourceName: 'pos', cancelledAt: '2026-09-30', financialStatus: 'paid', lineItems: [{ title: 'A32', qty: 4 }] };
+  const sales = recordedSales({ sync: { lastSyncedAt: '2026-12-25T08:00:00Z' }, orders });
+  const report = await fetchAdjustmentHistory(async (query, variables) => {
+    assert.match(query, /shopifyqlQuery/);
+    assert.match(variables.report, /SINCE 2026-04-01 UNTIL 2026-12-25/);
+    return { shopifyqlQuery: { parseErrors: [], tableData: { rows: [
+      line('2026-10-05','4','manual_adjustment',2),
+      line('2026-10-08','2','manual_adjustment',-1),
+      line('2026-10-08','4','manual_adjustment',-1),
+      line('2026-10-12','4','correction',0)
+    ] } } };
+  }, new Date('2026-12-25T08:00:00Z'));
+  const unique = uniqueSkus(items);
+  const result = items.map(item => stockHistory(item, receiptStore, sales, unique, report, 0));
+  assert.deepEqual(result.map(row => row.recordedSoldQty), [1, 1, 1, 1]);
+  assert.deepEqual(result.map(row => row.recordedAdjustedOutQty), [0, 0, 0, 1]);
+  assert.deepEqual(result.map(row => row.unexplainedQty), [0, 0, 0, 0]);
+  assert.equal(stockHistory(items[1], receiptStore, sales, uniqueSkus([...items, { sku: 'A28' }]), report, 0).recordedSoldQty, 0);
+  assert.equal(stockHistory(items[3], receiptStore, sales, unique, null, 0).recordedAdjustedOutQty, undefined);
+  assert.equal(stockHistory(items[3], receiptStore, sales, unique, { ...report, byItem: {} }, 0).unexplainedQty, 1);
+});

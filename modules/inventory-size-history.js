@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { dayInStore, itemKey } = require('./inventory-adjustment-history');
 const dataDir = process.env.DATA_PATH ? path.dirname(process.env.DATA_PATH) : path.join(__dirname, '..');
 const orderFile = process.env.ORDERS_PATH || path.join(dataDir, 'orders.json');
 const purchaseFile = process.env.PROCUREMENT_PATH || path.join(dataDir, 'procurement.json');
@@ -27,7 +28,7 @@ function recordedReceipts(store) {
 }
 
 function recordedSales(store) {
-  const byVariant = new Map(), byUnlinkedSku = new Map();
+  const byVariant = new Map(), byUnlinkedSku = new Map(), customPosBySku = new Map();
   const asOf = Date.parse(store.sync?.lastSyncedAt || '');
   const count = Object.keys(store.orders || {}).length;
   if (!Number.isFinite(asOf)) return null;
@@ -43,14 +44,22 @@ function recordedSales(store) {
         if (id) refunds.set(id, (refunds.get(id) || 0) + (pieces(line.qty) || 0));
       }
     }
+    const pos = String(order.sourceName || order.channel || '').toLowerCase() === 'pos';
+    const day = pos ? dayInStore(order.processedAt || order.createdAt) : '';
     for (const line of order.lineItems || []) {
       const id = variantKey(line.variantId), sku = skuKey(line.sku);
       const qty = Math.max(0, (pieces(line.qty) || 0) - (refunds.get(String(line.id || '')) || 0));
       const map = id ? byVariant : byUnlinkedSku, key = id || sku;
       if (key && qty) map.set(key, (map.get(key) || 0) + qty);
+      if (pos && qty && !id && !sku && !line.productId) {
+        const title = skuKey(line.title);
+        if (!title) continue;
+        if (!customPosBySku.has(title)) customPosBySku.set(title, []);
+        customPosBySku.get(title).push({ day, qty });
+      }
     }
   }
-  return { byVariant, byUnlinkedSku, asOf: new Date(asOf).toISOString(),
+  return { byVariant, byUnlinkedSku, customPosBySku, asOf: new Date(asOf).toISOString(),
     oldestOrderAt: count && Number.isFinite(oldest) ? new Date(oldest).toISOString() : null };
 }
 
@@ -83,15 +92,45 @@ function uniqueSkus(items) {
   return new Set([...counts].filter(([, count]) => count === 1).map(([sku]) => sku));
 }
 
-function stockHistory(item, receipts, sales, unique) {
+function overlappingPosQty(custom, days, excess, since) {
+  if (excess <= 0 || !custom.length) return 0;
+  const sales = custom.filter(sale => sale.day >= since).sort((a, b) => a.day.localeCompare(b.day));
+  let matched = 0, pending = 0, index = 0;
+  for (const day of days) {
+    while (index < sales.length && sales[index].day <= day.day) pending += sales[index++].qty;
+    const qty = Math.min(pending, day.manual, excess - matched);
+    matched += qty;
+    pending -= qty;
+    if (matched === excess) break;
+  }
+  return matched;
+}
+
+function stockHistory(item, receipts, sales, unique, adjustments, ownedQty) {
   const sku = skuKey(item.sku), id = variantKey(item.variantId), unambiguousSku = unique.has(sku);
   const receipt = unambiguousSku ? receipts.get(sku) : null;
   const linkedSales = id ? sales?.byVariant.get(id) : undefined;
   const unlinkedSales = sales?.byUnlinkedSku.get(sku);
   // An old order without a variant ID can be matched by SKU only if it is unique.
+  const custom = unambiguousSku ? sales?.customPosBySku?.get(sku) || [] : [];
   const recordedSoldQty = sales && (id || unambiguousSku) && (!unlinkedSales || unambiguousSku)
-    ? (linkedSales || 0) + (unlinkedSales || 0) : null;
-  return { recordedReceivedQty: receipt ?? null, recordedSoldQty };
+    ? (linkedSales || 0) + (unlinkedSales || 0) + custom.reduce((sum, line) => sum + line.qty, 0) : null;
+  const history = { recordedReceivedQty: receipt ?? null, recordedSoldQty };
+  const inventoryId = itemKey(item.id);
+  if (!adjustments || !inventoryId || item.tracked === false) return history;
+  const days = adjustments.byItem[inventoryId] || [];
+  const removed = days.reduce((sum, day) => sum + day.removed, 0);
+  const canReconcile = Number.isFinite(receipt) && Number.isFinite(recordedSoldQty) && Number.isFinite(ownedQty);
+  // A custom POS line does not deduct Shopify stock. A later manual removal
+  // can reflect that sale. Match it only to the extent both counts overlap
+  // the recorded receipts and on-hand balance.
+  const excess = canReconcile ? recordedSoldQty + ownedQty + removed - receipt : 0;
+  const overlap = overlappingPosQty(custom, days, excess, adjustments.since);
+  history.recordedAdjustedOutQty = removed - overlap;
+  if (canReconcile) {
+    history.unexplainedQty = Math.max(0, receipt - recordedSoldQty - ownedQty - history.recordedAdjustedOutQty);
+  }
+  return history;
 }
 
 module.exports = { readReceipts, readSales, recordedReceipts, recordedSales, uniqueSkus, stockHistory };

@@ -131,7 +131,9 @@ function catalog(s, physical, purchases = metadata.loadPurchases(), options = {}
     const cost = options.includeCosts ? { unitCost: item.unitCost ?? null } : {};
     const purchaseRows = purchases.get(item.sku) || [];
     const vendorDetails = options.includeVendors ? { vendors: metadata.resolveVendors(purchaseRows), wasReceived: purchaseRows.some(row => Number(row.receivedQty) > 0) } : {};
-    const history = options.sizeHistory ? stockHistory(item, options.sizeHistory.receipts, options.sizeHistory.sales, unique) : {};
+    const history = options.sizeHistory
+      ? stockHistory(item, options.sizeHistory.receipts, options.sizeHistory.sales, unique, options.sizeHistory.adjustments, q.totalQty)
+      : {};
     products.get(p.handle).variants.push({ ...previous, sku: item.sku, variant: item.variant, selectedOptions: item.selectedOptions || [], colour: item.colour || previous.colour || '', size: item.size || previous.size || '', price: item.price ?? null, ...cost, ...vendorDetails, ...history, inventoryItemId: item.id, ...q, ...racks, rackReferenceNeedsVerification: racks.rackReferenceNeedsVerification || (q.warehouseQty > 0 && !racks.warehouseRacks.length) });
   }
   return [...products.values()].map(p => {

@@ -9,6 +9,17 @@ require('./inventory-barcode').register(router);
 const inventoryState = require('./inventory-state');
 const { moveTrousersToMen, trouserAudience } = require('./inventory-trouser-audience');
 const sizeHistory = require('./inventory-size-history');
+const adjustmentHistory = require('./inventory-adjustment-history');
+const dataDir = process.env.DATA_PATH ? path.dirname(process.env.DATA_PATH) : path.join(__dirname, '..');
+const adjustmentClient = new ShopifyClient({ minIntervalMs: 250 });
+const adjustmentsCache = require('./inventory-snapshot-cache').createSnapshotCache({
+  fetchSnapshot: () => adjustmentHistory.fetchAdjustmentHistory((query, variables) =>
+    inventoryState.graphql(query, variables, adjustmentClient)),
+  file: path.join(dataDir, 'inventory-adjustment-report.json'),
+  validate: adjustmentHistory.validAdjustmentHistory,
+  ttl: 60 * 60 * 1000,
+  retryDelay: 5 * 60 * 1000
+});
 const DATA = require(path.join(__dirname, '..', 'public', 'inventory-data.json'));
 const STORE = process.env.SHOPIFY_STORE || '';
 const API = '2024-07';
@@ -246,14 +257,19 @@ router.get('/api/inventory-categorization/catalog', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const { snapshot: live, ...refresh } = inventoryState.readSnapshot(req.query.refresh === '1');
     const owner = isInventoryOwner(req);
-    const changed = live && live.at !== req.query.knownAt;
-    const sales = owner && changed ? sizeHistory.readSales() : null;
+    const sales = owner ? sizeHistory.readSales() : null;
+    const report = owner ? adjustmentsCache.read(req.query.refresh === '1') : null;
+    const adjustments = report?.snapshot;
+    const historyRevision = [sales?.asOf, adjustments?.at].join('|');
+    const changed = live && (live.at !== req.query.knownAt || owner && historyRevision !== req.query.knownHistory);
     const options = { includeCosts: owner, includeVendors: owner, includeTrouserMoves: owner };
-    if (owner && changed) options.sizeHistory = { sales, receipts: sizeHistory.readReceipts() };
+    if (owner && changed) options.sizeHistory = { sales, adjustments, receipts: sizeHistory.readReceipts() };
     const salesCoverage = sales ? { asOf: sales.asOf, oldestOrderAt: sales.oldestOrderAt } : null;
+    const adjustmentCoverage = adjustments ? { since: adjustments.since, until: adjustments.until, asOf: adjustments.at } : null;
     res.json({ success: true, source: 'Shopify quantities', at: live?.at || null,
       products: changed ? inventoryState.catalog(live, DATA, undefined, options) : null,
-      ...(owner && changed ? { salesCoverage } : {}), ...refresh });
+      ...(owner ? { historyRevision, salesCoverage, adjustmentCoverage, adjustmentsRefreshing: report.refreshing,
+        adjustmentsUnavailable: !!report.refreshError } : {}), ...refresh });
   } catch (error) { res.status(502).json({ success: false, error: String(error.message || error) }); }
 });
 

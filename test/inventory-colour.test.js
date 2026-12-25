@@ -79,25 +79,27 @@ test('compact size tables show only recorded sizes, stock history, zero stock an
     variant('M','Black',1,{size:'M',recordedReceivedQty:2,recordedSoldQty:1}),
     variant('L','Black',1,{size:'L',recordedReceivedQty:2,recordedSoldQty:1}),
     variant('XL','Black',1,{size:'XL',recordedReceivedQty:2,recordedSoldQty:1}),
-    variant('XXL','Black',0,{size:'2XL',recordedReceivedQty:2,recordedSoldQty:2}),
+    variant('XXL','Black',0,{size:'2XL',recordedReceivedQty:3,recordedSoldQty:2,recordedAdjustedOutQty:1}),
     variant('XXXL','Black',0,{size:'3XL',recordedReceivedQty:2,recordedSoldQty:2}),
     variant('28','Black',0,{size:'28',recordedReceivedQty:null,recordedSoldQty:null})
   ]);
   assert.deepEqual(letters.cells.map(item=>item.size),['M','L','XL','XXL','XXXL']);
-  assert.equal(letters.totals.received,10);
+  assert.equal(letters.totals.received,11);
   assert.equal(letters.totals.available,3);
   assert.equal(letters.totals.sold,7);
   assert.equal(waist.cells.length,1);
   assert.equal(waist.cells[0].size,'28');
   assert.equal(waist.totals.receivedKnown,0);
-  const c={esc:String,canMoveTrousers:true,canCosts:true,salesCoverage:null};
+  const c={esc:String,canMoveTrousers:true,canCosts:true,salesCoverage:null,adjustmentCoverage:null};
   vm.runInNewContext(ui.slice(ui.indexOf('function historyCount('),ui.indexOf('function addSizeSummaries(')),c);
   assert.match(c.sizeHistoryRows(waist),/Received[\s\S]*>—<[\s\S]*Available[\s\S]*>0<[\s\S]*Sold[\s\S]*>—</);
   assert.match(c.sizeHistoryRows(letters),/>Size<\/span><span role="columnheader">Total<\/span><span role="columnheader">M<\/span>/);
   const ownedSummary=c.ownedStockSummary({stockTotals:letters.totals,availableQty:3});
-  assert.match(ownedSummary,/<dt>Received<\/dt><dd>10<\/dd>/);
+  assert.match(ownedSummary,/<dt>Received<\/dt><dd>11<\/dd>/);
   assert.match(ownedSummary,/<dt>Available<\/dt><dd>3<\/dd>/);
   assert.match(ownedSummary,/<dt>Sold<\/dt><dd>7<\/dd>/);
+  assert.match(ownedSummary,/<dt>Adjusted out<\/dt><dd>1\+<\/dd>/);
+  assert.match(c.sizeHistoryRows(letters),/Adjusted out[\s\S]*>1</);
   assert.doesNotMatch(ownedSummary,/<dt>Held<\/dt>/);
   const missingSummary=c.ownedStockSummary({stockTotals:waist.totals,availableQty:0});
   assert.match(missingSummary,/<dt>Received<\/dt><dd>—<\/dd>/);
@@ -231,7 +233,7 @@ test('barcode match opens exact article details and preserves an unavailable sca
 function productOpenRefreshHarness() {
   const nodes={search:{value:''},stockSource:{textContent:''},refreshStock:{disabled:false},rows:{innerHTML:''}},handlers={},requests=[],loaded=[],timers=[];
   const select={dataset:{label:'Colour'},value:'White'},filterHost={innerHTML:'',querySelectorAll:()=>[select]};nodes.filters=filterHost;
-  const c={products:[],view,pendingProductOpen:null,barcodeHandle:'',mode:'all',filters:{Colour:'Black'},fields:{Colour:'colour'},page:1,q:'',expandedHandle:'',stockAt:'2026-10-25T00:00:00.000Z',stockLoading:false,stockQueued:false,stockRequest:0,stockTimer:null,recentTrouserMoves:new Set(),
+  const c={products:[],view,pendingProductOpen:null,barcodeHandle:'',mode:'all',filters:{Colour:'Black'},fields:{Colour:'colour'},page:1,q:'',expandedHandle:'',stockAt:'2026-10-25T00:00:00.000Z',stockLoading:false,stockQueued:false,stockRequest:0,stockTimer:null,historyRevision:'',adjustmentCoverage:null,salesCoverage:null,recentTrouserMoves:new Set(),
     document:{getElementById:id=>nodes[id]},window:{addEventListener:(name,handler)=>handlers[name]=handler},render(){},normalizeFilters(){},loadDetails:p=>loaded.push(p.handle),esc:String,allowedValues:()=>['Black','White'],
     setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},fetch:url=>new Promise((resolve,reject)=>requests.push({url,resolve:body=>resolve({ok:true,json:async()=>body}),reject}))};
   vm.runInNewContext(ui.slice(ui.indexOf('function cancelProductOpen('),ui.indexOf('var lightbox=')),c);

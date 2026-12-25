@@ -88,7 +88,8 @@
     return { family: 'other', label: raw || 'Size not recorded', rank: 0 };
   }
   function emptyStockTotals() {
-    return { available: 0, received: 0, sold: 0, receivedKnown: 0, soldKnown: 0, variants: 0 };
+    return { available: 0, received: 0, sold: 0, adjustedOut: 0, unexplained: 0,
+      receivedKnown: 0, soldKnown: 0, adjustedOutKnown: 0, unexplainedKnown: 0, variants: 0 };
   }
   function countVariant(totals, variant) {
     totals.available += Math.max(0, Number(variant.availableQty) || 0);
@@ -100,6 +101,14 @@
     if (Number.isFinite(variant.recordedSoldQty)) {
       totals.sold += variant.recordedSoldQty;
       totals.soldKnown++;
+    }
+    if (Number.isFinite(variant.recordedAdjustedOutQty)) {
+      totals.adjustedOut += variant.recordedAdjustedOutQty;
+      totals.adjustedOutKnown++;
+    }
+    if (Number.isFinite(variant.unexplainedQty)) {
+      totals.unexplained += variant.unexplainedQty;
+      totals.unexplainedKnown++;
     }
   }
   function stockTotals(variants) {
