@@ -124,7 +124,7 @@ const API_ROLE_RULES = [
   { prefix: '/api/racks',                 roles: ['owner'] },
   { prefix: '/api/stock-search',          roles: ['admin', 'inventory', 'warehouse', 'stocksearch'] },
   { prefix: '/api/showroom/',             roles: ['admin', 'inventory', 'warehouse'] },
-  { prefix: '/api/inventory-costs/',      roles: ['admin', 'inventory'] },
+  { prefix: '/api/inventory-costs/',      roles: ['owner'] },
   { path: '/api/inventory-categorization/barcode', roles: ['admin', 'inventory', 'warehouse', 'sales'] },
   { prefix: '/api/inventory-categorization/catalog', roles: ['admin', 'inventory', 'warehouse', 'sales'] },
   { prefix: '/api/inventory-categorization/image-search', roles: ['admin', 'inventory', 'warehouse', 'sales'] },
@@ -152,6 +152,7 @@ function apiRuleFor(p) {
 }
 
 function apiAllowedForUser(user, p, method='GET') {
+  if (/^\/api\/inventory-costs(?:\/|$)/i.test(p)) return rolesOf(user).includes('owner');
   if (p === '/api/daily-sop' || p.startsWith('/api/daily-sop/')) return isPrashant(user) || rolesOf(user).includes('owner');
   // Meta Ads is independently delegated per person. Grant the complete
   // section only while the Owner-controlled switch is on.
@@ -164,7 +165,7 @@ function apiAllowedForUser(user, p, method='GET') {
     if(p==='/api/content-production'||p.startsWith('/api/content-production/'))return method==='GET'&&['/api/content-production','/api/content-production/revision','/api/content-production/catalogue','/api/content-production/delete-requests'].includes(p)||method==='POST'&&/^\/api\/content-production\/delete-requests\/[^/]+\/decision$/.test(p);
     const allowed = [
       '/api/auth/me', '/api/modules',
-      '/api/inventory-care', '/api/stock-movements', '/api/inventory-costs', '/api/inventory-categorization',
+      '/api/inventory-care', '/api/stock-movements', '/api/inventory-categorization',
       '/api/products', '/api/inventory', '/api/collections', '/api/identify-product', '/api/data/',
       '/api/showroom/locations', '/api/showroom/reconcile/exact',
       '/api/procurement', '/api/fresh/', '/api/casuals/', '/api/sizetracker/',
@@ -272,6 +273,9 @@ function gate(req, res, next) {
   if(security.enabled() && !rolesOf(user).includes('owner') && !delegatedExpenseReview && !delegatedStatementSubmission && /^\/api\/(expenses|salary|incentives|pl)\//.test(p) && /\/(approve|reject|decision|finalize)(?:[/-]|$)/.test(p) && !['GET','HEAD'].includes(req.method)) return res.status(403).json({success:false,error:'Final accounting approval is reserved for the Owner.'});
 
   if (p === '/daily-sop.html' && !isPrashant(user) && !rolesOf(user).includes('owner')) return res.redirect(302, landingForUser(user));
+  if (/^\/inventory\.html\/?$/i.test(p) && !userCanAccessPath(user, '/inventory.html')) {
+    return res.redirect(302, landingForUser(user));
+  }
 
   // The Money Picture and its capital/OD APIs are private to the Owner role,
   // even when another account has ordinary Admin access.

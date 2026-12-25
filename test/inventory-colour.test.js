@@ -90,9 +90,31 @@ test('compact size tables show only recorded sizes, stock history, zero stock an
   assert.equal(waist.cells.length,1);
   assert.equal(waist.cells[0].size,'28');
   assert.equal(waist.totals.receivedKnown,0);
-  const c={esc:String,canMoveTrousers:true,salesCoverage:null};
-  vm.runInNewContext(ui.slice(ui.indexOf('function sizeHistoryRows('),ui.indexOf('function addSizeSummaries(')),c);
+  const c={esc:String,canMoveTrousers:true,canCosts:true,salesCoverage:null};
+  vm.runInNewContext(ui.slice(ui.indexOf('function historyCount('),ui.indexOf('function addSizeSummaries(')),c);
   assert.match(c.sizeHistoryRows(waist),/Received[\s\S]*>—<[\s\S]*Available[\s\S]*>0<[\s\S]*Sold[\s\S]*>—</);
+  assert.match(c.sizeHistoryRows(letters),/>Size<\/span><span role="columnheader">Total<\/span><span role="columnheader">M<\/span>/);
+  const ownedSummary=c.ownedStockSummary({stockTotals:letters.totals,availableQty:3});
+  assert.match(ownedSummary,/<dt>Received<\/dt><dd>10<\/dd>/);
+  assert.match(ownedSummary,/<dt>Available<\/dt><dd>3<\/dd>/);
+  assert.match(ownedSummary,/<dt>Sold<\/dt><dd>7<\/dd>/);
+  assert.doesNotMatch(ownedSummary,/<dt>Held<\/dt>/);
+  assert.match(c.ownedStockSummary({stockTotals:waist.totals,availableQty:0}),/<dt>Received<\/dt><dd>Not recorded<\/dd>/);
+});
+
+test('default category ranking counts recorded units sold including sizes that have sold out',()=>{
+  const products=[
+    product('unknown',[variant('A','Black',9)]),
+    product('current-stock',[variant('B','Black',3,{recordedSoldQty:1})]),
+    product('best-seller',[variant('C-M','Black',1,{recordedSoldQty:1}),variant('C-L','Black',0,{recordedSoldQty:7})]),
+    product('zero-sales',[variant('D','Black',1,{recordedSoldQty:0})]),
+    product('another-category',[variant('E','Black',1,{recordedSoldQty:50})],{category:'Shirts'})
+  ];
+  const c=harness(products,{Category:'Trousers'});
+  const result=Array.from(c.selected());
+  assert.deepEqual(result.map(p=>p.handle),['best-seller','current-stock','zero-sales','unknown']);
+  assert.equal(result[0].stockTotals.sold,8);
+  assert.deepEqual(Array.from(result[0].variants,v=>v.sku),['C-M']);
 });
 
 test('vendor directory labels casual, funky and common vendors without artificial choices',()=>{
@@ -161,7 +183,8 @@ test('opening and switching coloured product details uses the same filtered SKUs
   assert.equal(row.label.textContent,'BLACK-M · Hide details');assert.deepEqual(expanded.variants.map(v=>v.sku),['BLACK-M']);assert.equal(expanded.warehouseQty,1);assert.equal(expanded.totalQty,1);
   c.filters.Colour='White';c.updateExpansion(row);expanded=JSON.parse(panels[0].html);
   assert.equal(panels.length,1);assert.equal(row.label.textContent,'WHITE-M · Hide details');assert.deepEqual(expanded.variants.map(v=>v.sku),['WHITE-M']);assert.equal(expanded.warehouseQty,4);assert.equal(expanded.totalQty,4);
-  const moneyContext={Number,esc:String,thumb:()=>'',expandedHandle:p.handle};
+  const moneyContext={Number,esc:String,thumb:()=>'',expandedHandle:p.handle,canCosts:false};
+  vm.runInNewContext(ui.slice(ui.indexOf('function saleValue('),ui.indexOf('function renderStoreTabs(')),moneyContext);
   vm.runInNewContext(ui.slice(ui.indexOf('function money('),ui.indexOf('function expansionRow(')),moneyContext);
   const blackRow=moneyContext.productRow(view.listProduct(p,'all','Black'));
   assert.ok(blackRow.includes('BLACK-M'));assert.ok(blackRow.includes('₹1,199'));assert.ok(!blackRow.includes('₹2,199'));

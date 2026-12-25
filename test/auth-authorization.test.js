@@ -146,8 +146,36 @@ test('Inventory Control Centre is Owner-only even for broad or operational roles
   for (const role of ['admin', 'inventory', 'warehouse', 'sales', 'stocksearch']) {
     assert.equal(userCanAccessPath(user(role), '/inventory.html'), false, role);
     assert.equal(visibleFor(user(role)).some(module => module.key === 'inventory-dashboard'), false, role);
+    assert.equal(apiAllowedForUser(user(role), '/api/inventory-costs/attention'), false, role);
+    assert.equal(apiAllowedForUser(user(role), '/api/inventory-costs/set', 'POST'), false, role);
   }
   assert.equal(visibleFor(user('owner')).some(module => module.key === 'inventory-dashboard'), true);
+  assert.equal(apiAllowedForUser(user('owner'), '/api/inventory-costs/attention'), true);
+  assert.equal(apiAllowedForUser(user('stocksearch'), '/api/inventory-categorization/catalog'), true);
+});
+
+test('the real page gate excludes an authenticated Admin from Inventory Control Centre', () => {
+  const { execFileSync } = require('node:child_process');
+  const appAuth = require.resolve('../auth');
+  const users = require.resolve('../modules/auth-users');
+  execFileSync(process.execPath, ['-e', `
+    const assert = require('node:assert/strict');
+    const authUsers = require(${JSON.stringify(users)});
+    let user = {username:'legacy-admin', role:'admin', roles:['admin']};
+    authUsers.verifySession = () => user;
+    const { gate } = require(${JSON.stringify(appAuth)});
+    function access(path) {
+      let result = null;
+      gate({ path, method:'GET', headers:{} }, {
+        redirect(code, target) { result = { code, target }; }
+      }, () => { result = 'allowed'; });
+      return result;
+    }
+    assert.equal(access('/inventory.html').code,302);
+    assert.equal(access('/rack-locations.html'),'allowed');
+    user = { username:'gaganlambasanki', role:'owner', roles:['owner'] };
+    assert.equal(access('/inventory.html'),'allowed');
+  `]);
 });
 
 test('Stylist catalogue access supports galleries and temporary photo search but excludes stock writes', () => {

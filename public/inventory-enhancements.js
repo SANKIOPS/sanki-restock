@@ -1,7 +1,7 @@
 (function(){'use strict';
 var page=Number(SankiNavigation.text('page',/^[1-9]\d{0,5}$/,'1')),pageSize=50,stockAt='',stockRequest=0,stockLoading=false,stockTimer,stockQueued=false;
 var canCare=false,canCosts=false,canMoveTrousers=false,accessReady=false;
-window.sankiInventoryAccess.then(function(access){accessReady=true;canCare=access.care;canCosts=access.costs;canMoveTrousers=access.owner;if(!canCosts&&mode==='attention')mode='all';if(stockAt)render()});
+window.sankiInventoryAccess.then(function(access){accessReady=true;canCare=access.care;canCosts=access.owner;canMoveTrousers=access.owner;if(!canCosts&&mode==='attention')mode='all';if(stockAt)render()});
 var barcodeHandle='',detailInflight={},pendingProductOpen=null,view=window.SankiInventoryView;
 var products=[],legacyMode=SankiNavigation.choice('view',['all','catalogue','owned','soldOut','outOfStock','lowStock','available','cleaning','miscellaneous','other','funky','casuals','display','warehouse','attention'],'all'),activeStore=SankiNavigation.choice('store',['sanki','stockly'],legacyMode==='funky'?'stockly':'sanki'),mode=legacyMode==='funky'||legacyMode==='casuals'?'all':legacyMode,filters={},q=SankiNavigation.text('search',/^[^<>]*$/,''),expandedHandle='',details={},attentionData=null,attentionLoading=false,attentionFilters={articleGroup:'',category:'',productType:'',gender:'',collection:''},attentionSelected=new Set();
 var selectedTrousers=new Set(),recentTrouserMoves=new Set(),savingTrouserMoves=false,trouserMoveMessage='';
@@ -20,7 +20,7 @@ function vendorKind(name){var key=String(name||'').toLowerCase(),entry=vendorDir
 function inMode(p,colour){return(typeof inStore!=='function'||inStore(p))&&view.includes(p,mode,colour)}
 function locationMatches(v,value){if(!value)return true;if(value==='Display')return Number(v.displayQty)>0;if(value==='Warehouse')return Number(v.warehouseQty)>0;if(value==='Other location')return Number(v.otherQty)>0;if(value==='Dry cleaning')return Number(v.cleaningQty)>0;if(value==='Not for sale')return Number(v.notForSaleQty)>0;return Number(v.committedQty||0)+Number(v.otherUnavailableQty||0)>0}
 function costStatus(v){return Number(v.unitCost)>0?'Cost recorded':'Cost missing'}
-function matchingVariants(p,except){var colour=except==='Colour'?'':filters.Colour,vendor=String(filters.Vendor||'').trim().toLowerCase();return view.visibleVariants(p,mode,colour).filter(function(v){if(except!=='Vendor'&&vendor&&(v.vendors||[]).every(function(name){return String(name).toLowerCase().indexOf(vendor)<0}))return false;if(except!=='Size'&&filters.Size&&String(v.size||'')!==filters.Size)return false;if(except!=='Location'&&filters.Location&&!locationMatches(v,filters.Location))return false;if(except!=='Cost status'&&filters['Cost status']&&costStatus(v)!==filters['Cost status'])return false;return true})}
+function matchingVariants(p,except,stockMode){var colour=except==='Colour'?'':filters.Colour,vendor=String(filters.Vendor||'').trim().toLowerCase();return view.visibleVariants(p,stockMode||mode,colour).filter(function(v){if(except!=='Vendor'&&vendor&&(v.vendors||[]).every(function(name){return String(name).toLowerCase().indexOf(vendor)<0}))return false;if(except!=='Size'&&filters.Size&&String(v.size||'')!==filters.Size)return false;if(except!=='Location'&&filters.Location&&!locationMatches(v,filters.Location))return false;if(except!=='Cost status'&&filters['Cost status']&&costStatus(v)!==filters['Cost status'])return false;return true})}
 function audienceLabels(product){
  if(product.sharedTrouserAudience)return ['Women','Men'];
  if(product.trouserMoveId)return ['Women'];
@@ -43,8 +43,19 @@ function matches(p,except){
   .join(' ').toLowerCase();
  return q.toLowerCase().split(/\s+/).every(function(x){return hay.indexOf(x)>=0});
 }
-function project(p){var vars=matchingVariants(p,''),vendors=Array.from(new Set([].concat.apply([],vars.map(function(v){return v.vendors||[]})))).sort(),out=Object.assign({},p,{variants:vars,vendors:vendors,hiddenSkuCount:(p.variants||[]).length-vars.length});['displayQty','warehouseQty','otherQty','availableQty','cleaningQty','notForSaleQty','otherUnavailableQty','committedQty','totalQty'].forEach(function(key){out[key]=vars.reduce(function(n,v){return n+Number(v[key]||0)},0)});return out}
-function selected(){return products.filter(function(p){return matches(p,'')}).map(project)}
+function project(p){
+ var vars=matchingVariants(p,'');
+ var vendors=Array.from(new Set(vars.flatMap(function(v){return v.vendors||[]}))).sort();
+ var stockTotals=view.stockTotals(matchingVariants(p,'','catalogue'));
+ var out=Object.assign({},p,{variants:vars,vendors:vendors,stockTotals:stockTotals,hiddenSkuCount:(p.variants||[]).length-vars.length});
+ ['displayQty','warehouseQty','otherQty','availableQty','cleaningQty','notForSaleQty','otherUnavailableQty','committedQty','totalQty'].forEach(function(key){
+  out[key]=vars.reduce(function(n,v){return n+Number(v[key]||0)},0);
+ });
+ return out;
+}
+function selected(){
+ return products.filter(function(p){return matches(p,'')}).map(project).sort(view.compareRecordedSales);
+}
 function variantCount(modeName,predicate,rows){return(rows||storeProducts()).reduce(function(n,p){return n+view.visibleVariants(p,modeName).filter(predicate||function(){return true}).length},0)}
 function saleValue(ps){return ps.reduce(function(total,p){return total+(p.variants||[]).reduce(function(n,v){return n+Number(v.availableQty||0)*Number(v.price||0)},0)},0)}
 function costValue(ps){return ps.reduce(function(total,p){return total+(p.variants||[]).reduce(function(n,v){return n+Number(v.totalQty||0)*Number(v.unitCost||0)},0)},0)}
@@ -71,14 +82,37 @@ function thumb(p){return p.image?'<img class="product-thumb" src="'+esc(p.image)
 function money(value){if(value==null||String(value).trim()===''||!Number.isFinite(Number(value))||Number(value)<0)return '—';return '₹'+Number(value).toLocaleString('en-IN',{minimumFractionDigits:Number(value)%1?2:0,maximumFractionDigits:2})}
 function productPrice(p){var prices=(p.variants||[]).map(function(v){return v.price}).filter(function(v){return v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v))&&Number(v)>=0}).map(Number);if(!prices.length)return '—';var low=Math.min.apply(null,prices),high=Math.max.apply(null,prices);return money(low)+(low===high?'':' – '+money(high))}
 function vendorCell(p){var names=typeof productVendors==='function'?productVendors(p):(p.vendors||[]),kinds=typeof vendorKind==='function'?Array.from(new Set(names.map(vendorKind).filter(Boolean))):[];return'<td class="inventory-vendor"><b>'+(names.length?names.map(esc).join(', '):'—')+'</b><small class="catalog-note">'+esc(kinds.join(' · '))+'</small></td>'}
+function historyCount(total,key,missing){
+ var known=key==='available'?total.variants:total[key+'Known'];
+ if(!known)return missing;
+ return Number(total[key]).toLocaleString()+(known<total.variants?'+':'');
+}
+function receivedNote(){
+ return 'Recorded quantities from posted purchases and submitted receipts. A dash means no receipt quantity is recorded; + means some SKU records are missing.';
+}
+function soldNote(){
+ if(!salesCoverage)return 'Shopify sales history unavailable.';
+ return 'Recorded Shopify sales after item refunds. Synced '+new Date(salesCoverage.asOf).toLocaleDateString()+
+  (salesCoverage.oldestOrderAt?' · earliest recorded order '+new Date(salesCoverage.oldestOrderAt).toLocaleDateString():'')+'.';
+}
+function ownedStockSummary(p){
+ var held=Number(p.cleaningQty||0)+Number(p.notForSaleQty||0)+Number(p.committedQty||0)+Number(p.otherUnavailableQty||0);
+ if(!p.stockTotals||!canCosts)return held?'<small class="catalog-note">'+held+' held / unavailable</small>':'';
+ var rows=[
+  ['Received',historyCount(p.stockTotals,'received','Not recorded'),receivedNote()],
+  ['Available',Number(p.availableQty||0).toLocaleString(),'Available pieces in the current view.'],
+  ['Sold',historyCount(p.stockTotals,'sold','Not recorded'),soldNote()]
+ ];
+ if(held>0)rows.push(['Held',held.toLocaleString(),'Pieces in cleaning, committed or otherwise unavailable.']);
+ return '<dl class="owned-stock-summary">'+rows.map(function(row){
+  return '<div title="'+esc(row[2])+'"><dt>'+row[0]+'</dt><dd>'+row[1]+'</dd></div>';
+ }).join('')+'</dl>';
+}
 function sizeHistoryRows(table){
- var entries=table.cells.concat([table.totals]);
+ var entries=[table.totals].concat(table.cells);
  var rows=[['Available','available','Shopify available stock across locations.']];
  if(canMoveTrousers){
-  var salesNote=salesCoverage?'Recorded Shopify orders, net of item refunds. Synced '+new Date(salesCoverage.asOf).toLocaleDateString()+
-   (salesCoverage.oldestOrderAt?' · earliest recorded order '+new Date(salesCoverage.oldestOrderAt).toLocaleDateString():''):'Shopify sales history unavailable.';
-  rows=[['Received','received','Pieces in posted purchases or submitted receipts. Dash means unrecorded; + means some SKUs lack records.']]
-   .concat(rows,[['Sold','sold',salesNote]]);
+  rows=[['Received','received',receivedNote()]].concat(rows,[['Sold','sold',soldNote()]]);
  }
  return '<div class="size-grid" role="table" aria-label="Stock by size">'+
   '<div role="row" class="size-grid-head"><span role="columnheader">Size</span>'+
@@ -88,7 +122,7 @@ function sizeHistoryRows(table){
    return '<div role="row" class="size-grid-'+key+'"><span role="rowheader" title="'+title+'">'+row[0]+'</span>'+
     entries.map(function(cell){
      var known=key==='available'?cell.variants:cell[key+'Known'];
-     var display=known?String(cell[key])+(known<cell.variants?'+':''):'—';
+     var display=historyCount(cell,key,'—');
      var explanation=known?title:'No confirmed '+row[0].toLowerCase()+' quantity.';
      return '<span role="cell" title="'+explanation+'">'+display+'</span>';
     }).join('')+'</div>';
@@ -100,10 +134,9 @@ function addSizeSummaries(host){
   var product=products.find(function(item){return item.handle===row.dataset.handle}),cell=row.children[4];
   if(!product||!cell)return;
   // Include sold-out variants of the chosen colour or size even in Available now.
-  var variants=view.visibleVariants(product,'catalogue',filters.Colour).filter(function(v){
-   var vendor=String(filters.Vendor||'').trim().toLowerCase();
-   return (!vendor||(v.vendors||[]).some(function(n){return String(n).toLowerCase().includes(vendor)}))&&
-    (!filters.Size||String(v.size||'')===filters.Size);
+  var visible=new Set(matchingVariants(product,''));
+  var variants=matchingVariants(product,'','catalogue').map(function(v){
+   return visible.has(v)?v:Object.assign({},v,{availableQty:0});
   });
   var tables=view.sizeTables(variants);
   if(!tables.length)return;
@@ -122,7 +155,24 @@ function addSizeSummaries(host){
   note.appendChild(panel);cell.appendChild(note);
  });
 }
-function productRow(p){var sales=(typeof saleValue==='function'?saleValue([p]):(p.variants||[]).reduce(function(n,v){return n+Number(v.availableQty||0)*Number(v.price||0)},0)),cost=(typeof costValue==='function'?costValue([p]):(p.variants||[]).reduce(function(n,v){return n+Number(v.totalQty||0)*Number(v.unitCost||0)},0)),showCosts=typeof canCosts!=='undefined'&&canCosts,missingCost=(p.variants||[]).some(function(v){return Number(v.totalQty)>0&&!(Number(v.unitCost)>0)}),status=p.availableQty<=0?(p.totalQty>0?'Held / unavailable':'Sold out'):p.availableQty<=3?'Low stock':'Available';return'<tr data-handle="'+esc(p.handle)+'"><td class="article"><div class="article-cell">'+thumb(p)+'<span><b>'+esc(p.title)+'</b><small>'+esc((p.variants[0]&&p.variants[0].sku)||'SKU pending')+' · '+p.variants.length+' matching SKU'+(p.variants.length===1?'':'s')+' · '+(expandedHandle===p.handle?'Hide details':'Open details')+'</small></span></div></td><td><b>'+esc(p.category||'Unclassified')+'</b><small class="catalog-note">'+esc(p.productType||'Type not set')+'</small>'+(p.classificationIssues&&p.classificationIssues.length?'<small class="metadata-review" title="'+esc(p.classificationIssues.join('; '))+'">Needs classification review</small>':'')+'</td><td><b>'+esc(p.gender||'Not set')+'</b><small class="catalog-note">'+esc(String(p.collection||'Uncategorised').replace('SANKI ',''))+'</small></td>'+vendorCell(p)+'<td><b>'+Number(p.availableQty).toLocaleString()+'</b><small class="catalog-note">'+p.displayQty+' display · '+p.warehouseQty+' warehouse'+(p.otherQty?' · '+p.otherQty+' other':'')+'</small></td><td><b>'+Number(p.totalQty).toLocaleString()+'</b><small class="catalog-note">'+(Number(p.cleaningQty||0)+Number(p.notForSaleQty||0)+Number(p.committedQty||0)+Number(p.otherUnavailableQty||0))+' held / unavailable</small></td><td class="inventory-price"><b>'+(showCosts?(money(cost)+(missingCost?' + missing':'')):'Private')+'</b><small class="catalog-note">Owned stock cost</small></td><td class="inventory-price"><b>'+money(sales)+'</b><small class="catalog-note">Potential sales</small></td><td><span class="stock-pill '+(status==='Available'?'is-available':status==='Low stock'?'is-low':'is-out')+'">'+status+'</span></td></tr>'}
+function productRow(p){
+ var sales=saleValue([p]),cost=costValue([p]);
+ var missingCost=(p.variants||[]).some(function(v){return Number(v.totalQty)>0&&!(Number(v.unitCost)>0)});
+ var status=p.availableQty<=0?(p.totalQty>0?'Held / unavailable':'Sold out'):p.availableQty<=3?'Low stock':'Available';
+ var pill=status==='Available'?'is-available':status==='Low stock'?'is-low':'is-out';
+ var sku=(p.variants[0]&&p.variants[0].sku)||'SKU pending';
+ return '<tr data-handle="'+esc(p.handle)+'"><td class="article"><div class="article-cell">'+thumb(p)+
+  '<span><b>'+esc(p.title)+'</b><small>'+esc(sku)+' · '+p.variants.length+' matching SKU'+
+  (p.variants.length===1?'':'s')+' · '+(expandedHandle===p.handle?'Hide details':'Open details')+'</small></span></div></td>'+
+  '<td><b>'+esc(p.category||'Unclassified')+'</b><small class="catalog-note">'+esc(p.productType||'Type not set')+'</small>'+
+  (p.classificationIssues&&p.classificationIssues.length?'<small class="metadata-review" title="'+esc(p.classificationIssues.join('; '))+'">Needs classification review</small>':'')+'</td>'+
+  '<td><b>'+esc(p.gender||'Not set')+'</b><small class="catalog-note">'+esc(String(p.collection||'Uncategorised').replace('SANKI ',''))+'</small></td>'+vendorCell(p)+
+  '<td><b>'+Number(p.availableQty).toLocaleString()+'</b><small class="catalog-note">'+p.displayQty+' display · '+p.warehouseQty+' warehouse'+(p.otherQty?' · '+p.otherQty+' other':'')+'</small></td>'+
+  '<td><b>'+Number(p.totalQty).toLocaleString()+'</b>'+ownedStockSummary(p)+'</td>'+
+  '<td class="inventory-price"><b>'+(canCosts?money(cost)+(missingCost?' + missing':''):'Private')+'</b><small class="catalog-note">Owned stock cost</small></td>'+
+  '<td class="inventory-price"><b>'+money(sales)+'</b><small class="catalog-note">Potential sales</small></td>'+
+  '<td><span class="stock-pill '+pill+'">'+status+'</span></td></tr>';
+}
 function renderSummary(xs){var variants=xs.reduce(function(n,p){return n+(p.variants||[]).length},0),available=sum(xs,'availableQty'),owned=sum(xs,'totalQty'),sales=saleValue(xs),cost=costValue(xs),held=Math.max(0,owned-available),missing=xs.reduce(function(n,p){return n+(p.variants||[]).filter(function(v){return Number(v.totalQty)>0&&!(Number(v.unitCost)>0)}).length},0),vendors=Array.from(new Set([].concat.apply([],xs.map(productVendors)))).sort();var data=[['Vendors',vendors.length?vendors.join(', '):'—'],['Products',xs.length.toLocaleString()],['Matching SKUs',variants.toLocaleString()],['Available pieces',available.toLocaleString()],['Total owned',owned.toLocaleString()],['Held / unavailable',held.toLocaleString()],['Potential sales',money(sales)]];if(canCosts){data.push(['Known stock cost',money(cost)]);data.push(['Margin on costed SKUs',money(knownMargin(xs))]);}var host=document.getElementById('filteredSummary');host.innerHTML='<div class="summary-heading"><div><p class="eyebrow">CURRENT RESULT</p><h2>What you have right now</h2></div><span>'+xs.length+' matching products'+(canCosts&&missing?' · '+missing+' SKU'+(missing===1?'':'s')+' missing cost':'')+'</span></div><div class="summary-grid">'+data.map(function(item){return'<div><span>'+item[0]+'</span><strong>'+item[1]+'</strong></div>'}).join('')+'</div>'}
 function expansionRow(p){var d=details[p.handle];if(!d)return'<tr class="expanded-row"><td colspan="9"><div class="loading-gallery">Loading all product images and SKUs…</div></td></tr>';var gallery=(d.images||[]).map(function(src,i){return'<img class="gallery-thumb" src="'+esc(src)+'" alt="'+esc(p.title)+' image '+(i+1)+'" loading="lazy" data-gallery-index="'+i+'">'}).join('')||'<span class="image-placeholder">No images</span>';var skus=(p.variants||[]).map(function(v){var imgs=d.variantImages[v.sku]||d.images||[],src=imgs[0]||p.image||'';return'<div class="sku-card">'+(src?'<img class="sku-image" src="'+esc(src)+'" alt="'+esc(v.sku)+'" data-sku-gallery="'+esc(v.sku)+'">':'<span class="image-placeholder">No image</span>')+'<div><b>'+esc(v.sku||'SKU pending')+'</b><small>'+esc(v.variant||[v.size,v.colour].filter(Boolean).join(' · '))+'</small></div><div><small>DISPLAY</small><b>'+v.displayQty+' pieces</b></div><div class="warehouse"><small>WAREHOUSE · '+esc(v.warehouseRack||'Rack not listed')+(v.rackReferenceNeedsVerification?' · Verify rack':'')+'</small><b>'+v.warehouseQty+' pieces</b></div><div class="total"><small>TOTAL OWNED</small><b>'+Number(v.totalQty)+'</b></div><div class="sku-price"><small>PRICE</small><b>'+money(v.price)+'</b></div><div class="care-breakdown">Available '+v.availableQty+' · Dry cleaning '+v.cleaningQty+' · Not for sale '+v.notForSaleQty+' · Other locations '+v.otherQty+' · Committed / other unavailable '+(v.committedQty+v.otherUnavailableQty)+(canCosts?' · Landed cost '+money(v.unitCost):'')+(canCare?' · <a href="/inventory-care.html?sku='+encodeURIComponent(v.sku)+'">Open dry cleaning &amp; miscellaneous</a>':'')+'</div></div>'}).join('');return'<tr class="expanded-row"><td colspan="9"><div class="product-expansion" data-expanded="'+esc(p.handle)+'"><div class="expansion-head"><div><h3>'+esc(p.title)+'</h3><span class="sub">'+(p.variants||[]).length+' matching SKUs · '+(d.images||[]).length+' product images'+(p.hiddenSkuCount?' · '+p.hiddenSkuCount+' other SKUs hidden by filters':'')+'</span></div><button class="expand-close" type="button">Close</button></div><div class="gallery-strip">'+gallery+'</div><div class="sku-grid">'+skus+'</div></div></td></tr>'}
 function loadAttention(){attentionLoading=true;render();fetch('/api/inventory-costs/attention').then(function(r){return r.json().then(function(d){if(!r.ok||!d.success)throw new Error(d.error||'Cost audit unavailable');return d})}).then(function(d){attentionData=d;attentionLoading=false;render()}).catch(function(e){attentionData={products:[],productCount:0,error:e.message};attentionLoading=false;render()})}
@@ -269,7 +319,7 @@ function render(){
  if(!anchor)document.querySelector('.table-wrap').style.minHeight='';
  preserveRow(anchor,function(){
   cards();buildFilters();var xs=selected(),pages=Math.max(1,Math.ceil(xs.length/pageSize));page=Math.max(1,Math.min(page,pages));SankiNavigation.set({page:page});var start=(page-1)*pageSize;
-  renderSummary(xs);document.getElementById('count').textContent=(xs.length?'Showing '+(start+1)+'–'+Math.min(start+pageSize,xs.length)+' of '+xs.length:'0')+' products · '+sum(xs,'availableQty').toLocaleString()+' available pieces';renderPagination(pages,xs.length);
+  renderSummary(xs);document.getElementById('count').textContent=(xs.length?'Showing '+(start+1)+'–'+Math.min(start+pageSize,xs.length)+' of '+xs.length:'0')+' products · '+sum(xs,'availableQty').toLocaleString()+' available pieces'+(salesCoverage?' · Most sold first':'');renderPagination(pages,xs.length);
   document.getElementById('viewTitle').textContent=storeDefinition(activeStore).name+' · '+{all:'Available inventory',catalogue:'All listings',owned:'All owned inventory',soldOut:'Sold out / zero owned',lowStock:'Low stock',outOfStock:'Zero available',available:'Available for sale',cleaning:'Dry cleaning',miscellaneous:'Not for sale',other:'Other unavailable / committed',display:'Display inventory',warehouse:'Warehouse inventory'}[mode];
   var host=document.getElementById('rows'),visible=xs.slice(start,start+pageSize);
   host.innerHTML=visible.map(productRow).join('')||'<tr><td colspan="9" class="empty">No inventory matches this search and filter combination. Use Reset filters to see everything again.</td></tr>';

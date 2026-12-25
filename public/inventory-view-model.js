@@ -87,22 +87,44 @@
     if (/^(FS|FREESIZE|ONESIZE|OS|O\/S)$/.test(compact)) raw = 'One size';
     return { family: 'other', label: raw || 'Size not recorded', rank: 0 };
   }
+  function emptyStockTotals() {
+    return { available: 0, received: 0, sold: 0, receivedKnown: 0, soldKnown: 0, variants: 0 };
+  }
+  function countVariant(totals, variant) {
+    totals.available += Math.max(0, Number(variant.availableQty) || 0);
+    totals.variants++;
+    if (Number.isFinite(variant.recordedReceivedQty)) {
+      totals.received += variant.recordedReceivedQty;
+      totals.receivedKnown++;
+    }
+    if (Number.isFinite(variant.recordedSoldQty)) {
+      totals.sold += variant.recordedSoldQty;
+      totals.soldKnown++;
+    }
+  }
+  function stockTotals(variants) {
+    var totals = emptyStockTotals();
+    variants.forEach(function (variant) { countVariant(totals, variant); });
+    return totals;
+  }
+  function compareRecordedSales(a, b) {
+    var count = function (row) {
+      return row.stockTotals?.soldKnown ? row.stockTotals.sold : -1;
+    };
+    return count(b) - count(a);
+  }
   function sizeTables(variants) {
     var groups = new Map();
     for (var variant of variants) {
       var size = sizeLabel(variant.size);
       if (!groups.has(size.family)) groups.set(size.family, new Map());
       var sizes = groups.get(size.family);
-      if (!sizes.has(size.label)) sizes.set(size.label, { size: size.label, rank: size.rank, available: 0, received: 0, sold: 0, receivedKnown: 0, soldKnown: 0, variants: 0 });
-      var cell = sizes.get(size.label);
-      cell.available += Math.max(0, Number(variant.availableQty) || 0);
-      cell.variants++;
-      if (Number.isFinite(variant.recordedReceivedQty)) { cell.received += variant.recordedReceivedQty; cell.receivedKnown++; }
-      if (Number.isFinite(variant.recordedSoldQty)) { cell.sold += variant.recordedSoldQty; cell.soldKnown++; }
+      if (!sizes.has(size.label)) sizes.set(size.label, { size: size.label, rank: size.rank, ...emptyStockTotals() });
+      countVariant(sizes.get(size.label), variant);
     }
     return [...groups].map(function (entry) {
       var cells = [...entry[1].values()].sort(function (a, b) { return a.rank - b.rank || a.size.localeCompare(b.size); });
-      var totals = { available: 0, received: 0, sold: 0, receivedKnown: 0, soldKnown: 0, variants: 0 };
+      var totals = emptyStockTotals();
       cells.forEach(function (cell) {
         Object.keys(totals).forEach(function (key) { totals[key] += cell[key]; });
       });
@@ -111,5 +133,5 @@
       return b.totals.available - a.totals.available || b.totals.received - a.totals.received || b.totals.variants - a.totals.variants;
     });
   }
-  return { colourLabel: colourLabel, variantColour: variantColour, colours: colours, visibleVariants: visibleVariants, includes: includes, listProduct: listProduct, sizeTables: sizeTables };
+  return { colourLabel: colourLabel, variantColour: variantColour, colours: colours, visibleVariants: visibleVariants, includes: includes, listProduct: listProduct, sizeTables: sizeTables, stockTotals: stockTotals, compareRecordedSales: compareRecordedSales };
 });

@@ -23,11 +23,7 @@ let costInflight = null;
 let visualCatalog = { at: 0, products: null };
 let visualCatalogInflight = null;
 let movingTrouserAudience = false;
-function canViewInventoryCosts(req) {
-  const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role].filter(Boolean);
-  return roles.some(role => ['owner', 'admin', 'inventory'].includes(String(role).toLowerCase()));
-}
-function canViewInventoryVendors(req) {
+function isInventoryOwner(req) {
   const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role].filter(Boolean);
   return roles.some(role => String(role).toLowerCase() === 'owner');
 }
@@ -184,6 +180,7 @@ async function runApply() {
 router.get('/api/inventory-categorization/status', (req, res) => res.json({ success: true, job }));
 
 router.get('/api/inventory-costs/attention', async (req, res) => {
+  if (!isInventoryOwner(req)) return res.status(403).json({ success: false, error: 'Owner only.' });
   try {
     const live = await inventoryState.snapshot();
     if (!costCache.products || costCache.inventoryAt !== live.at) {
@@ -197,6 +194,7 @@ router.get('/api/inventory-costs/attention', async (req, res) => {
 });
 
 router.post('/api/inventory-costs/set', async (req, res) => {
+  if (!isInventoryOwner(req)) return res.status(403).json({ success: false, error: 'Owner only.' });
   try {
     const cost = Number(req.body && req.body.cost);
     const itemIds = Array.from(new Set((req.body && req.body.inventoryItemIds || []).map(String).filter(id => /^\d+$/.test(id))));
@@ -223,7 +221,7 @@ router.post('/api/inventory-costs/set', async (req, res) => {
 });
 
 router.post('/api/owner/inventory-trousers/move-to-men', async (req, res) => {
-  if (!canViewInventoryVendors(req)) return res.status(403).json({ success: false, error: 'Owner only.' });
+  if (!isInventoryOwner(req)) return res.status(403).json({ success: false, error: 'Owner only.' });
   if (!req.is('application/json')) return res.status(415).json({ success: false, error: 'Send a JSON selection.' });
   if (movingTrouserAudience || job.status === 'running') {
     return res.status(409).json({ success: false, error: 'A classification update is already running. Try again shortly.' });
@@ -245,11 +243,12 @@ router.post('/api/owner/inventory-trousers/move-to-men', async (req, res) => {
 
 router.get('/api/inventory-categorization/catalog', async (req, res) => {
   try {
+    res.set('Cache-Control', 'private, no-store');
     const { snapshot: live, ...refresh } = inventoryState.readSnapshot(req.query.refresh === '1');
-    const owner = canViewInventoryVendors(req);
+    const owner = isInventoryOwner(req);
     const changed = live && live.at !== req.query.knownAt;
     const sales = owner && changed ? sizeHistory.readSales() : null;
-    const options = { includeCosts: canViewInventoryCosts(req), includeVendors: owner, includeTrouserMoves: owner };
+    const options = { includeCosts: owner, includeVendors: owner, includeTrouserMoves: owner };
     if (owner && changed) options.sizeHistory = { sales, receipts: sizeHistory.readReceipts() };
     const salesCoverage = sales ? { asOf: sales.asOf, oldestOrderAt: sales.oldestOrderAt } : null;
     res.json({ success: true, source: 'Shopify quantities', at: live?.at || null,
