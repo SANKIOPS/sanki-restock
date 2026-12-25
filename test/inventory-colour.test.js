@@ -74,18 +74,25 @@ test('size-only Shopify colour values are excluded while valid fallback colours 
   assert.equal(view.variantColour({selectedOptions:[{name:'Shade',value:'L'}],colour:'Olive Green',variant:'L'},{}),'Olive Green','a valid legacy shade survives a misnamed size option');
 });
 
-test('compact size matrix distinguishes available, sourced-zero and never-sourced standard sizes',()=>{
-  const c={filters:{},view};
-  vm.runInNewContext(ui.slice(ui.indexOf('function standardSize('),ui.indexOf('function addSizeSummaries(')),c);
-  const p=product('size-matrix',[
-    variant('26','Black',1,{size:'26',wasReceived:true}),
-    variant('28','Black',0,{size:'28',wasReceived:true,totalQty:0}),
-    variant('34','Black',0,{size:'34',wasReceived:false,totalQty:0})
+test('compact size tables show only recorded sizes, stock history, zero stock and separate label systems',()=>{
+  const [letters, waist]=view.sizeTables([
+    variant('M','Black',1,{size:'M',recordedReceivedQty:2,recordedSoldQty:1}),
+    variant('L','Black',1,{size:'L',recordedReceivedQty:2,recordedSoldQty:1}),
+    variant('XL','Black',1,{size:'XL',recordedReceivedQty:2,recordedSoldQty:1}),
+    variant('XXL','Black',0,{size:'2XL',recordedReceivedQty:2,recordedSoldQty:2}),
+    variant('XXXL','Black',0,{size:'3XL',recordedReceivedQty:2,recordedSoldQty:2}),
+    variant('28','Black',0,{size:'28',recordedReceivedQty:null,recordedSoldQty:null})
   ]);
-  const matrix=Array.from(c.sizeMatrix(p),item=>({...item}));
-  assert.deepEqual(matrix.map(item=>item.size),['26','28','30','32','34','36']);
-  assert.deepEqual(matrix.map(item=>item.value),['1','0','—','—','—','—']);
-  assert.deepEqual(matrix.map(item=>item.state),['available','zero','never','never','never','never']);
+  assert.deepEqual(letters.cells.map(item=>item.size),['M','L','XL','XXL','XXXL']);
+  assert.equal(letters.totals.received,10);
+  assert.equal(letters.totals.available,3);
+  assert.equal(letters.totals.sold,7);
+  assert.equal(waist.cells.length,1);
+  assert.equal(waist.cells[0].size,'28');
+  assert.equal(waist.totals.receivedKnown,0);
+  const c={esc:String,canMoveTrousers:true,salesCoverage:null};
+  vm.runInNewContext(ui.slice(ui.indexOf('function sizeHistoryRows('),ui.indexOf('function addSizeSummaries(')),c);
+  assert.match(c.sizeHistoryRows(waist),/Received[\s\S]*>—<[\s\S]*Available[\s\S]*>0<[\s\S]*Sold[\s\S]*>—</);
 });
 
 test('vendor directory labels casual, funky and common vendors without artificial choices',()=>{
@@ -197,10 +204,11 @@ test('barcode match opens exact article details and preserves an unavailable sca
 function productOpenRefreshHarness() {
   const nodes={search:{value:''},stockSource:{textContent:''},refreshStock:{disabled:false},rows:{innerHTML:''}},handlers={},requests=[],loaded=[],timers=[];
   const select={dataset:{label:'Colour'},value:'White'},filterHost={innerHTML:'',querySelectorAll:()=>[select]};nodes.filters=filterHost;
-  const c={products:[],view,pendingProductOpen:null,barcodeHandle:'',mode:'all',filters:{Colour:'Black'},fields:{Colour:'colour'},page:1,q:'',expandedHandle:'',stockAt:'2026-10-25T00:00:00.000Z',stockLoading:false,stockQueued:false,stockRequest:0,stockTimer:null,
+  const c={products:[],view,pendingProductOpen:null,barcodeHandle:'',mode:'all',filters:{Colour:'Black'},fields:{Colour:'colour'},page:1,q:'',expandedHandle:'',stockAt:'2026-10-25T00:00:00.000Z',stockLoading:false,stockQueued:false,stockRequest:0,stockTimer:null,recentTrouserMoves:new Set(),
     document:{getElementById:id=>nodes[id]},window:{addEventListener:(name,handler)=>handlers[name]=handler},render(){},normalizeFilters(){},loadDetails:p=>loaded.push(p.handle),esc:String,allowedValues:()=>['Black','White'],
     setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){},fetch:url=>new Promise((resolve,reject)=>requests.push({url,resolve:body=>resolve({ok:true,json:async()=>body}),reject}))};
   vm.runInNewContext(ui.slice(ui.indexOf('function cancelProductOpen('),ui.indexOf('var lightbox=')),c);
+  vm.runInNewContext(ui.slice(ui.indexOf('function afterTrouserMove('),ui.indexOf('function renderTrouserActions(')),c);
   vm.runInNewContext(ui.slice(ui.indexOf('function refreshStock('),ui.indexOf("document.getElementById('refreshStock').onclick=")),c);
   const hook=ui.indexOf("window.addEventListener('inventory:open-product'");vm.runInNewContext(ui.slice(hook,ui.indexOf('\n})();',hook)),c);
   const input=ui.indexOf("document.getElementById('search').oninput=");vm.runInNewContext(ui.slice(input,ui.indexOf("document.getElementById('reset').onclick=",input)),c);

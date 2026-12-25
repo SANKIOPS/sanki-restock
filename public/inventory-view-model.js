@@ -38,6 +38,7 @@
   }
   function visibleVariants(product, mode, colour) {
     return colourVariants(product, colour).filter(function (v) {
+      if (mode === 'catalogue') return true;
       if (mode === 'outOfStock') return Number(v.availableQty || 0) <= 0;
       if (mode === 'soldOut') return Number(v.totalQty || 0) <= 0;
       if (mode === 'owned') return Number(v.totalQty || 0) > 0;
@@ -71,5 +72,44 @@
   function colours(product, mode) {
     return visibleVariants(product, mode).map(function (variant) { return variantColour(variant, product); }).filter(Boolean);
   }
-  return { colourLabel: colourLabel, variantColour: variantColour, colours: colours, visibleVariants: visibleVariants, includes: includes, listProduct: listProduct };
+  function sizeLabel(value) {
+    var raw = String(value || '').trim().toUpperCase();
+    var waist = raw.match(/^(?:W\s*)?(\d{1,3}(?:\.\d+)?)(?:\s*(?:"|IN|INCH(?:ES)?))?$/);
+    if (waist) return { family: 'waist', label: waist[1], rank: Number(waist[1]) };
+    var compact = raw.replace(/[\s-]/g, '');
+    var aliases = { EXTRASMALL:'XS', SMALL:'S', MEDIUM:'M', LARGE:'L', EXTRALARGE:'XL', DOUBLEXL:'XXL', TRIPLEXL:'XXXL' };
+    var label = aliases[compact] || compact.replace(/^([2-4])XL$/, function (_, count) {
+      return count === '4' ? '4XL' : 'X'.repeat(Number(count)) + 'L';
+    });
+    var letterSizes = ['XXS','XS','S','M','L','XL','XXL','XXXL','4XL','5XL','6XL','7XL','8XL','9XL'];
+    if (label === 'XXXXL') label = '4XL';
+    if (letterSizes.includes(label)) return { family: 'letter', label: label, rank: letterSizes.indexOf(label) };
+    if (/^(FS|FREESIZE|ONESIZE|OS|O\/S)$/.test(compact)) raw = 'One size';
+    return { family: 'other', label: raw || 'Size not recorded', rank: 0 };
+  }
+  function sizeTables(variants) {
+    var groups = new Map();
+    for (var variant of variants) {
+      var size = sizeLabel(variant.size);
+      if (!groups.has(size.family)) groups.set(size.family, new Map());
+      var sizes = groups.get(size.family);
+      if (!sizes.has(size.label)) sizes.set(size.label, { size: size.label, rank: size.rank, available: 0, received: 0, sold: 0, receivedKnown: 0, soldKnown: 0, variants: 0 });
+      var cell = sizes.get(size.label);
+      cell.available += Math.max(0, Number(variant.availableQty) || 0);
+      cell.variants++;
+      if (Number.isFinite(variant.recordedReceivedQty)) { cell.received += variant.recordedReceivedQty; cell.receivedKnown++; }
+      if (Number.isFinite(variant.recordedSoldQty)) { cell.sold += variant.recordedSoldQty; cell.soldKnown++; }
+    }
+    return [...groups].map(function (entry) {
+      var cells = [...entry[1].values()].sort(function (a, b) { return a.rank - b.rank || a.size.localeCompare(b.size); });
+      var totals = { available: 0, received: 0, sold: 0, receivedKnown: 0, soldKnown: 0, variants: 0 };
+      cells.forEach(function (cell) {
+        Object.keys(totals).forEach(function (key) { totals[key] += cell[key]; });
+      });
+      return { family: entry[0], cells: cells, totals: totals };
+    }).sort(function (a, b) {
+      return b.totals.available - a.totals.available || b.totals.received - a.totals.received || b.totals.variants - a.totals.variants;
+    });
+  }
+  return { colourLabel: colourLabel, variantColour: variantColour, colours: colours, visibleVariants: visibleVariants, includes: includes, listProduct: listProduct, sizeTables: sizeTables };
 });

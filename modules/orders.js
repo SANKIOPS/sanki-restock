@@ -69,7 +69,7 @@ function incrementalSyncStart(lastSyncedAt, now = Date.now(), lookbackDays = DEF
 // Fields we pull from Shopify (keep the payload lean but complete).
 const ORDER_FIELDS = [
   'id', 'name', 'order_number', 'created_at', 'updated_at', 'processed_at', 'cancelled_at',
-  'source_name', 'financial_status', 'fulfillment_status', 'currency',
+  'source_name', 'financial_status', 'fulfillment_status', 'currency', 'test',
   'subtotal_price', 'total_discounts', 'total_tax', 'total_price', 'total_shipping_price_set',
   'discount_codes', 'payment_gateway_names', 'customer', 'email', 'contact_email', 'phone',
   'shipping_address', 'billing_address', 'note', 'line_items', 'refunds',
@@ -243,6 +243,7 @@ function normalizeOrder(o, previous = {}) {
     taxesIncluded: typeof o.taxes_included === 'boolean' ? o.taxes_included : null,
     shippingTax: Array.isArray(o.shipping_lines) ? o.shipping_lines.reduce((sum, l) => sum + (l.tax_lines || []).reduce((n, t) => n + num(t.price), 0), 0) : null,
     cancelledAt: o.cancelled_at || null,
+    test: o.test === true,
     channel: channelOf(o.source_name),
     sourceName: o.source_name || '',
     customer: { id: String(cust.id || previous.customer&&previous.customer.id || ''), name: custName || cust.name || previous.customer&&previous.customer.name || '', phone: o.phone || cust.phone || ship.phone || '', email },

@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { trouserAudience } = require('./inventory-trouser-audience');
 const keys = { category: 'inventory_category', productType: 'product_type_detail', fit: 'fit', gender: 'gender', collection: 'collection_line', design: 'design', fabric: 'fabric', season: 'season', sleeves: 'sleeves' };
 const graphqlFields = Object.entries(keys).map(([field, key]) => `${field}Field:metafield(namespace:"custom",key:"${key}"){value}`).join(' ');
 const tagNames = { category: 'Category', productType: 'Product type', fit: 'Fit', gender: 'Gender', collection: 'Collection', design: 'Design', fabric: 'Fabric', season: 'Season', sleeves: 'Sleeves' };
@@ -60,6 +61,10 @@ function resolveMetadata(product, physical = {}, purchases = []) {
   const tags = Array.isArray(product.tags) ? product.tags : String(product.tags || '').split(',');
   const values = {}, issues = product.metadataError ? ['Shopify custom classification could not be refreshed: '+product.metadataError] : [];
   for (const field of Object.keys(keys)) {
+    if (field === 'gender' && trouserAudience(tags)?.moved) {
+      values.gender = 'Men';
+      continue;
+    }
     const prefix = 'sanki ' + tagNames[field].toLowerCase() + ':';
     const tagged = [...new Set(tags.filter(t => t.trim().toLowerCase().startsWith(prefix)).map(t => normalize(field, t.slice(t.indexOf(':') + 1))).filter(Boolean))];
     const purchased = [...new Set(purchases.map(p => normalize(field, p[field])).filter(Boolean))];

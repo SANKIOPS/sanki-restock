@@ -1,9 +1,11 @@
 (function(){'use strict';
 var page=Number(SankiNavigation.text('page',/^[1-9]\d{0,5}$/,'1')),pageSize=50,stockAt='',stockRequest=0,stockLoading=false,stockTimer,stockQueued=false;
-var canCare=false,canCosts=false,accessReady=false;
-window.sankiInventoryAccess.then(function(access){accessReady=true;canCare=access.care;canCosts=access.costs;if(!canCosts&&mode==='attention')mode='all';if(stockAt)render()});
+var canCare=false,canCosts=false,canMoveTrousers=false,accessReady=false;
+window.sankiInventoryAccess.then(function(access){accessReady=true;canCare=access.care;canCosts=access.costs;canMoveTrousers=access.owner;if(!canCosts&&mode==='attention')mode='all';if(stockAt)render()});
 var barcodeHandle='',detailInflight={},pendingProductOpen=null,view=window.SankiInventoryView;
-var products=[],legacyMode=SankiNavigation.choice('view',['all','owned','soldOut','outOfStock','lowStock','available','cleaning','miscellaneous','other','funky','casuals','display','warehouse','attention'],'all'),activeStore=SankiNavigation.choice('store',['sanki','stockly'],legacyMode==='funky'?'stockly':'sanki'),mode=legacyMode==='funky'||legacyMode==='casuals'?'all':legacyMode,filters={},q=SankiNavigation.text('search',/^[^<>]*$/,''),expandedHandle='',details={},attentionData=null,attentionLoading=false,attentionFilters={articleGroup:'',category:'',productType:'',gender:'',collection:''},attentionSelected=new Set();
+var products=[],legacyMode=SankiNavigation.choice('view',['all','catalogue','owned','soldOut','outOfStock','lowStock','available','cleaning','miscellaneous','other','funky','casuals','display','warehouse','attention'],'all'),activeStore=SankiNavigation.choice('store',['sanki','stockly'],legacyMode==='funky'?'stockly':'sanki'),mode=legacyMode==='funky'||legacyMode==='casuals'?'all':legacyMode,filters={},q=SankiNavigation.text('search',/^[^<>]*$/,''),expandedHandle='',details={},attentionData=null,attentionLoading=false,attentionFilters={articleGroup:'',category:'',productType:'',gender:'',collection:''},attentionSelected=new Set();
+var selectedTrousers=new Set(),recentTrouserMoves=new Set(),savingTrouserMoves=false,trouserMoveMessage='';
+var sizeFamilyChoice=new Map(),salesCoverage=null;
 var fields={Category:'category','Product type':'productType',Gender:'gender',Collection:'collection',Fit:'fit',Design:'design',Fabric:'fabric',Season:'season',Sleeves:'sleeves'};
 var filterKeys={Vendor:'vendor',Colour:'colour',Size:'size',Location:'location','Cost status':'cost_status'};
 Object.keys(fields).concat(Object.keys(filterKeys)).forEach(function(label){filters[label]=SankiNavigation.text('filter_'+(fields[label]||filterKeys[label]),/^[^<>]*$/,'');});
@@ -19,7 +21,28 @@ function inMode(p,colour){return(typeof inStore!=='function'||inStore(p))&&view.
 function locationMatches(v,value){if(!value)return true;if(value==='Display')return Number(v.displayQty)>0;if(value==='Warehouse')return Number(v.warehouseQty)>0;if(value==='Other location')return Number(v.otherQty)>0;if(value==='Dry cleaning')return Number(v.cleaningQty)>0;if(value==='Not for sale')return Number(v.notForSaleQty)>0;return Number(v.committedQty||0)+Number(v.otherUnavailableQty||0)>0}
 function costStatus(v){return Number(v.unitCost)>0?'Cost recorded':'Cost missing'}
 function matchingVariants(p,except){var colour=except==='Colour'?'':filters.Colour,vendor=String(filters.Vendor||'').trim().toLowerCase();return view.visibleVariants(p,mode,colour).filter(function(v){if(except!=='Vendor'&&vendor&&(v.vendors||[]).every(function(name){return String(name).toLowerCase().indexOf(vendor)<0}))return false;if(except!=='Size'&&filters.Size&&String(v.size||'')!==filters.Size)return false;if(except!=='Location'&&filters.Location&&!locationMatches(v,filters.Location))return false;if(except!=='Cost status'&&filters['Cost status']&&costStatus(v)!==filters['Cost status'])return false;return true})}
-function matches(p,except){if(barcodeHandle&&p.handle!==barcodeHandle)return false;if(!inMode(p,except==='Colour'?'':filters.Colour))return false;for(var label in fields){if(label!=='Vendor'&&label!=='Colour'&&label!=='Size'&&label!=='Location'&&label!=='Cost status'&&label!==except&&filters[label]&&String(p[fields[label]]||'')!==filters[label])return false}var vars=matchingVariants(p,except);if(!vars.length)return false;if(!q)return true;var hay=[p.title,p.handle,p.category,p.productType,p.fit,p.gender,p.design,p.fabric,p.collection,p.season,p.sleeves].concat(typeof productVendors==='function'?productVendors(p):(p.vendors||[])).concat([].concat.apply([],vars.map(function(v){return[v.sku,v.variant,v.size,view.variantColour(v,p),v.price,v.unitCost,v.availableQty,v.totalQty,v.displayQty,v.warehouseQty,v.warehouseRack].concat(v.vendors||[],v.warehouseRacks||[],v.displayRacks||[])}))).join(' ').toLowerCase();return q.toLowerCase().split(/\s+/).every(function(x){return hay.indexOf(x)>=0})}
+function audienceLabels(product){
+ if(product.sharedTrouserAudience)return ['Women','Men'];
+ if(product.trouserMoveId)return ['Women'];
+ return [product.gender];
+}
+function matches(p,except){
+ if(barcodeHandle&&p.handle!==barcodeHandle)return false;
+ if(!inMode(p,except==='Colour'?'':filters.Colour))return false;
+ for(var label in fields){
+  if(label===except||!filters[label]||['Vendor','Colour','Size','Location','Cost status'].includes(label))continue;
+  var values=label==='Gender'?audienceLabels(p):[String(p[fields[label]]||'')];
+  if(!values.includes(filters[label]))return false;
+ }
+ var vars=matchingVariants(p,except);
+ if(!vars.length)return false;
+ if(!q)return true;
+ var hay=[p.title,p.handle,p.category,p.productType,p.fit,audienceLabels(p).join(' '),p.design,p.fabric,p.collection,p.season,p.sleeves]
+  .concat(typeof productVendors==='function'?productVendors(p):(p.vendors||[]))
+  .concat(vars.flatMap(function(v){return[v.sku,v.variant,v.size,view.variantColour(v,p),v.price,v.unitCost,v.availableQty,v.totalQty,v.displayQty,v.warehouseQty,v.warehouseRack].concat(v.vendors||[],v.warehouseRacks||[],v.displayRacks||[])}))
+  .join(' ').toLowerCase();
+ return q.toLowerCase().split(/\s+/).every(function(x){return hay.indexOf(x)>=0});
+}
 function project(p){var vars=matchingVariants(p,''),vendors=Array.from(new Set([].concat.apply([],vars.map(function(v){return v.vendors||[]})))).sort(),out=Object.assign({},p,{variants:vars,vendors:vendors,hiddenSkuCount:(p.variants||[]).length-vars.length});['displayQty','warehouseQty','otherQty','availableQty','cleaningQty','notForSaleQty','otherUnavailableQty','committedQty','totalQty'].forEach(function(key){out[key]=vars.reduce(function(n,v){return n+Number(v[key]||0)},0)});return out}
 function selected(){return products.filter(function(p){return matches(p,'')}).map(project)}
 function variantCount(modeName,predicate,rows){return(rows||storeProducts()).reduce(function(n,p){return n+view.visibleVariants(p,modeName).filter(predicate||function(){return true}).length},0)}
@@ -28,11 +51,11 @@ function costValue(ps){return ps.reduce(function(total,p){return total+(p.varian
 function knownMargin(ps){return ps.reduce(function(total,p){return total+(p.variants||[]).reduce(function(n,v){return Number(v.unitCost)>0?n+Number(v.availableQty||0)*(Number(v.price||0)-Number(v.unitCost)):n},0)},0)}
 function renderStoreTabs(){var host=document.getElementById('storeTabs');if(!host)return;var definitions=[storeDefinition('sanki'),storeDefinition('stockly')];host.innerHTML=definitions.map(function(def){var rows=products.filter(function(p){return inStore(p,def.key)}),available=sum(rows,'availableQty'),owned=sum(rows,'totalQty');return'<button type="button" class="store-tab '+(activeStore===def.key?'active':'')+'" data-store="'+def.key+'" aria-pressed="'+(activeStore===def.key?'true':'false')+'"><span class="store-tab-name">'+def.name+'</span><span class="store-tab-line">'+def.line+'</span><span class="store-tab-count">'+available.toLocaleString()+' available · '+owned.toLocaleString()+' owned</span></button>'}).join('');[].forEach.call(host.querySelectorAll('[data-store]'),function(button){button.onclick=function(){var next=button.dataset.store;if(next===activeStore)return;cancelProductOpen();activeStore=next;barcodeHandle='';mode='all';filters={};q='';page=1;expandedHandle='';document.getElementById('search').value='';render()}})}
 function cards(){var scope=storeProducts(),attentionCount=attentionData?(attentionData.products||[]).filter(function(p){return inStore(p)}).length:'!';var data=[['all','Available now',sum(scope,'availableQty').toLocaleString(),'Sellable'],['soldOut','Sold out',variantCount('soldOut',null,scope).toLocaleString(),'No pieces'],['lowStock','Low stock',variantCount('lowStock',null,scope).toLocaleString(),'1–3 pieces'],['owned','Total owned',sum(scope,'totalQty').toLocaleString(),'Physical'],['display','On display',sum(scope,'displayQty').toLocaleString(),'In store'],['warehouse','Warehouse',sum(scope,'warehouseQty').toLocaleString(),'Back stock'],['cleaning','Dry cleaning',sum(scope,'cleaningQty').toLocaleString(),'Being cleaned'],['miscellaneous','Not for sale',sum(scope,'notForSaleQty').toLocaleString(),'Miscellaneous'],['all','Potential sales',money(saleValue(scope)),'Current prices'],['attention','Needs attention',attentionCount,'Missing cost']];if(!canCosts)data=data.filter(function(c){return c[0]!=='attention'});var host=document.getElementById('cards');host.innerHTML=data.map(function(c){return'<button class="card '+(mode===c[0]&&c[0]!=='all'?'active':'')+'" data-mode="'+c[0]+'"><span>'+c[1]+'</span><strong>'+c[2]+'</strong><small>'+c[3]+'</small></button>'}).join('');[].forEach.call(host.querySelectorAll('.card'),function(b){b.onclick=function(){cancelProductOpen();mode=b.dataset.mode;page=1;expandedHandle='';if(mode==='attention')loadAttention();else{normalizeFilters();render()}}})}
-function allowedValues(label){var matching=products.filter(function(p){return matches(p,label)}),values;if(label==='Vendor')values=[].concat.apply([],matching.map(productVendors));else if(label==='Colour')values=[].concat.apply([],matching.map(function(p){return matchingVariants(p,label).map(function(v){return view.variantColour(v,p)})}));else if(label==='Size')values=[].concat.apply([],matching.map(function(p){return matchingVariants(p,label).map(function(v){return v.size})}));else if(label==='Location')values=['Display','Warehouse','Other location','Dry cleaning','Not for sale','Committed / unavailable'].filter(function(v){return matching.some(function(p){return matchingVariants(p,label).some(function(x){return locationMatches(x,v)})})});else if(label==='Cost status')values=['Cost recorded','Cost missing'].filter(function(v){return matching.some(function(p){return matchingVariants(p,label).some(function(x){return costStatus(x)===v})})});else values=matching.map(function(p){return p[fields[label]]});return Array.from(new Set(values.filter(Boolean))).sort()}
+function allowedValues(label){var matching=products.filter(function(p){return matches(p,label)}),values;if(label==='Vendor')values=[].concat.apply([],matching.map(productVendors));else if(label==='Gender')values=matching.flatMap(audienceLabels);else if(label==='Colour')values=[].concat.apply([],matching.map(function(p){return matchingVariants(p,label).map(function(v){return view.variantColour(v,p)})}));else if(label==='Size')values=[].concat.apply([],matching.map(function(p){return matchingVariants(p,label).map(function(v){return v.size})}));else if(label==='Location')values=['Display','Warehouse','Other location','Dry cleaning','Not for sale','Committed / unavailable'].filter(function(v){return matching.some(function(p){return matchingVariants(p,label).some(function(x){return locationMatches(x,v)})})});else if(label==='Cost status')values=['Cost recorded','Cost missing'].filter(function(v){return matching.some(function(p){return matchingVariants(p,label).some(function(x){return costStatus(x)===v})})});else values=matching.map(function(p){return p[fields[label]]});return Array.from(new Set(values.filter(Boolean))).sort()}
 function normalizeFilters(){if(filters.Colour)filters.Colour=view.colourLabel(filters.Colour)}
 function filterSelect(label){if(label==='Vendor'){var vendors=vendorDirectory();return'<label class="vendor-filter"><span>Vendor</span><input type="search" data-vendor-filter list="inventoryVendorOptions" value="'+esc(filters.Vendor||'')+'" placeholder="All vendors" autocomplete="off" aria-label="Choose or type a vendor"><datalist id="inventoryVendorOptions">'+vendors.map(function(v){return'<option value="'+esc(v.name)+'" label="'+esc(v.kind)+'"></option>'}).join('')+'</datalist></label>'}var vals=allowedValues(label);if(filters[label]&&vals.indexOf(filters[label])<0)vals=[filters[label]].concat(vals);return'<label><span>'+label+'</span><select data-label="'+label+'"><option value="">All</option>'+vals.map(function(v){return'<option value="'+esc(v)+'"'+(filters[label]===v?' selected':'')+'>'+esc(v)+'</option>'}).join('')+'</select></label>'}
 function buildFilters(){
- var host=document.getElementById('filters'),statuses=[['all','Available now'],['owned','All owned pieces'],['lowStock','Low stock (1–3)'],['soldOut','Sold out / zero owned'],['display','On display'],['warehouse','In warehouse'],['cleaning','Dry cleaning'],['miscellaneous','Not for sale'],['other','Committed / unavailable']],renderFilter=typeof filterSelect==='function'?filterSelect:null;
+ var host=document.getElementById('filters'),statuses=[['all','Available now'],['catalogue','All listings'],['owned','All owned pieces'],['lowStock','Low stock (1–3)'],['soldOut','Sold out / zero owned'],['display','On display'],['warehouse','In warehouse'],['cleaning','Dry cleaning'],['miscellaneous','Not for sale'],['other','Committed / unavailable']],renderFilter=typeof filterSelect==='function'?filterSelect:null;
  if(typeof renderFilter!=='function')renderFilter=function(label){var vals=allowedValues(label);return'<label><span>'+label+'</span><select data-label="'+label+'"><option value="">All</option>'+vals.map(function(v){return'<option value="'+esc(v)+'">'+esc(v)+'</option>'}).join('')+'</select></label>'};
  if(!host.querySelector){host.innerHTML=Object.keys(fields).map(renderFilter).join('');[].forEach.call(host.querySelectorAll('select'),function(s){s.onchange=function(){cancelProductOpen();filters[s.dataset.label]=s.value;page=1;expandedHandle='';normalizeFilters();render()}});return}
  var primary=['Vendor','Gender','Category','Product type','Colour','Size','Location'],advanced=['Fit','Design','Fabric','Season','Sleeves'];if(typeof canCosts!=='undefined'&&canCosts)advanced.push('Cost status');
@@ -48,10 +71,57 @@ function thumb(p){return p.image?'<img class="product-thumb" src="'+esc(p.image)
 function money(value){if(value==null||String(value).trim()===''||!Number.isFinite(Number(value))||Number(value)<0)return '—';return '₹'+Number(value).toLocaleString('en-IN',{minimumFractionDigits:Number(value)%1?2:0,maximumFractionDigits:2})}
 function productPrice(p){var prices=(p.variants||[]).map(function(v){return v.price}).filter(function(v){return v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v))&&Number(v)>=0}).map(Number);if(!prices.length)return '—';var low=Math.min.apply(null,prices),high=Math.max.apply(null,prices);return money(low)+(low===high?'':' – '+money(high))}
 function vendorCell(p){var names=typeof productVendors==='function'?productVendors(p):(p.vendors||[]),kinds=typeof vendorKind==='function'?Array.from(new Set(names.map(vendorKind).filter(Boolean))):[];return'<td class="inventory-vendor"><b>'+(names.length?names.map(esc).join(', '):'—')+'</b><small class="catalog-note">'+esc(kinds.join(' · '))+'</small></td>'}
-function standardSize(value){var raw=String(value||'').trim().toUpperCase().replace(/\s+/g,' '),compact=raw.replace(/[\s-]/g,'');return{EXTRASMALL:'XS',SMALL:'S',MEDIUM:'M',LARGE:'L',EXTRALARGE:'XL','2XL':'XXL',DOUBLEXL:'XXL','3XL':'XXXL',TRIPLEXL:'XXXL'}[compact]||raw}
-function sizeTemplate(p){var text=[p.category,p.productType,p.title].filter(Boolean).join(' ').toLowerCase();if(/trouser|pant|jean|denim|jogger|legging|short|skirt|lower|bottom/.test(text))return['26','28','30','32','34','36'];if(/shirt|t-?shirt|tee|top|blouse|sweatshirt|sweater|hoodie|jacket|coat|kurti|upper|winter wear/.test(text))return['XS','S','M','L','XL','XXL','XXXL'];return[]}
-function sizeMatrix(p){var values={},vendor=String(filters.Vendor||'').trim().toLowerCase(),colour=filters.Colour||'';(p.variants||[]).forEach(function(v){if(vendor&&(v.vendors||[]).every(function(name){return String(name).toLowerCase().indexOf(vendor)<0}))return;if(colour&&view.variantColour(v,p)!==view.colourLabel(colour))return;var size=standardSize(v.size||'One size')||'ONE SIZE',item=values[size]||(values[size]={available:0,sourced:false});item.available+=Number(v.availableQty||0);item.sourced=item.sourced||v.wasReceived===true||Number(v.totalQty||0)>0});var template=sizeTemplate(p),extras=Object.keys(values).filter(function(size){return template.indexOf(size)<0}).sort(),sizes=template.concat(extras);if(!sizes.length)sizes=Object.keys(values).sort();return sizes.map(function(size){var item=values[size]||{available:0,sourced:false},state=item.available>0?'available':item.sourced?'zero':'never';return{size:size,value:state==='never'?'—':String(item.available),state:state}})}
-function addSizeSummaries(host){[].forEach.call(host.querySelectorAll('tr[data-handle]'),function(row){var p=products.find(function(item){return item.handle===row.dataset.handle}),cell=row.children[4];if(!p||!cell)return;var matrix=sizeMatrix(p),note=document.createElement('small');note.className='catalog-note size-availability';note.innerHTML='<span class="size-label">Sizes</span> '+(matrix.length?matrix.map(function(item){var title=item.state==='never'?'Never sourced':item.state==='zero'?'Sourced; currently zero':'Available now';return'<span class="size-state size-'+item.state+'" title="'+esc(title)+'"><b>'+esc(item.size)+'</b> '+esc(item.value)+'</span>'}).join(''):'<span class="size-state size-never">No size data</span>');cell.appendChild(note)})}
+function sizeHistoryRows(table){
+ var entries=table.cells.concat([table.totals]);
+ var rows=[['Available','available','Shopify available stock across locations.']];
+ if(canMoveTrousers){
+  var salesNote=salesCoverage?'Recorded Shopify orders, net of item refunds. Synced '+new Date(salesCoverage.asOf).toLocaleDateString()+
+   (salesCoverage.oldestOrderAt?' · earliest recorded order '+new Date(salesCoverage.oldestOrderAt).toLocaleDateString():''):'Shopify sales history unavailable.';
+  rows=[['Received','received','Pieces in posted purchases or submitted receipts. Dash means unrecorded; + means some SKUs lack records.']]
+   .concat(rows,[['Sold','sold',salesNote]]);
+ }
+ return '<div class="size-grid" role="table" aria-label="Stock by size">'+
+  '<div role="row" class="size-grid-head"><span role="columnheader">Size</span>'+
+  entries.map(function(cell){return '<span role="columnheader">'+esc(cell.size||'Total')+'</span>'}).join('')+'</div>'+
+  rows.map(function(row){
+   var key=row[1],title=esc(row[2]);
+   return '<div role="row" class="size-grid-'+key+'"><span role="rowheader" title="'+title+'">'+row[0]+'</span>'+
+    entries.map(function(cell){
+     var known=key==='available'?cell.variants:cell[key+'Known'];
+     var display=known?String(cell[key])+(known<cell.variants?'+':''):'—';
+     var explanation=known?title:'No confirmed '+row[0].toLowerCase()+' quantity.';
+     return '<span role="cell" title="'+explanation+'">'+display+'</span>';
+    }).join('')+'</div>';
+  }).join('')+'</div>';
+}
+function addSizeSummaries(host){
+ var names={waist:'Waist sizes',letter:'Letter sizes',other:'Other sizes'};
+ [].forEach.call(host.querySelectorAll('tr[data-handle]'),function(row){
+  var product=products.find(function(item){return item.handle===row.dataset.handle}),cell=row.children[4];
+  if(!product||!cell)return;
+  // Include sold-out variants of the chosen colour or size even in Available now.
+  var variants=view.visibleVariants(product,'catalogue',filters.Colour).filter(function(v){
+   var vendor=String(filters.Vendor||'').trim().toLowerCase();
+   return (!vendor||(v.vendors||[]).some(function(n){return String(n).toLowerCase().includes(vendor)}))&&
+    (!filters.Size||String(v.size||'')===filters.Size);
+  });
+  var tables=view.sizeTables(variants);
+  if(!tables.length)return;
+  var choice=tables.find(function(t){return t.family===sizeFamilyChoice.get(product.handle)})||tables[0];
+  var note=document.createElement('div');note.className='inventory-size-summary';
+  if(tables.length>1){
+   var select=document.createElement('select');select.setAttribute('aria-label','Size system for '+product.title);
+   select.innerHTML=tables.map(function(t){return '<option value="'+t.family+'">'+names[t.family]+'</option>'}).join('');
+   select.value=choice.family;note.appendChild(select);
+   select.onchange=function(){
+    sizeFamilyChoice.set(product.handle,select.value);
+    panel.innerHTML=sizeHistoryRows(tables.find(function(t){return t.family===select.value}));
+   };
+  }
+  var panel=document.createElement('div');panel.className='size-grid-scroll';panel.innerHTML=sizeHistoryRows(choice);
+  note.appendChild(panel);cell.appendChild(note);
+ });
+}
 function productRow(p){var sales=(typeof saleValue==='function'?saleValue([p]):(p.variants||[]).reduce(function(n,v){return n+Number(v.availableQty||0)*Number(v.price||0)},0)),cost=(typeof costValue==='function'?costValue([p]):(p.variants||[]).reduce(function(n,v){return n+Number(v.totalQty||0)*Number(v.unitCost||0)},0)),showCosts=typeof canCosts!=='undefined'&&canCosts,missingCost=(p.variants||[]).some(function(v){return Number(v.totalQty)>0&&!(Number(v.unitCost)>0)}),status=p.availableQty<=0?(p.totalQty>0?'Held / unavailable':'Sold out'):p.availableQty<=3?'Low stock':'Available';return'<tr data-handle="'+esc(p.handle)+'"><td class="article"><div class="article-cell">'+thumb(p)+'<span><b>'+esc(p.title)+'</b><small>'+esc((p.variants[0]&&p.variants[0].sku)||'SKU pending')+' · '+p.variants.length+' matching SKU'+(p.variants.length===1?'':'s')+' · '+(expandedHandle===p.handle?'Hide details':'Open details')+'</small></span></div></td><td><b>'+esc(p.category||'Unclassified')+'</b><small class="catalog-note">'+esc(p.productType||'Type not set')+'</small>'+(p.classificationIssues&&p.classificationIssues.length?'<small class="metadata-review" title="'+esc(p.classificationIssues.join('; '))+'">Needs classification review</small>':'')+'</td><td><b>'+esc(p.gender||'Not set')+'</b><small class="catalog-note">'+esc(String(p.collection||'Uncategorised').replace('SANKI ',''))+'</small></td>'+vendorCell(p)+'<td><b>'+Number(p.availableQty).toLocaleString()+'</b><small class="catalog-note">'+p.displayQty+' display · '+p.warehouseQty+' warehouse'+(p.otherQty?' · '+p.otherQty+' other':'')+'</small></td><td><b>'+Number(p.totalQty).toLocaleString()+'</b><small class="catalog-note">'+(Number(p.cleaningQty||0)+Number(p.notForSaleQty||0)+Number(p.committedQty||0)+Number(p.otherUnavailableQty||0))+' held / unavailable</small></td><td class="inventory-price"><b>'+(showCosts?(money(cost)+(missingCost?' + missing':'')):'Private')+'</b><small class="catalog-note">Owned stock cost</small></td><td class="inventory-price"><b>'+money(sales)+'</b><small class="catalog-note">Potential sales</small></td><td><span class="stock-pill '+(status==='Available'?'is-available':status==='Low stock'?'is-low':'is-out')+'">'+status+'</span></td></tr>'}
 function renderSummary(xs){var variants=xs.reduce(function(n,p){return n+(p.variants||[]).length},0),available=sum(xs,'availableQty'),owned=sum(xs,'totalQty'),sales=saleValue(xs),cost=costValue(xs),held=Math.max(0,owned-available),missing=xs.reduce(function(n,p){return n+(p.variants||[]).filter(function(v){return Number(v.totalQty)>0&&!(Number(v.unitCost)>0)}).length},0),vendors=Array.from(new Set([].concat.apply([],xs.map(productVendors)))).sort();var data=[['Vendors',vendors.length?vendors.join(', '):'—'],['Products',xs.length.toLocaleString()],['Matching SKUs',variants.toLocaleString()],['Available pieces',available.toLocaleString()],['Total owned',owned.toLocaleString()],['Held / unavailable',held.toLocaleString()],['Potential sales',money(sales)]];if(canCosts){data.push(['Known stock cost',money(cost)]);data.push(['Margin on costed SKUs',money(knownMargin(xs))]);}var host=document.getElementById('filteredSummary');host.innerHTML='<div class="summary-heading"><div><p class="eyebrow">CURRENT RESULT</p><h2>What you have right now</h2></div><span>'+xs.length+' matching products'+(canCosts&&missing?' · '+missing+' SKU'+(missing===1?'':'s')+' missing cost':'')+'</span></div><div class="summary-grid">'+data.map(function(item){return'<div><span>'+item[0]+'</span><strong>'+item[1]+'</strong></div>'}).join('')+'</div>'}
 function expansionRow(p){var d=details[p.handle];if(!d)return'<tr class="expanded-row"><td colspan="9"><div class="loading-gallery">Loading all product images and SKUs…</div></td></tr>';var gallery=(d.images||[]).map(function(src,i){return'<img class="gallery-thumb" src="'+esc(src)+'" alt="'+esc(p.title)+' image '+(i+1)+'" loading="lazy" data-gallery-index="'+i+'">'}).join('')||'<span class="image-placeholder">No images</span>';var skus=(p.variants||[]).map(function(v){var imgs=d.variantImages[v.sku]||d.images||[],src=imgs[0]||p.image||'';return'<div class="sku-card">'+(src?'<img class="sku-image" src="'+esc(src)+'" alt="'+esc(v.sku)+'" data-sku-gallery="'+esc(v.sku)+'">':'<span class="image-placeholder">No image</span>')+'<div><b>'+esc(v.sku||'SKU pending')+'</b><small>'+esc(v.variant||[v.size,v.colour].filter(Boolean).join(' · '))+'</small></div><div><small>DISPLAY</small><b>'+v.displayQty+' pieces</b></div><div class="warehouse"><small>WAREHOUSE · '+esc(v.warehouseRack||'Rack not listed')+(v.rackReferenceNeedsVerification?' · Verify rack':'')+'</small><b>'+v.warehouseQty+' pieces</b></div><div class="total"><small>TOTAL OWNED</small><b>'+Number(v.totalQty)+'</b></div><div class="sku-price"><small>PRICE</small><b>'+money(v.price)+'</b></div><div class="care-breakdown">Available '+v.availableQty+' · Dry cleaning '+v.cleaningQty+' · Not for sale '+v.notForSaleQty+' · Other locations '+v.otherQty+' · Committed / other unavailable '+(v.committedQty+v.otherUnavailableQty)+(canCosts?' · Landed cost '+money(v.unitCost):'')+(canCare?' · <a href="/inventory-care.html?sku='+encodeURIComponent(v.sku)+'">Open dry cleaning &amp; miscellaneous</a>':'')+'</div></div>'}).join('');return'<tr class="expanded-row"><td colspan="9"><div class="product-expansion" data-expanded="'+esc(p.handle)+'"><div class="expansion-head"><div><h3>'+esc(p.title)+'</h3><span class="sub">'+(p.variants||[]).length+' matching SKUs · '+(d.images||[]).length+' product images'+(p.hiddenSkuCount?' · '+p.hiddenSkuCount+' other SKUs hidden by filters':'')+'</span></div><button class="expand-close" type="button">Close</button></div><div class="gallery-strip">'+gallery+'</div><div class="sku-grid">'+skus+'</div></div></td></tr>'}
@@ -107,19 +177,99 @@ function bindProductRows(host){
   row.onkeydown=function(e){if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();row.click()}};
  });
 }
+function afterTrouserMove(product){
+ if(!recentTrouserMoves.has(product.handle))return product;
+ if(product.gender==='Men'&&!product.trouserMoveId){recentTrouserMoves.delete(product.handle);return product}
+ return Object.assign({},product,{gender:'Men',trouserMoveId:null,sharedTrouserAudience:false,
+  classificationIssues:(product.classificationIssues||[]).filter(function(issue){return !/gender/i.test(issue)})});
+}
+function renderTrouserActions(host,visible){
+ var toolbar=document.getElementById('trouserActions');
+ if(!toolbar)return;
+ toolbar.hidden=!canMoveTrousers||activeStore!=='sanki'||mode==='attention';
+ if(toolbar.hidden){selectedTrousers.clear();return}
+ var shortcut=toolbar.querySelector('[data-womens-trousers]');
+ var button=toolbar.querySelector('[data-move-trousers]');
+ var status=toolbar.querySelector('[role="status"]');
+ var reviewing=filters.Gender==='Women'&&filters.Category==='Trousers';
+ shortcut.setAttribute('aria-pressed',String(reviewing));
+ shortcut.onclick=function(){
+  cancelProductOpen();barcodeHandle='';expandedHandle='';q='';page=1;mode='catalogue';
+  filters={Gender:'Women',Category:'Trousers'};trouserMoveMessage='';
+  selectedTrousers.clear();document.getElementById('search').value='';render();
+ };
+ var candidates=visible.filter(function(p){return p.trouserMoveId});
+ var selectable=new Map(candidates.map(function(p){return [p.trouserMoveId,p]}));
+ selectedTrousers.forEach(function(id){if(!selectable.has(id))selectedTrousers.delete(id)});
+ function paint(){
+  button.hidden=!reviewing&&!selectedTrousers.size;
+  button.disabled=savingTrouserMoves||!selectedTrousers.size;
+  button.textContent=savingTrouserMoves?'Moving…':'Move selected to Men'+(selectedTrousers.size?' ('+selectedTrousers.size+')':'');
+  status.textContent=trouserMoveMessage;
+ }
+ if(reviewing){
+  var byHandle=new Map(candidates.map(function(p){return [p.handle,p]}));
+  host.querySelectorAll('tr[data-handle]').forEach(function(row){
+   var p=byHandle.get(row.dataset.handle);
+   if(!p)return;
+   var checkbox=document.createElement('input');
+   checkbox.type='checkbox';checkbox.className='trouser-move-choice';
+   checkbox.setAttribute('aria-label','Select '+p.title+' to move to Men');
+   checkbox.checked=selectedTrousers.has(p.trouserMoveId);checkbox.disabled=savingTrouserMoves;
+   checkbox.onchange=function(){
+    if(checkbox.checked&&selectedTrousers.size>=20){
+     checkbox.checked=false;trouserMoveMessage='Select up to 20 trousers at a time.';
+    }else{
+     if(checkbox.checked)selectedTrousers.add(p.trouserMoveId);else selectedTrousers.delete(p.trouserMoveId);
+     trouserMoveMessage='';
+    }
+    paint();
+   };
+   row.querySelector('.article-cell').prepend(checkbox);
+   row.children[2].querySelector('b').textContent=p.sharedTrouserAudience?'Women + Men':'Women';
+  });
+ }
+ paint();
+ button.onclick=async function(){
+  if(savingTrouserMoves||!selectedTrousers.size)return;
+  var ids=[...selectedTrousers];
+  var names=ids.map(function(id){return selectable.get(id).title}).join('\n');
+  if(!window.confirm('Move these trousers to Men in Inventory and Shopify? This applies to all sizes and colours of each listing.\n\n'+names))return;
+  savingTrouserMoves=true;trouserMoveMessage='';render();
+  try{
+   var response=await fetch('/api/owner/inventory-trousers/move-to-men',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({productIds:ids})
+   });
+   var result=await response.json();
+   if(!response.ok||!result.success)throw new Error(result.error||'The move could not be saved.');
+   result.moved.forEach(function(p){recentTrouserMoves.add(p.handle);selectedTrousers.delete(p.id)});
+   products=products.map(afterTrouserMove);
+   attentionData=null;
+   trouserMoveMessage=(result.moved.length?result.moved.length+' moved to Men. ':'')+
+    (result.storefrontPending?'Shopify’s collection update is still syncing. ':'')+
+    result.failed.map(function(p){return p.title+': '+p.error}).join(' · ');
+   if(result.moved.length)refreshStock(true);
+  }catch(error){
+   trouserMoveMessage=error.message;
+  }finally{
+   savingTrouserMoves=false;render();
+  }
+ };
+}
 function render(){
  var context={store:typeof activeStore==='undefined'?'sanki':activeStore,view:mode,page:page,search:q};Object.keys(fields).concat(Object.keys(filterKeys)).forEach(function(label){context['filter_'+(fields[label]||filterKeys[label])]=filters[label]||null;});SankiNavigation.set(context);renderStoreTabs();
  if(mode==='attention'&&!accessReady)return;
- if(mode==='attention'){document.getElementById('pagination').hidden=true;renderAttention();return}
+ if(mode==='attention'){document.getElementById('pagination').hidden=true;renderTrouserActions(null,[]);renderAttention();return}
  document.querySelector('.inventory-list').classList.remove('cost-attention-mode');
  var anchor=findProductRow(expandedHandle);
  if(!anchor)document.querySelector('.table-wrap').style.minHeight='';
  preserveRow(anchor,function(){
   cards();buildFilters();var xs=selected(),pages=Math.max(1,Math.ceil(xs.length/pageSize));page=Math.max(1,Math.min(page,pages));SankiNavigation.set({page:page});var start=(page-1)*pageSize;
   renderSummary(xs);document.getElementById('count').textContent=(xs.length?'Showing '+(start+1)+'–'+Math.min(start+pageSize,xs.length)+' of '+xs.length:'0')+' products · '+sum(xs,'availableQty').toLocaleString()+' available pieces';renderPagination(pages,xs.length);
-  document.getElementById('viewTitle').textContent=storeDefinition(activeStore).name+' · '+{all:'Available inventory',owned:'All owned inventory',soldOut:'Sold out / zero owned',lowStock:'Low stock',outOfStock:'Zero available',available:'Available for sale',cleaning:'Dry cleaning',miscellaneous:'Not for sale',other:'Other unavailable / committed',display:'Display inventory',warehouse:'Warehouse inventory'}[mode];
-  var host=document.getElementById('rows');host.innerHTML=xs.slice(start,start+pageSize).map(productRow).join('')||'<tr><td colspan="9" class="empty">No inventory matches this search and filter combination. Use Reset filters to see everything again.</td></tr>';
-  addSizeSummaries(host);bindProductRows(host);updateExpansion();
+  document.getElementById('viewTitle').textContent=storeDefinition(activeStore).name+' · '+{all:'Available inventory',catalogue:'All listings',owned:'All owned inventory',soldOut:'Sold out / zero owned',lowStock:'Low stock',outOfStock:'Zero available',available:'Available for sale',cleaning:'Dry cleaning',miscellaneous:'Not for sale',other:'Other unavailable / committed',display:'Display inventory',warehouse:'Warehouse inventory'}[mode];
+  var host=document.getElementById('rows'),visible=xs.slice(start,start+pageSize);
+  host.innerHTML=visible.map(productRow).join('')||'<tr><td colspan="9" class="empty">No inventory matches this search and filter combination. Use Reset filters to see everything again.</td></tr>';
+  addSizeSummaries(host);bindProductRows(host);updateExpansion();renderTrouserActions(host,visible);
  });
 }
 function loadDetails(p,done){
@@ -151,7 +301,7 @@ function refreshStock(force){
  stockLoading=true;clearTimeout(stockTimer);var request=++stockRequest,b=document.getElementById('refreshStock');b.disabled=true;
  fetch('/api/inventory-categorization/catalog?knownAt='+encodeURIComponent(stockAt)+(force?'&refresh=1':'')).then(function(r){return r.json().then(function(d){if(!r.ok||!d.success)throw new Error(d.error||'Shopify quantities unavailable');return d})}).then(function(d){
   if(request!==stockRequest)return;
-  if(d.products){products=d.products;stockAt=d.at;normalizeFilters();render()}
+  if(d.products){products=d.products.map(afterTrouserMove);stockAt=d.at;salesCoverage=d.salesCoverage||null;normalizeFilters();render()}
   document.getElementById('stockSource').textContent=(stockAt?'Shopify quantities · Last confirmed update '+new Date(stockAt).toLocaleString():'Waiting for the first confirmed Shopify quantities')+(d.refreshing?' · Refreshing in the background…':'')+(d.refreshError?' · Refresh failed: '+d.refreshError+' · Previous quantities remain visible.':'')+' · Total owned includes cleaning, not-for-sale and committed pieces. Warehouse racks follow RIS SHEET NEW UPDATE.xlsx and approved movements. Display is one location.';
   if(!stockAt)document.getElementById('rows').innerHTML='<tr><td colspan="9" class="empty">'+(d.refreshError?'Unable to confirm quantities. Use Refresh quantities to retry.':'Loading confirmed quantities. The catalogue will appear when Shopify responds.')+'</td></tr>';
   if(d.refreshing)stockTimer=setTimeout(function(){refreshStock(false)},3000);

@@ -176,9 +176,10 @@ function apiAllowedForUser(user, p, method='GET') {
   const userRoles = rolesOf(user);
   if(p==='/api/purchase-image-review'||p.startsWith('/api/purchase-image-review/'))return imageReviewAccess.canAccessPurchase(user,p,method);
   if(p==='/api/image-review'||p.startsWith('/api/image-review/'))return imageReviewAccess.canAccess(user,p,method);
-  // Rack assignment, catalogue refresh and RIS synchronization are Owner-only.
+  // Rack assignment, catalogue refresh, RIS sync and trouser moves are Owner-only.
   // Search itself stays available to the dedicated view-only Stylists role.
-  const ownerOnlyStockAction = p.startsWith('/api/racks') || p === '/api/stock-search/refresh';
+  const ownerOnlyStockAction = p.startsWith('/api/racks') || p === '/api/stock-search/refresh' ||
+    p.startsWith('/api/owner/inventory-trousers/');
   if (ownerOnlyStockAction) return userRoles.includes('owner');
   if (userRoles.includes('admin') || userRoles.includes('owner')) return true;
   if (p === '/api/inventory-categorization/barcode' && method !== 'GET') return false;

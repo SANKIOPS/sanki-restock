@@ -10,6 +10,8 @@ const API = '2026-07';
 const names = ['available', 'on_hand', 'committed', 'quality_control', 'damaged', 'reserved', 'safety_stock'];
 const dataDir = process.env.DATA_PATH ? path.dirname(process.env.DATA_PATH) : path.join(__dirname, '..');
 const metadata = require('./inventory-metadata');
+const { trouserAudience } = require('./inventory-trouser-audience');
+const { uniqueSkus, stockHistory } = require('./inventory-size-history');
 const snapshotCache = require('./inventory-snapshot-cache').createSnapshotCache({ fetchSnapshot: () => fetchSnapshot(), file: process.env.INVENTORY_SNAPSHOT_PATH || path.join(dataDir, 'inventory-snapshot.json') });
 const enrichMetadata = metadata.createMetadataReader({ physical: require('../public/inventory-data.json'), query: (query, variables) => graphql(query, variables) });
 function fail(message, status = 409) { const e = new Error(message); e.status = status; throw e; }
@@ -41,7 +43,7 @@ function normalizeItem(n) {
   });
   const selectedOptions = (n.variant.selectedOptions || []).filter(o => o && typeof o.name === 'string' && typeof o.value === 'string').map(o => ({ name: o.name.trim(), value: o.value.trim() }));
   const colour = selectedOptions.find(o => /^(colou?r|shade)$/i.test(o.name))?.value || '';
-  const size = selectedOptions.find(o => /^size$/i.test(o.name))?.value || '';
+  const size = selectedOptions.find(o => /^(?:size|waist(?: size)?|india size|size \(india\))$/i.test(o.name))?.value || '';
   return { id: n.id, sku: (n.sku || '').trim().toUpperCase(), tracked: n.tracked, variantId: n.variant.id, variant: n.variant.title, selectedOptions, colour, size, price: n.variant.price != null && String(n.variant.price).trim() !== '' && Number.isFinite(Number(n.variant.price)) && Number(n.variant.price) >= 0 ? Number(n.variant.price) : null, inventoryPolicy: n.variant.inventoryPolicy, unitCost: Number(n.unitCost?.amount) || 0, product: n.variant.product, levels };
 }
 const levelFields = 'nodes{location{id name} quantities(names:$names){name quantity}} pageInfo{hasNextPage endCursor}';
@@ -106,6 +108,7 @@ function quantities(item, mapping = {}) {
 }
 function catalog(s, physical, purchases = metadata.loadPurchases(), options = {}) {
   s = withCare(s);
+  const unique = options.sizeHistory ? uniqueSkus(s.items) : null;
   const rackFor = require('./warehouse-racks').readIndex();
   const old = new Map(physical.map(p => [p.handle, p])); const products = new Map();
   const postedByHandle = new Map();
@@ -115,14 +118,17 @@ function catalog(s, physical, purchases = metadata.loadPurchases(), options = {}
     if (!products.has(p.handle)) {
       const posted = postedByHandle.get(p.handle) || [];
       const vendorDetails = options.includeVendors ? { vendors: metadata.resolveVendors(posted) } : {};
-      products.set(p.handle, { ...base, ...metadata.resolveMetadata(p, base, posted), ...vendorDetails, handle: p.handle, title: p.title, updatedAt: p.updatedAt || base.updatedAt || '', image: p.featuredImage?.url || base.image || null, images: p.featuredImage?.url ? [p.featuredImage.url] : (base.images || []), variants: [] });
+      const audience = options.includeTrouserMoves && trouserAudience(p.tags);
+      const trouserMove = audience?.women ? { trouserMoveId: p.id, sharedTrouserAudience: audience.men } : {};
+      products.set(p.handle, { ...base, ...metadata.resolveMetadata(p, base, posted), ...vendorDetails, ...trouserMove, handle: p.handle, title: p.title, updatedAt: p.updatedAt || base.updatedAt || '', image: p.featuredImage?.url || base.image || null, images: p.featuredImage?.url ? [p.featuredImage.url] : (base.images || []), variants: [] });
     }
     const previous = (base.variants || []).find(v => String(v.sku).trim().toUpperCase() === item.sku) || {};
     const q = quantities(item, s.mapping), racks = rackFor(item.sku);
     const cost = options.includeCosts ? { unitCost: item.unitCost ?? null } : {};
     const purchaseRows = purchases.get(item.sku) || [];
     const vendorDetails = options.includeVendors ? { vendors: metadata.resolveVendors(purchaseRows), wasReceived: purchaseRows.some(row => Number(row.receivedQty) > 0) } : {};
-    products.get(p.handle).variants.push({ ...previous, sku: item.sku, variant: item.variant, selectedOptions: item.selectedOptions || [], colour: item.colour || previous.colour || '', size: item.size || previous.size || '', price: item.price ?? null, ...cost, ...vendorDetails, inventoryItemId: item.id, ...q, ...racks, rackReferenceNeedsVerification: racks.rackReferenceNeedsVerification || (q.warehouseQty > 0 && !racks.warehouseRacks.length) });
+    const history = options.sizeHistory ? stockHistory(item, options.sizeHistory.receipts, options.sizeHistory.sales, unique) : {};
+    products.get(p.handle).variants.push({ ...previous, sku: item.sku, variant: item.variant, selectedOptions: item.selectedOptions || [], colour: item.colour || previous.colour || '', size: item.size || previous.size || '', price: item.price ?? null, ...cost, ...vendorDetails, ...history, inventoryItemId: item.id, ...q, ...racks, rackReferenceNeedsVerification: racks.rackReferenceNeedsVerification || (q.warehouseQty > 0 && !racks.warehouseRacks.length) });
   }
   return [...products.values()].map(p => {
     for (const k of Object.keys(quantities({ levels: [] }))) p[k] = p.variants.reduce((n, v) => n + v[k], 0);

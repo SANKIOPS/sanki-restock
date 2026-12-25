@@ -7,6 +7,8 @@ const { ShopifyClient, shopifyClient } = require('./shopify-client');
 const router = express.Router();
 require('./inventory-barcode').register(router);
 const inventoryState = require('./inventory-state');
+const { moveTrousersToMen, trouserAudience } = require('./inventory-trouser-audience');
+const sizeHistory = require('./inventory-size-history');
 const DATA = require(path.join(__dirname, '..', 'public', 'inventory-data.json'));
 const STORE = process.env.SHOPIFY_STORE || '';
 const API = '2024-07';
@@ -20,6 +22,7 @@ let costCache = { at: 0, products: null };
 let costInflight = null;
 let visualCatalog = { at: 0, products: null };
 let visualCatalogInflight = null;
+let movingTrouserAudience = false;
 function canViewInventoryCosts(req) {
   const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role].filter(Boolean);
   return roles.some(role => ['owner', 'admin', 'inventory'].includes(String(role).toLowerCase()));
@@ -137,6 +140,9 @@ async function graphQL(query, variables) {
 }
 
 async function updateProduct(source, shopifyProduct) {
+  if (trouserAudience(shopifyProduct.tags)?.moved) {
+    source = { ...source, category: 'Trousers', collection: 'SANKI Casuals', gender: 'Men' };
+  }
   const gid = `gid://shopify/Product/${shopifyProduct.id}`;
   const update = await graphQL(
     'mutation UpdateProduct($input: ProductInput!){productUpdate(input:$input){product{id} userErrors{field message}}}',
@@ -216,11 +222,39 @@ router.post('/api/inventory-costs/set', async (req, res) => {
   } catch (error) { res.status(502).json({ success: false, error: String(error.message || error) }); }
 });
 
+router.post('/api/owner/inventory-trousers/move-to-men', async (req, res) => {
+  if (!canViewInventoryVendors(req)) return res.status(403).json({ success: false, error: 'Owner only.' });
+  if (!req.is('application/json')) return res.status(415).json({ success: false, error: 'Send a JSON selection.' });
+  if (movingTrouserAudience || job.status === 'running') {
+    return res.status(409).json({ success: false, error: 'A classification update is already running. Try again shortly.' });
+  }
+  movingTrouserAudience = true;
+  try {
+    const result = await moveTrousersToMen(inventoryState.graphql, req.body?.productIds);
+    if (result.moved.length) {
+      inventoryState.invalidate();
+      costCache = { at: 0, products: null };
+    }
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(error.status || 502).json({ success: false, error: String(error.message || error) });
+  } finally {
+    movingTrouserAudience = false;
+  }
+});
+
 router.get('/api/inventory-categorization/catalog', async (req, res) => {
   try {
     const { snapshot: live, ...refresh } = inventoryState.readSnapshot(req.query.refresh === '1');
-    const options = { includeCosts: canViewInventoryCosts(req), includeVendors: canViewInventoryVendors(req) };
-    res.json({ success: true, source: 'Shopify quantities', at: live?.at || null, products: live && live.at !== req.query.knownAt ? inventoryState.catalog(live, DATA, undefined, options) : null, ...refresh });
+    const owner = canViewInventoryVendors(req);
+    const changed = live && live.at !== req.query.knownAt;
+    const sales = owner && changed ? sizeHistory.readSales() : null;
+    const options = { includeCosts: canViewInventoryCosts(req), includeVendors: owner, includeTrouserMoves: owner };
+    if (owner && changed) options.sizeHistory = { sales, receipts: sizeHistory.readReceipts() };
+    const salesCoverage = sales ? { asOf: sales.asOf, oldestOrderAt: sales.oldestOrderAt } : null;
+    res.json({ success: true, source: 'Shopify quantities', at: live?.at || null,
+      products: changed ? inventoryState.catalog(live, DATA, undefined, options) : null,
+      ...(owner && changed ? { salesCoverage } : {}), ...refresh });
   } catch (error) { res.status(502).json({ success: false, error: String(error.message || error) }); }
 });
 
@@ -259,7 +293,7 @@ router.get('/api/inventory-categorization/preview', async (req, res) => {
 
 router.post('/api/inventory-categorization/apply', (req, res) => {
   if (req.body && req.body.confirmation !== 'APPLY APPROVED CATEGORIZATION') return res.status(400).json({ success: false, error: 'Confirmation phrase is required.' });
-  if (job.status === 'running') return res.status(409).json({ success: false, error: 'Categorization update is already running.', job });
+  if (job.status === 'running' || movingTrouserAudience) return res.status(409).json({ success: false, error: 'Categorization update is already running.', job });
   job = { status: 'running', total: DATA.length, completed: 0, updated: 0, skipped: 0, failed: 0, errors: [], startedAt: new Date().toISOString(), finishedAt: null };
   setImmediate(() => runApply());
   res.status(202).json({ success: true, job });

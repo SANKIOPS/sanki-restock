@@ -24,11 +24,12 @@ test('inventory is presented as one searchable control centre',()=>{
   assert.match(js,/Casual \+ Funky/);
   assert.doesNotMatch(js,/Individual vendor|Multiple vendors|Vendor not recorded/);
   assert.match(js,/\['Vendors',vendors\.length\?vendors\.join/);
-  assert.match(js,/\['XS','S','M','L','XL','XXL','XXXL'\]/);
-  assert.match(js,/\['26','28','30','32','34','36'\]/);
-  assert.match(js,/Never sourced/);
-  assert.match(css,/\.size-zero/);
-  assert.match(css,/\.size-never/);
+  assert.match(html,/Women’s trousers/);
+  assert.match(js,/Move selected to Men/);
+  assert.match(js,/sizeTables\(variants\)/);
+  assert.match(js,/\['Received','received'/);
+  assert.match(js,/\['Sold','sold'/);
+  assert.match(css,/\.size-grid-available/);
   assert.match(js,/Potential sales/);
   assert.match(js,/Margin on costed SKUs/);
   assert.match(js,/Low stock/);
