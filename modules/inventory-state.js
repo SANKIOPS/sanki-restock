@@ -118,9 +118,13 @@ function catalog(s, physical, purchases = metadata.loadPurchases(), options = {}
     if (!products.has(p.handle)) {
       const posted = postedByHandle.get(p.handle) || [];
       const vendorDetails = options.includeVendors ? { vendors: metadata.resolveVendors(posted) } : {};
+      const classification = metadata.resolveMetadata(p, base, posted);
       const audience = options.includeTrouserMoves && trouserAudience(p.tags);
-      const trouserMove = audience?.women ? { trouserMoveId: p.id, sharedTrouserAudience: audience.men } : {};
-      products.set(p.handle, { ...base, ...metadata.resolveMetadata(p, base, posted), ...vendorDetails, ...trouserMove, handle: p.handle, title: p.title, updatedAt: p.updatedAt || base.updatedAt || '', image: p.featuredImage?.url || base.image || null, images: p.featuredImage?.url ? [p.featuredImage.url] : (base.images || []), variants: [] });
+      const oldWomenLabel = audience?.men && !audience.women && classification.gender === 'Women';
+      const trouserMove = audience?.women || oldWomenLabel
+        ? { trouserMoveId: p.id, sharedTrouserAudience: audience.women && audience.men, shopifyMenOnly: !!oldWomenLabel }
+        : {};
+      products.set(p.handle, { ...base, ...classification, ...vendorDetails, ...trouserMove, handle: p.handle, title: p.title, updatedAt: p.updatedAt || base.updatedAt || '', image: p.featuredImage?.url || base.image || null, images: p.featuredImage?.url ? [p.featuredImage.url] : (base.images || []), variants: [] });
     }
     const previous = (base.variants || []).find(v => String(v.sku).trim().toUpperCase() === item.sku) || {};
     const q = quantities(item, s.mapping), racks = rackFor(item.sku);

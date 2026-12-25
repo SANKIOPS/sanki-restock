@@ -79,8 +79,10 @@ async function moveTrousersToMen(query, productIds) {
   for (const id of ids) {
     const product = byId.get(id);
     const audience = trouserAudience(product?.tags);
-    if (!product || (!audience?.women && !audience?.moved)) {
-      reject('One or more selected listings are no longer Women’s SANKI Casuals trousers. Refresh and select again.', 409);
+    // Some older inventory records still say Women after the storefront moved to Men.
+    // Confirming Men again reconciles those records without adding a second listing.
+    if (!product || (!audience?.women && !audience?.men)) {
+      reject('One or more selected listings could not be confirmed as SANKI Casuals trousers. Refresh and select again.', 409);
     }
     if (product.gender?.type && product.gender.type !== 'single_line_text_field') {
       reject(`The Shopify gender field for ${product.title} needs review before it can be moved.`, 409);

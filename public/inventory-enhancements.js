@@ -180,7 +180,7 @@ function bindProductRows(host){
 function afterTrouserMove(product){
  if(!recentTrouserMoves.has(product.handle))return product;
  if(product.gender==='Men'&&!product.trouserMoveId){recentTrouserMoves.delete(product.handle);return product}
- return Object.assign({},product,{gender:'Men',trouserMoveId:null,sharedTrouserAudience:false,
+ return Object.assign({},product,{gender:'Men',trouserMoveId:null,sharedTrouserAudience:false,shopifyMenOnly:false,
   classificationIssues:(product.classificationIssues||[]).filter(function(issue){return !/gender/i.test(issue)})});
 }
 function renderTrouserActions(host,visible){
@@ -227,6 +227,10 @@ function renderTrouserActions(host,visible){
    };
    row.querySelector('.article-cell').prepend(checkbox);
    row.children[2].querySelector('b').textContent=p.sharedTrouserAudience?'Women + Men':'Women';
+   if(p.shopifyMenOnly){
+    var note=document.createElement('small');note.className='catalog-note';note.textContent='Men on Shopify';
+    row.children[2].appendChild(note);
+   }
   });
  }
  paint();

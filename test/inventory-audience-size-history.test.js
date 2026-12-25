@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { moveTrousersToMen } = require('../modules/inventory-trouser-audience');
 const { resolveMetadata } = require('../modules/inventory-metadata');
+const { catalog } = require('../modules/inventory-state');
 const { recordedReceipts, recordedSales, stockHistory, uniqueSkus } = require('../modules/inventory-size-history');
 const { apiAllowedForUser } = require('../auth');
 
@@ -72,6 +73,22 @@ test('bulk move reports rejected products and pending storefront propagation sep
   assert.deepEqual(result.failed.map(product => [product.id, product.error]), [[id(2), 'Test rejection']]);
   assert.equal(result.storefrontPending, 1);
   assert.equal(shop.writes[0].collectionsToJoin, undefined);
+});
+
+test('older Women labels can be reconciled when the item is already on the Shopify Men pages', async () => {
+  const product = { id: id(1), handle: 'old-trouser', title: 'Old trouser', men: true, women: false, tags: [category, line, MEN] };
+  const snapshot = { at: '2026-12-25T08:00:00Z', mapping: {},
+    items: [{ id: 'item-1', sku: 'A1', product, levels: [] }] };
+  const physical = [{ handle: 'old-trouser', category: 'Trousers', collection: 'SANKI Casuals', gender: 'Women' }];
+  const [owner] = catalog(snapshot, physical, new Map(), { includeTrouserMoves: true });
+  assert.equal(owner.trouserMoveId, product.id);
+  assert.equal(owner.shopifyMenOnly, true);
+  assert.equal(catalog(snapshot, physical, new Map())[0].trouserMoveId, undefined);
+  const shop = shopifyMock([product]);
+  const result = await moveTrousersToMen(shop.query, [product.id]);
+  assert.equal(result.moved.length, 1);
+  assert.equal(shop.writes[0].collectionsToJoin, undefined);
+  assert.equal(shop.writes[0].collectionsToLeave, undefined);
 });
 
 test('per-size history uses confirmed receipts and net recorded sales independently of available stock', () => {
