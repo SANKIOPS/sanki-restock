@@ -25,7 +25,7 @@ function hotelMovement(kind,r,amount,extra={}){
 }
 
 function buildHotel(sources,{entity,from,to,accounts=[]}){
-  const s=sources.expenses,warnings=[],transactions=[],personalUse=[],fundsIntroduced=[],hotelInternalTransfers=[],unclassified0992Movements=[];
+  const s=sources.expenses,warnings=[],transactions=[],personalUse=[],vardhanExpenses=[],fundsIntroduced=[],hotelInternalTransfers=[],unclassified0992Movements=[];
   const isPersonal=r=>nature(r.reportingNature||r.nature)==='PERSONAL';
   const taggedExpense=r=>active(r)&&isPersonal(r)&&hotel.isHotelExpense(r);
   const taggedExpenseIds=new Set(Object.values(s.expenses||{}).filter(taggedExpense).map(r=>r.id).concat(list(s.reconciliationExpenses).filter(taggedExpense).map(r=>r.id)));
@@ -68,6 +68,12 @@ function buildHotel(sources,{entity,from,to,accounts=[]}){
       if(hotel.isHotelPersonalUse(expense))personalUse.push(row);else unclassified0992Movements.push(row);
     }
   }
+  for(const expense of list(s.expenses).filter(r=>active(r)&&hotel.isHotelFundedVardhanExpense(r))){
+    for(const payment of list(expense.payments).filter(p=>finalizedMovement(s,p)&&!p.provisional&&inRange(p,from,to)&&hotel.isHotelAccount(p.account||expense.account))){
+      const source={...expense,id:expense.id+'/'+payment.id,date:payment.date,account:payment.account||expense.account};
+      vardhanExpenses.push(hotelMovement('expense',source,payment.amount,{entity:'SAMAST',direction:'out',sourceType:'expense'}));
+    }
+  }
 
   const transfers=[];
   const pendingHotelTransfers=list(s.transfers).filter(r=>activeTransfer(r)&&!finalizedTransfer(s,r)&&inRange(r,from,to)&&(hotel.isHotelAccount(r.fromAccount)||hotel.isHotelAccount(r.toAccount)));
@@ -89,16 +95,18 @@ function buildHotel(sources,{entity,from,to,accounts=[]}){
   for(const expense of list(s.expenses).filter(taggedExpense))for(const payment of list(expense.payments).filter(p=>finalizedMovement(s,p)&&!p.provisional&&inRange(p,from,to))){const account=payment.account||expense.account;if(account)usage[account]=money((usage[account]||0)+Number(payment.amount||0));}
   if(unclassified0992Movements.length)warnings.push(unclassified0992Movements.length+' ICICI Bank 0992 movement(s) still need Hotel / Personal / Transfer classification. They are excluded from hotel income and expenses.');
   const personalUseTotal=money(personalUse.reduce((sum,row)=>sum+Number(row.amount||0),0));
+  const vardhanExpensesTotal=money(vardhanExpenses.reduce((sum,row)=>sum+row.amount,0));
   const fundsIntroducedTotal=money(fundsIntroduced.reduce((sum,row)=>sum+Number(row.amount||0),0));
   const internalTransfersTotal=money(hotelInternalTransfers.reduce((sum,row)=>sum+Number(row.amount||0),0));
   const result=money(income-expenses);
   return {
     success:true,entity,unit:hotel.UNIT,displayName:'Sewak Park Hotel',from,to,
-    basis:'Recorded Sewak Park Hotel income minus explicitly tagged hotel operating expenses. Personal use, funds introduced, transfers, loan principal, refundable deposits and card repayments are excluded from the operating result.',
+    basis:'Recorded Sewak Park Hotel income minus tagged hotel operating expenses. Personal use, VARDHAN expenses paid with hotel funds, funds introduced, transfers, loan principal, refundable deposits and card repayments are excluded from the operating result.',
     resultLabel:'Cash operating surplus',
-    totals:{income:money(income),expenses:money(expenses),costOfSales:0,result,personalUse:personalUseTotal,fundsIntroduced:fundsIntroducedTotal,internalTransfers:internalTransfersTotal,unclassified0992:money(unclassified0992Movements.reduce((sum,row)=>sum+Number(row.amount||0),0))},
+    totals:{income:money(income),expenses:money(expenses),costOfSales:0,result,personalUse:personalUseTotal,vardhanExpenses:vardhanExpensesTotal,fundsIntroduced:fundsIntroducedTotal,internalTransfers:internalTransfersTotal,unclassified0992:money(unclassified0992Movements.reduce((sum,row)=>sum+Number(row.amount||0),0))},
     accounts:accounts.filter(row=>hotel.isHotelAccount(row.name)),transactions:require('./report-expense-entries').enrichMany(s,transactions).sort((a,b)=>b.date.localeCompare(a.date)),transfers,
     personalUse:require('./report-expense-entries').enrichMany(s,personalUse), fundsIntroduced, hotelInternalTransfers, unclassified0992Movements,
+    vardhanExpenses:require('./report-expense-entries').enrichMany(s,vardhanExpenses),
     otherMovements:[],paidFrom:Object.entries(usage).map(([account,amount])=>({account,amount})),
     obligations:{loans:[],security:[],tenantLiabilities:[],tenantPassThroughs:[],securityKnown:true,loanTotal:0,securityTotal:0,tenantLiabilityTotal:0,tenantPassThroughTotal:0},
     warnings:[...new Set(warnings)],

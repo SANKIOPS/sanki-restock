@@ -59,6 +59,7 @@ test('0992 controls expose one report plus explicit income, operating-expense an
 
   assert.match(expensesHtml,/id="biReceiptType"[\s\S]*value="hotel_income">Sewak Park Hotel income/);
   assert.match(expensesHtml,/id="beHotelTreatment"[\s\S]*value="operating_expense">Sewak Park Hotel operating expense[\s\S]*value="personal_use">Personal expense using hotel money/);
+  assert.match(expensesHtml,/id="phHotelTreatment"[\s\S]*value="personal_use">Personal expenses using hotel money[\s\S]*value="vardhan_expense">VARDHAN expenses using hotel money/);
   assert.match(expensesHtml,/id="editReportingTreatment"[\s\S]*value="operating_expense">Sewak Park Hotel operating expense[\s\S]*value="personal_use">Personal expense using hotel money/);
   assert.match(expensesHtml,/hotelTreatment:hotelTreatment/);
   assert.match(expensesHtml,/reportingUnit:'SEWAK_PARK_HOTEL'/);

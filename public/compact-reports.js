@@ -373,6 +373,7 @@ $('unitBasis').textContent=u.basis+' COGS source: '+u.costSource+'.';
 $('unitSummary').hidden=true;
 $('unitBasis').hidden=true;}
 if(isHotel)overview.splice(3,0,['Personal use / withdrawals',money(t.personalUse),'—',drill('View personal use →',()=>details('personal_use','Personal use / withdrawals'))],['Funds introduced',money(t.fundsIntroduced),'—',drill('View transfers →',()=>selectView('transfers'))]);
+if(isHotel)overview.splice(4,0,['VARDHAN expenses using hotel money',money(t.vardhanExpenses||0),'—',drill('View VARDHAN expenses →',()=>details('expense','VARDHAN expenses using hotel money',null,'',report.vardhanExpenses||[]))]);
 overview.forEach(row=>{const target=row[3];if(!(row[1] instanceof Node))row[1]=drill(row[1],()=>target.click());});
 table($('cards'),['Particulars','Selected period','Previous period','Details'],overview);
 $('cards').querySelectorAll('tbody tr').forEach(row=>{if(['Net Sales','Gross Profit','EBITDA','Net Profit','Profit before income tax'].includes(row.cells[0].textContent))row.classList.add('profit-total');});

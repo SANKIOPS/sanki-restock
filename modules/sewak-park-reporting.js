@@ -2,6 +2,7 @@
 
 const UNIT='SEWAK_PARK_HOTEL';
 const PRIMARY_ACCOUNT_LAST4='0992';
+const VARDHAN_EXPENSE_TREATMENT='vardhan_expense';
 
 const text=value=>String(value||'').trim();
 const token=value=>text(value).toUpperCase().replace(/[^A-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
@@ -29,9 +30,12 @@ function isHotelExpense(record){
 }
 
 function isHotelPersonalUse(record){
-  return !!record&&(token(record.reportingTreatment)==='PERSONAL_USE'||normalizeReportingUnit(record.sourceReportingUnit)===UNIT);
+  return !!record&&record.reportingTreatment!==VARDHAN_EXPENSE_TREATMENT&&(token(record.reportingTreatment)==='PERSONAL_USE'||normalizeReportingUnit(record.sourceReportingUnit)===UNIT);
 }
 
+function isHotelFundedVardhanExpense(record){
+  return !!record&&record.nature==='SAMAST'&&record.reportingTreatment===VARDHAN_EXPENSE_TREATMENT&&normalizeReportingUnit(record.sourceReportingUnit)===UNIT;
+}
 function transferUnits(record){
   return {
     from:normalizeReportingUnit(record&&record.fromReportingUnit),
@@ -57,11 +61,13 @@ function isHotelFunding(record){
 module.exports={
   UNIT,
   PRIMARY_ACCOUNT_LAST4,
+  VARDHAN_EXPENSE_TREATMENT,
   normalizeReportingUnit,
   isHotelAccount,
   isHotelReceipt,
   isHotelExpense,
   isHotelPersonalUse,
+  isHotelFundedVardhanExpense,
   transferUnits,
   isHotelInternalTransfer,
   isHotelWithdrawal,

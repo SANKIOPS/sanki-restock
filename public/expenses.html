@@ -703,8 +703,8 @@
     <div id="personalHistoricalSummary" class="sub" style="margin-bottom:12px"></div>
     <div class="grid">
       <div class="fld full" id="phDebitWrap"><label>Expense category</label><select id="phDebitCategory"></select></div>
-      <div class="fld full" id="phHotelTreatmentWrap" style="display:none"><label>What were these 0992 payments for? — required</label><select id="phHotelTreatment"><option value="">Choose purpose</option><option value="operating_expense">Sewak Park Hotel operating expense</option><option value="personal_use">Personal expenses using hotel money</option></select><div class="hint">Only group rows with the same purpose. Transfers must use the transfer workflow.</div></div>
-      <div class="fld" id="phVendorSourceWrap"><label for="phVendorSourceNature">Find vendor under</label><select id="phVendorSourceNature"><option value="PERSONAL">PERSONAL</option><option value="SAMAST">SAMAST</option><option value="SANKI">SANKI</option></select><div class="hint">This chooses only the vendor list. The expense remains PERSONAL.</div></div>
+      <div class="fld full" id="phHotelTreatmentWrap" style="display:none"><label>What were these 0992 payments for? — required</label><select id="phHotelTreatment"><option value="">Choose purpose</option><option value="operating_expense">Sewak Park Hotel operating expense</option><option value="personal_use">Personal expenses using hotel money</option><option value="vardhan_expense">VARDHAN expenses using hotel money</option></select><div class="hint">Only group rows with the same purpose. Transfers must use the transfer workflow.</div></div>
+      <div class="fld" id="phVendorSourceWrap"><label for="phVendorSourceNature">Find vendor under</label><select id="phVendorSourceNature"><option value="PERSONAL">PERSONAL</option><option value="SAMAST">SAMAST</option><option value="SANKI">SANKI</option></select><div class="hint" id="phExpenseEntityHint">The expense will be recorded under PERSONAL.</div></div>
       <div class="fld combo-wrap" id="phVendorWrap"><label for="phVendor">Vendor / payee — required</label><div class="vendor-input"><input id="phVendor" placeholder="Search or enter a vendor" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="phVendorSuggestions" aria-expanded="false"><button type="button" class="btn ghost" id="phVendorDropdown" aria-label="Show vendors for historical PERSONAL classification">▾</button></div><div id="phVendorSuggestions" class="combo-menu" role="listbox" aria-label="Historical PERSONAL vendor suggestions"></div><div class="hint">Choose from the selected vendor list or type a new name. Saved with these rows and used to suggest similar historical transactions later.</div></div>
       <div class="fld full" id="phCreditWrap"><label>Money received as</label><select id="phCreditKind"><option value="sewak_park_hotel_income">Sewak Park Hotel income</option><option value="rental_income">Rental income</option><option value="personal_income">Personal income</option><option value="internal_transfer">Transfer from other account</option><option value="home_received">Home received</option><option value="other_personal_received">Other personal received</option></select><div class="hint">Select one credit, several credits, or use “Select all credits”. Each selected bank row remains separately traceable.</div></div>
       <div class="fld full" id="phFromAccountWrap" style="display:none"><label>Transferred from</label><select id="phFromAccount"></select></div>
@@ -1866,7 +1866,7 @@
       if(expenseEditSaving)return;var id=el('editId').value,e=expensesById[id]||{},metadataOnly=expenseFormMetadataOnly(e),nature=el('editNature').value,installment=el('editInstallment').value==='true',paid=el('editPaidAlready').value==='true',type=el('editPaymentType').value,reason=el('editReason').value.trim(),amount=installment?el('editTotal').value:el('editAmount').value;
       var particulars=String(el('editParticulars').value||'').trim();
       if(!particulars){el('editMsg').textContent='Particulars are required and cannot be blank.';el('editParticulars').focus();return;}if(!metadataOnly&&!(Number(amount)>0)){el('editMsg').textContent='Enter a valid expense amount.';return;}if(e.status!=='pending'&&!reason){el('editMsg').textContent='Enter the reason for changing this finalized expense.';return;}if(!metadataOnly&&paid&&type!=='Cash'&&!el('editPersonalAccount').value.trim()){el('editMsg').textContent='Enter the account used for the personal payment.';return;}
-      var patch=Object.assign({particulars:particulars,ledger:el('editLedger').value,type:el('editType').value,vendor:el('editVendor').value,editReason:reason},hotelReportingPatch(el('editReportingTreatment').value));expenseEditSaving=true;el('editGo').disabled=true;
+      var patch=Object.assign({particulars:particulars,ledger:el('editLedger').value,type:el('editType').value,vendor:el('editVendor').value,editReason:reason},e.reportingTreatment==='vardhan_expense'?{}:hotelReportingPatch(el('editReportingTreatment').value));expenseEditSaving=true;el('editGo').disabled=true;
       var prepared=metadataOnly?Promise.resolve(patch):Promise.all([el('editBillFile').files.length?uploadFiles(el('editBillFile').files,nature):Promise.resolve(e.billPhotos||[e.billPhoto].filter(Boolean)),el('editQrFile').files[0]?uploadFile(el('editQrFile'),nature):Promise.resolve(e.qrPhoto||''),el('editPersonalFile').files.length?uploadFiles(el('editPersonalFile').files,nature):Promise.resolve(e.purchasePaymentProofs||[e.purchasePaymentProof].filter(Boolean))]).then(function(urls){var financial=Object.assign(patch,{nature:nature,date:el('editDate').value,amount:amount,paidAlready:paid,paymentType:type,isInstallment:installment,requestedAmount:installment?el('editRequested').value:amount,billPhoto:(urls[0]||[])[0]||'',billPhotos:urls[0]||[],qrPhoto:urls[1],personalPaymentProof:(urls[2]||[])[0]||'',personalPaymentProofs:urls[2]||[],purchasePaymentProof:(urls[2]||[])[0]||'',purchasePaymentProofs:urls[2]||[]});if((e.payments||[]).some(function(p){return !p.personalFunds;}))financial.paymentAccount=el('editPayingAccount').value;if(paid&&type!=='Cash')financial.personalAccount=el('editPersonalAccount').value;return financial;});
       function submitExpenseCorrection(payload){return api('/api/expenses/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});}
       prepared.then(function(payload){return submitExpenseCorrection(payload).then(function(result){
@@ -3273,6 +3273,19 @@
       (imports||[]).forEach(function(log){var card=Array.from(holder.children).find(function(node){return node.id==='bh_'+log.id;});if(!card)return;var trs=Array.from(card.querySelectorAll('tbody tr'));bankHistoryRows(log).forEach(function(row,index){if(!row.bank||!trs[index]||!trs[index].cells[0])return;trs[index].cells[0].insertAdjacentHTML('afterbegin',bankEntityBulkCheckbox({recordId:log.id,rowId:row.id},true));count++;});});
       return (count?bankEntityBulkToolbar('history'):'')+holder.innerHTML;
     };
+    function historicalExpenseEntity(){return el('phHotelTreatment').value==='vardhan_expense'?'SAMAST':'PERSONAL';}
+    function setHistoricalExpenseCategory(nature,selected){
+      var category=el('phDebitCategory');
+      category.innerHTML='<option value="">Choose category</option>'+categoryChoices(nature).map(function(item){return '<option value="'+esc(item.name)+'">'+esc(item.name)+'</option>';}).join('');
+      category.value=selected&&Array.from(category.options).some(function(option){return option.value===selected;})?selected:(nature==='PERSONAL'&&!selected&&category.options.length>1?category.options[1].value:'');
+    }
+    el('phHotelTreatment').addEventListener('change',function(){
+      var nature=historicalExpenseEntity();
+      setHistoricalExpenseCategory(nature,el('phDebitCategory').value);
+      el('phVendorSourceNature').value=nature;
+      hideVendorSuggestions('phVendor');
+      el('phExpenseEntityHint').textContent=nature==='SAMAST'?'The expense will be recorded under VARDHAN. The payment will stay in ICICI Bank 0992.':'The expense will be recorded under PERSONAL.';
+    });
     function openPersonalHistoricalBulk(direction,suggestion){
       var rows=selectedPersonalHistoricalRows(),total=rows.reduce(function(sum,row){return sum+Number(direction==='debit'?row.bank.debit:row.bank.credit||0);},0),hotel0992=String(bankReconView.account||'').replace(/\D/g,'').slice(-4)==='0992';
       if(!rows.length)return;
@@ -3284,8 +3297,11 @@
       el('phVendorWrap').style.display=direction==='debit'?'flex':'none';
       el('phHotelTreatmentWrap').style.display=direction==='debit'&&hotel0992?'flex':'none';
       el('phHotelTreatment').value='';
+      var vardhanOption=el('phHotelTreatment').querySelector('option[value="vardhan_expense"]');
+      vardhanOption.hidden=vardhanOption.disabled=!(cfg.approvalNatures||[]).includes('SAMAST');
+      el('phExpenseEntityHint').textContent='The expense will be recorded under PERSONAL.';
       el('phCreditWrap').style.display=direction==='credit'?'flex':'none';
-      el('phDebitCategory').innerHTML=categoryChoices('PERSONAL').map(function(item){return '<option value="'+esc(item.name)+'">'+esc(item.name)+'</option>';}).join('');
+      setHistoricalExpenseCategory('PERSONAL',suggestion&&suggestion.category);
       el('phVendorSourceNature').value=suggestion&&['PERSONAL','SAMAST','SANKI'].includes(suggestion.vendorSourceNature)?suggestion.vendorSourceNature:'PERSONAL';
       if(suggestion){el('phDebitCategory').value=suggestion.category;el('phVendor').value=suggestion.vendor;}else el('phVendor').value='';
       hideVendorSuggestions('phVendor');
@@ -3304,10 +3320,11 @@
       if(direction==='credit'&&payload.creditKind==='internal_transfer'&&!payload.fromAccount){el('personalHistoricalMsg').textContent='Choose the source account.';return;}
       if(direction==='debit'&&!payload.vendor){el('personalHistoricalMsg').textContent='Confirm or enter the vendor/payee for these selected debits.';return;}
       if(direction==='debit'&&!['PERSONAL','SAMAST','SANKI'].includes(payload.vendorSourceNature)){el('personalHistoricalMsg').textContent='Choose PERSONAL, SAMAST or SANKI as the vendor list.';return;}
-      if(direction==='debit'&&hotel0992&&!payload.hotelTreatment){el('personalHistoricalMsg').textContent='Choose whether these payments were hotel operating expenses or personal use of hotel money.';return;}
+      if(direction==='debit'&&hotel0992&&!payload.hotelTreatment){el('personalHistoricalMsg').textContent='Choose the purpose of these 0992 payments.';return;}
+      if(direction==='debit'&&!payload.category){el('personalHistoricalMsg').textContent='Choose an expense category.';return;}
       if(!confirm('Record '+payload.rowIds.length+' historical '+direction+' row(s), total '+fmt(total)+'? Each row will create its own ledger record.'))return;
       var button=this;button.disabled=true;
-      api('/api/expenses/bank-statements/personal-historical-bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(function(d){button.disabled=false;if(!d.success){el('personalHistoricalMsg').className='msg err';el('personalHistoricalMsg').textContent=d.error||'Could not record selected rows.';return;}el('personalHistoricalDlg').close();renderBankReconciliation(d);loadAccountLedger();el('bs_msg').className='msg ok';el('bs_msg').textContent=d.created+' historical PERSONAL row(s) recorded and resolved.';}).catch(function(error){button.disabled=false;el('personalHistoricalMsg').className='msg err';el('personalHistoricalMsg').textContent=error&&error.message||'Could not record selected rows.';});
+      api('/api/expenses/bank-statements/personal-historical-bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(function(d){button.disabled=false;if(!d.success){el('personalHistoricalMsg').className='msg err';el('personalHistoricalMsg').textContent=d.error||'Could not record selected rows.';return;}el('personalHistoricalDlg').close();renderBankReconciliation(d);loadAccountLedger();el('bs_msg').className='msg ok';el('bs_msg').textContent=d.created+(payload.hotelTreatment==='vardhan_expense'?' historical VARDHAN expense(s)':' historical PERSONAL row(s)')+' recorded and resolved.';}).catch(function(error){button.disabled=false;el('personalHistoricalMsg').className='msg err';el('personalHistoricalMsg').textContent=error&&error.message||'Could not record selected rows.';});
     });
     var renderBankReconciliationBase=renderBankReconciliation;
     renderBankReconciliation=function(d){renderBankReconciliationBase(d);renderBankContinuityEvidence(d);renderPersonalHistoricalTools();renderBankEntityTags();renderBankEntityBulkTools();renderBankImportRepair(d);};

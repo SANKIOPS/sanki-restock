@@ -2779,6 +2779,36 @@ test('ICICI 0992 reconciliation requires and persists the Sewak Park reporting p
   assert.equal(income.body.receipt.createdBy,'prashant');
   assert.deepEqual([income.body.receipt.reportingUnit,income.body.receipt.reportingTreatment,income.body.receipt.hotelName,income.body.receipt.hotelLocation,income.body.receipt.incomeSource],['SEWAK_PARK_HOTEL','operating_income','Sewak Park Hotel','Sewak Park','hotel_business']);
   assert.deepEqual([income.body.rows.find(row=>row.id==='bank-0').resolution.reportingUnit,income.body.rows.find(row=>row.id==='bank-0').resolution.reportingTreatment],['SEWAK_PARK_HOTEL','operating_income']);
+
+  const fileState=JSON.parse(fs.readFileSync(expenseFile,'utf8'));
+  const vardhanDraft=debitDraft('BRD-HOTEL-VARDHAN','2098-08-05','HOTEL-VARDHAN-0992',230);
+  fileState.bankReconciliationDrafts[vardhanDraft.id]=vardhanDraft;
+  fs.writeFileSync(expenseFile,JSON.stringify(fileState));
+  const vardhanCategory=config.ledgersByNature.SAMAST.find(item=>/repair|maintenance/i.test(item.name)).name;
+  const bulk={draftId:vardhanDraft.id,rowIds:['bank-0'],direction:'debit',category:vardhanCategory,vendor:'Verified VARDHAN vendor',vendorSourceNature:'SAMAST',hotelTreatment:'vardhan_expense'};
+  const bulkRoute='/api/expenses/bank-statements/personal-historical-bulk';
+  assert.equal(invoke('POST',bulkRoute,{role:'admin',body:bulk}).status,403,'staff without Personal access cannot classify 0992');
+  const vardhan=invoke('POST',bulkRoute,{role:'owner',body:bulk});
+  assert.equal(vardhan.status,200,JSON.stringify(vardhan.body));
+  const expense=vardhan.body.expenses[0],movementId=expense.id+'/PAY-001';
+  assert.deepEqual([expense.nature,expense.account,expense.reportingTreatment,expense.sourceReportingUnit,expense.ledger],['SAMAST',account,'vardhan_expense','SEWAK_PARK_HOTEL',vardhanCategory]);
+  assert.equal(vardhan.body.rows.find(row=>row.id==='bank-0').resolution.appId,movementId);
+  assert.equal(invoke('POST',bulkRoute,{role:'owner',body:bulk}).status,409);
+
+  const books=JSON.parse(fs.readFileSync(expenseFile,'utf8'));
+  const ledger=invoke('GET','/api/expenses/account-ledger',{role:'owner',query:{nature:'PERSONAL',account,from:'2098-08-05',to:'2098-08-05'}});
+  assert.deepEqual(ledger.body.entries.filter(row=>row.id===movementId).map(row=>[row.debit,row.entity]),[[230,'SAMAST']]);
+  assert.equal(books.transfers.filter(row=>row.fromAccount===account&&row.date==='2098-08-05').length,0);
+  const report=require('../modules/compact-accounting-report');
+  const dates={from:'2098-08-05',to:'2098-08-05',today:'2098-08-05'};
+  const hotelReport=()=>report.build({expenses:books},{...dates,entity:'PERSONAL',unit:'SEWAK_PARK_HOTEL'});
+  assert.equal(hotelReport().totals.vardhanExpenses,0,'hotel outflow awaits completed bank reconciliation');
+  delete books.bankReconciliationDrafts[vardhanDraft.id];
+  const hotel=hotelReport();
+  assert.deepEqual([hotel.totals.vardhanExpenses,hotel.totals.expenses,hotel.totals.personalUse],[230,0,0]);
+  assert.equal(hotel.vardhanExpenses[0].id,movementId);
+  assert.equal(report.build({expenses:books},{...dates,entity:'SAMAST'}).totals.expenses,230);
+  assert.equal(report.build({expenses:books},{...dates,entity:'PERSONAL'}).totals.expenses,0);
 });
 
 test('unrelated same-date bank and ledger entries are never presented as an amount mismatch',()=>{

@@ -79,7 +79,7 @@ test('Sewak Park Hotel report separates operating result, personal use, funding 
   {id:'UNCLASSIFIED-TRANSFER',nature:'PERSONAL',fromNature:'PERSONAL',toNature:'PERSONAL',fromAccount:'ICICI Bank 0992',toAccount:'ICICI Bank 0993',date:'2026-10-08',amount:4000}
  ];
  const before=JSON.stringify(src),r=build(src,{...options,unit:'SEWAK_PARK_HOTEL',accounts:[{name:'ICICI Bank 0992',balance:123},{name:'ICICI Bank 0993',balance:456}]});
- assert.deepEqual(r.totals,{income:10000,expenses:2900,costOfSales:0,result:7100,personalUse:2000,fundsIntroduced:2000,internalTransfers:3000,unclassified0992:5150});
+ assert.deepEqual(r.totals,{income:10000,expenses:2900,costOfSales:0,result:7100,personalUse:2000,vardhanExpenses:0,fundsIntroduced:2000,internalTransfers:3000,unclassified0992:5150});
  assert.equal(r.resultLabel,'Cash operating surplus');assert.deepEqual(r.accounts.map(x=>x.name),['ICICI Bank 0992']);
  assert.deepEqual(r.transactions.filter(x=>x.kind==='income').map(x=>x.id).sort(),['HOTEL-EXPLICIT','HOTEL-LEGACY-SOURCE','HOTEL-LEGACY-TYPE']);
  assert.equal(r.personalUse.length,3);assert.equal(r.fundsIntroduced.length,1);assert.equal(r.hotelInternalTransfers.length,1);assert.equal(r.unclassified0992Movements.length,3);

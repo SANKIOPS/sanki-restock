@@ -69,6 +69,7 @@ const ADVANCE_PAYING_ACCOUNTS = ['Prashant Axis 3645', 'IndusInd Bank 8181', 'Pr
 // above; Gagan Personal Cash remains advance-only.
 // Namita's bank/cash accounts remain private and are not staff payment options.
 const ADMIN_PERSONAL_ADVANCE_PAYING_ACCOUNTS = ['IndusInd Bank 7883','ICICI Bank 0993','ICICI Bank 0992','Gagan Personal Cash'];
+const PRASHANT_DELEGATED_ADVANCE_ACCOUNT = 'IndusInd Bank 7883';
 // Real bank/cash accounts only. Clearing ledgers hold money in transit and
 // cannot be the source of an employee advance.
 const OWNER_ADVANCE_PAYING_ACCOUNTS = {
@@ -87,15 +88,13 @@ function ownerAdvancePayingAccounts(req){return uniqueAccountRecords(Object.entr
 function advancePayingAccountsFor(req){
   const accounts=ADVANCE_PAYING_ACCOUNTS.map(name=>({name,nature:'SANKI'}));
   if(rolesOf(req).includes('admin'))accounts.push(...ADMIN_PERSONAL_ADVANCE_PAYING_ACCOUNTS.map(name=>({name,nature:'PERSONAL'})));
+  else if(advanceUsername(req)==='prashant')accounts.push({name:PRASHANT_DELEGATED_ADVANCE_ACCOUNT,nature:'PERSONAL'});
   accounts.push(...selfServiceSalaryAccountRecords(req).filter(record=>record.nature!=='PERSONAL'||rolesOf(req).includes('admin')));
   return uniqueAccountRecords(accounts);
 }
 function authorisedAdvanceAccount(req,nature,name){
-  const managed=selfServiceSalaryAccountRecords(req).find(record=>record.nature===nature&&record.name===name);
-  if(managed)return isOwner(req)||managed.teamAccess&&(nature!=='PERSONAL'||rolesOf(req).includes('admin'));
-  if(isOwner(req))return ownerAdvancePayingAccounts(req).some(x=>x.nature===nature&&x.name===name);
-  if(nature==='SANKI'&&ADVANCE_PAYING_ACCOUNTS.includes(name))return true;
-  return rolesOf(req).includes('admin')&&nature==='PERSONAL'&&ADMIN_PERSONAL_ADVANCE_PAYING_ACCOUNTS.includes(name);
+  const accounts=isOwner(req)?ownerAdvancePayingAccounts(req):advancePayingAccountsFor(req);
+  return accounts.some(account=>account.nature===nature&&account.name===name);
 }
 
 function blank() { return { employees: {}, months: {}, divisor: 30, seq: 0, advances: {}, advanceSeq: 0, advanceAudit: [], advanceRequests:{}, advanceRequestSeq:0, advanceRequestAudit:[], payrollPostings:{}, salaryPayments:[], salaryPaymentBatchSeq:0, salaryPaymentAudit:[], finalSalaryAudit:[], oneTimeMigrations:{} }; }

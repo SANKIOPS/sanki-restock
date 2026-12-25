@@ -570,6 +570,24 @@ test('Owner personal account advance debits PERSONAL ledger and employee advance
   assert.equal(admin.status,400,'staff cannot use unrelated Owner PERSONAL ledgers for advances');
 });
 
+test('Prashant can request an advance from 7883 under the delegated staff role',()=>{
+  const prashant={role:'accounting',username:'prashant'};
+  const employee=invoke('POST','/api/salary/employees',{body:{name:'7883 Advance Employee',salary:15000}}).body.employee;
+  const options=invoke('GET','/api/salary/advances',{...prashant,query:{compact:'1'}}).body.advancePayingAccounts;
+  assert.deepEqual(options.filter(account=>account.nature==='PERSONAL'),[{name:'IndusInd Bank 7883',nature:'PERSONAL'}]);
+  const requested=invoke('POST','/api/salary/advances',{...prashant,body:{empId:employee.id,amount:4000,date:'2097-08-23',account:'IndusInd Bank 7883',payingNature:'PERSONAL'}});
+  assert.equal(requested.status,200,JSON.stringify(requested.body));
+  const request=requested.body.request,params={id:request.id},body={payoutDate:'2097-08-23',proofs:['/proof-7883.jpg']};
+  assert.equal(request.status,'Pending approval');
+  assert.equal(invoke('POST','/api/salary/advance-requests/:id/approve',{...prashant,params}).status,403);
+  assert.equal(invoke('POST','/api/salary/advance-requests/:id/post',{...prashant,params,body}).status,400);
+  assert.equal(invoke('POST','/api/salary/advance-requests/:id/approve',{role:'owner',params}).status,200);
+  const posted=invoke('POST','/api/salary/advance-requests/:id/post',{...prashant,params,body});
+  assert.equal(posted.status,200,JSON.stringify(posted.body));
+  assert.equal(posted.body.advance.account,'IndusInd Bank 7883');
+  assert.equal(posted.body.advance.payingNature,'PERSONAL');
+});
+
 test('Admin can request salary advances from every Sir PERSONAL payment account without exposing unrelated private or clearing ledgers',()=>{
   const owner={username:'gaganlambasanki',roles:['owner']};
   const emp=invoke('POST','/api/salary/employees',{body:{name:'Admin Personal Advance Employee',salary:15000}}).body.employee;
