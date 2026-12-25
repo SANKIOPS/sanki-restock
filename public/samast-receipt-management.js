@@ -26,7 +26,30 @@
      if(!receipt.canAssign){td.append(el('p',receipt.assignments.map(a=>(tenants.find(t=>t[0]===a.tenancyId)?.[1]||a.tenancyId)+' · '+a.month+' · '+cash(a.amount)).join('; ')||'Security / advance allocation recorded.'));const a=el('a','Correct allocations in Rental income → Corrections');a.href='/rentals.html';td.append(a);return;}
      const editor=el('form'),pieces=el('div'),note=input('text','Allocation remark'),submit=el('button','Save links'),more=el('button','Add portion');editor.className='samast-management-form';note.placeholder='Allocation remark';submit.type='submit';more.type='button';
      function addPiece(part={}){const group=el('div');group.className='samast-portion';const who=select([['','Choose tenant / floor'],...tenants],'Tenant / floor'),kind=select([['rent','Rent · specific month'],['security','Security deposit'],['advance','Tenant ledger payment / advance']],'Portion type'),month=input('month','Rent month',part.month||receipt.date.slice(0,7)),amount=input('number','Portion amount',part.amount??''),remove=el('button','Remove');who.required=true;who.value=part.tenancyId||receipt.tenancyId||'';kind.value=part.kind||(options.ledgerMode?'advance':'rent');month.disabled=month.hidden=kind.value!=='rent';month.style.display=kind.value==='rent'?'':'none';amount.min='.01';amount.step='.01';amount.placeholder='Amount';remove.type='button';remove.addEventListener('click',()=>group.remove());kind.addEventListener('change',()=>{month.disabled=month.hidden=kind.value!=='rent';month.style.display=kind.value==='rent'?'':'none';});group.append(who,kind,month,amount,remove);group.read=()=>({tenancyId:who.value,kind:kind.value,month:month.value,amount:Number(amount.value)});pieces.append(group);}
-     if(receipt.parts?.length)receipt.parts.forEach(addPiece);else addPiece({amount:receipt.unassigned||receipt.amount});more.addEventListener('click',()=>addPiece());editor.append(el('p','Assign any amount to a tenant ledger using Tenant ledger payment / advance. No exact monthly match is required. Split combined bank receipts into rent, security or advance. Add several rent portions for different months. Existing portions are prefilled. Change them or add another portion; saving retains the old allocation in correction history. Unassigned balance stays visible; bank money is unchanged.'),pieces,more,note,submit);editor.addEventListener('submit',event=>{event.preventDefault();save(editor,{action:'manage_receipt',receiptId:receipt.id,parts:[...pieces.children].map(n=>n.read()),reason:note.value});});td.append(editor);
+     if(receipt.parts.length)receipt.parts.forEach(addPiece);else addPiece({amount:receipt.unassigned||receipt.amount});
+     more.addEventListener('click',()=>addPiece());
+     const manual=el('fieldset');manual.className='samast-allocation-fields';
+     manual.append(el('p','Split the receipt across rent months, security or tenant advance. Existing portions are prefilled. Any amount you leave out stays unassigned.'),pieces,more);
+     const mode=select([['automatic','Automatic rent allocation'],['manual','Split manually']],'Allocation method');
+     const savedMonth=receipt.parts.find(part=>part.month);
+     mode.value=receipt.canAutoAllocate&&(!receipt.hasAssignments||savedMonth)?'automatic':'manual';
+     const auto=el('fieldset');auto.className='samast-allocation-fields';
+     const tenant=select([['','Choose tenant / floor'],...tenants],'Tenant / floor'),month=input('month','Rent month',savedMonth?.month||receipt.date.slice(0,7));
+     tenant.required=true;tenant.value=savedMonth?.tenancyId||receipt.parts[0]?.tenancyId||receipt.tenancyId||'';
+     const fields=el('div');fields.className='samast-portion';
+     const tenantLabel=el('label','Tenant / floor '),monthLabel=el('label','Rent month ');tenantLabel.append(tenant);monthLabel.append(month);fields.append(tenantLabel,monthLabel);
+     auto.append(el('p','Bank received '+cash(receipt.amount)+'. Apply it to the rent due for the selected month and hold any excess as tenant advance.'),fields);
+     if(receipt.canAutoAllocate){const label=el('label','Allocation method ');label.append(mode);editor.append(label);}
+     const automatic=()=>mode.value==='automatic';
+     function syncMode(){auto.hidden=auto.disabled=!automatic();manual.hidden=manual.disabled=automatic();submit.textContent=automatic()?'Allocate rent receipt':'Save links';}
+     mode.addEventListener('change',syncMode);syncMode();
+     editor.append(auto,manual,note,submit);
+     editor.addEventListener('submit',event=>{
+      event.preventDefault();
+      const allocation=automatic()?{autoRent:{tenancyId:tenant.value,month:month.value}}:{parts:[...pieces.children].map(n=>n.read())};
+      save(editor,{action:'manage_receipt',receiptId:receipt.id,...allocation,reason:note.value});
+     });
+     td.append(editor);
     });
     if(options.focusReceipt===receipt.id)open.click();
    }}search.addEventListener('input',draw);draw();

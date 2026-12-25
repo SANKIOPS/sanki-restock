@@ -11,7 +11,9 @@ function build(p){
   const security=/^security adjusted$/i.test(e.type||''),parts=(e.allocations||[]).filter(a=>valid(a.month)&&cents(a.amount)>0),assigned=parts.reduce((sum,a)=>sum+cents(a.amount),0);
   const allocations=assigned>credit?[]:parts;if(assigned>credit)warnings.push((e.reference||e.id||'Receipt')+': saved rent allocations exceed this receipt; shown on its actual receipt month for review.');
   const portions=new Map();for(const a of allocations)portions.set(a.month,(portions.get(a.month)||0)+cents(a.amount));
-  const remaining=credit-(assigned>credit?0:assigned);if(remaining>0)portions.set(calendar,(portions.get(calendar)||0)+remaining);
+  const remaining=credit-(assigned>credit?0:assigned);
+  const receiptMonth=assigned<=credit&&valid(e.excessRentMonth)?e.excessRentMonth:calendar;
+  if(remaining>0)portions.set(receiptMonth,(portions.get(receiptMonth)||0)+remaining);
   for(const [m,amount]of portions){const b=bucket(m);if(!b)continue;if(security)b.securityAdjusted+=amount;else b.received+=amount;b.receipts.push({id:(e.reference||e.id||'receipt')+'|'+index+'|'+m,month:m,date:e.date,floor:e.floor||'',reference:e.reference||e.id||'',particulars:e.particulars||'',account:e.account||'',bankReference:e.bankReference||'',proof:e.proof||'',proofs:e.proofs||[],amount:money(amount),originalAmount:money(credit),securityAdjusted:security,assignedRentMonth:allocations.some(a=>a.month===m)});}
  }
  const rows=[...months.values()].map(b=>({...b,expected:money(b.expected),received:money(b.received),securityAdjusted:money(b.securityAdjusted),difference:money(b.expected-b.received-b.securityAdjusted),dates:[...new Set(b.receipts.filter(r=>!r.securityAdjusted).map(r=>r.date))].sort(),receipts:b.receipts.sort((a,b)=>String(a.date).localeCompare(String(b.date)))})).sort((a,b)=>b.month.localeCompare(a.month));

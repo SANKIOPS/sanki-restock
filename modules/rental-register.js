@@ -280,15 +280,18 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
     if(b.action==='run'){generate(r,today,now);r.automation={lastCheckedDate:today,lastSuccessAt:now,error:null};}
     else if(b.action==='manage_receipt'){
       if(!Number.isSafeInteger(b.revision))return deny(res,'Refresh receipts before saving.',409);
-      const manager=require('./samast-receipt-management'),receipt=(s.receipts||[]).find(x=>x.id===b.receiptId&&manager.eligible(s,x)),parts=b.parts;
+      const manager=require('./samast-receipt-management'),receipt=(s.receipts||[]).find(x=>x.id===b.receiptId&&manager.eligible(s,x)),automatic=b.autoRent!==undefined;
+      const parts=automatic?[{kind:'rent',tenancyId:b.autoRent?.tenancyId,month:b.autoRent?.month,amount:receipt?.amount}]:b.parts;
       if(!receipt||receipt.date>today||!Array.isArray(parts)||!parts.length||parts.length>60||reason.length<5)return deny(res,'Choose a finalized receipt, portions and a clear remark.');
       if(receipt.rentComponents)return deny(res,'This receipt has an approved reconciliation split. Review its original reconciliation rather than replacing its confirmed components.',409);
+      const previous=manager.describeReceipt(s,receipt);
+      if(automatic&&(b.parts!==undefined||!previous.canAutoAllocate))return deny(res,'Use a manual split for this receipt.',409);
       const reserved=active(r.credits).filter(c=>c.receiptId===receipt.id),deposits=active(r.deposits).filter(d=>d.receiptId===receipt.id);
       if(deposits.some(d=>d.amount<=0))return deny(res,'This receipt already has used rent/credit allocations or a security refund. Use Rental income → Corrections to reverse those dependent entries before reallocating; no duplicate link was created.',409);
-      if(parts.some(p=>!['number','string'].includes(typeof p.amount)||!Number.isFinite(Number(p.amount))||Math.abs(Number(p.amount)*100-Math.round(Number(p.amount)*100))>.00001||!positive(money(p.amount))||!['rent','security','advance'].includes(p.kind)||!r.tenancies.some(t=>t.id===p.tenancyId)||(p.kind==='rent'&&!validMonth(p.month))))return deny(res,'Each portion needs a tenant, a positive amount and a rent month where applicable.');
+      if(parts.some(p=>!p||!['number','string'].includes(typeof p.amount)||!Number.isFinite(Number(p.amount))||Math.abs(Number(p.amount)*100-Math.round(Number(p.amount)*100))>.00001||!positive(money(p.amount))||!['rent','security','advance'].includes(p.kind)||!r.tenancies.some(t=>t.id===p.tenancyId&&(!automatic||!t.voidedAt&&!t.mergedInto))||(p.kind==='rent'&&!validMonth(p.month))))return deny(res,'Each portion needs a tenant, a positive amount and a rent month where applicable.');
       if(sum(parts)>money(receipt.amount))return deny(res,'Portions exceed the original bank receipt.');
-      const signature=rows=>JSON.stringify(rows.map(p=>[p.kind,p.tenancyId,p.kind==='rent'?p.month:'',money(p.amount)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
-      if(signature(parts)===signature(manager.catalog(s).find(x=>x.id===receipt.id)?.parts||[]))return res.json({success:true,revision:r.revision,unchanged:true});
+      const signature=rows=>JSON.stringify(rows.map(p=>[p.kind,p.tenancyId,p.kind==='rent'||automatic?p.month||'':'',money(p.amount)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+      if(!automatic&&signature(parts)===signature(previous.parts))return res.json({success:true,revision:r.revision,unchanged:true});
       const oldAllocations=active(r.allocations).filter(a=>(a.kind==='receipt'&&a.receiptId===receipt.id)||(a.kind==='credit'&&reserved.some(c=>c.id===a.creditId)));
       for(const record of [...oldAllocations,...reserved,...deposits])Object.assign(record,{reversedAt:now,reversedBy:actor,reversalReason:'Reassigned existing receipt portions: '+reason});
       const planned=new Map();
@@ -297,10 +300,23 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
         if(control?.status==='unleased'||(!reviewedMonth&&(p.month<(tenant.trackingFrom||tenant.startMonth)||(tenant.startDate&&p.month<tenant.startDate.slice(0,7))||(tenant.endDate&&p.month>tenant.endDate.slice(0,7)))))return deny(res,'Review the leased floor and tracking dates before assigning this rent month.');
         let invoice=active(r.invoices).find(i=>i.tenancyId===tenant.id&&i.month===p.month&&!i.opening);
         if(!invoice){if(manualMonth(tenant,p.month)&&!reviewedMonth)return deny(res,'Set the agreed partial-month rent under rented floors first.');const base=control?control.baseRent:historical?historical.baseRent:termsAt(tenant,p.month).baseRent;if(!positive(base))return deny(res,'Set agreed rent terms before assigning this receipt.');invoice=makeInvoice(r,tenant,p.month,base,reason,now);}
-        const total=money((planned.get(invoice.id)||0)+Number(p.amount));if(total>outstanding(r,invoice))return deny(res,'Rent portions exceed the remaining rent due. Classify excess as an advance.');planned.set(invoice.id,total);p.invoiceId=invoice.id;
+        const remaining=outstanding(r,invoice);
+        if(automatic){
+          if(!Number.isFinite(remaining))return deny(res,'Review the agreed rent due before allocating this receipt.');
+          const applied=money(Math.min(p.amount,Math.max(0,remaining))),excess=money(p.amount-applied);
+          p.amount=applied;
+          if(excess>0)parts.push({kind:'advance',tenancyId:p.tenancyId,month:p.month,amount:excess});
+        }else{
+          const total=money((planned.get(invoice.id)||0)+Number(p.amount));
+          if(total>remaining)return deny(res,'Rent portions exceed the remaining rent due. Classify excess as an advance.');
+          planned.set(invoice.id,total);
+        }
+        p.invoiceId=invoice.id;
       }
-      for(const p of parts){const common={source:'samast_receipt_management',id:id(p.kind==='rent'?'RA':p.kind==='security'?'SEC':'CREDIT'),tenancyId:p.tenancyId,receiptId:receipt.id,amount:money(p.amount),date:receipt.date,reason,createdAt:now,createdBy:actor};
-        if(p.kind==='rent')r.allocations.push({...common,kind:'receipt',invoiceId:p.invoiceId});else if(p.kind==='security')r.deposits.push(common);else r.credits.push(common);
+      const allocated=parts.filter(p=>p.amount>0);
+      if(automatic&&signature(allocated)===signature(previous.parts))return res.json({success:true,revision:r.revision,unchanged:true});
+      for(const p of allocated){const common={source:'samast_receipt_management',id:id(p.kind==='rent'?'RA':p.kind==='security'?'SEC':'CREDIT'),tenancyId:p.tenancyId,receiptId:receipt.id,amount:money(p.amount),date:receipt.date,reason,createdAt:now,createdBy:actor};
+        if(p.kind==='rent')r.allocations.push({...common,kind:'receipt',invoiceId:p.invoiceId});else if(p.kind==='security')r.deposits.push(common);else r.credits.push(automatic?{...common,excessRentMonth:p.month}:common);
       }
       // Check every affected tenant, including dated security already used after
       // this deposit. A failed correction never reaches saveStore.

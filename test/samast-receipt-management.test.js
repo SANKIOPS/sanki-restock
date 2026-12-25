@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {register}=require('../modules/rental-register'),{build}=require('../modules/samast-profit');
 function harness(){let store={expenses:{G:{id:'G',nature:'SAMAST',status:'paid',ledger:'GST payment',amount:18000,date:'2026-10-05',payments:[{id:'P',amount:18000,date:'2026-10-05',account:'Bank'}]}},receipts:[{id:'R',nature:'SAMAST',receiptType:'rental_income',date:'2026-10-05',amount:158000,account:'Bank'}],rentals:{revision:0,tenancies:[{id:'T',tenant:'Tenant',floor:'First',baseRent:100000,cgst:9,sgst:9,tds:10,startMonth:'2026-09',trackingFrom:'2026-09'}],invoices:[],allocations:[],deposits:[],credits:[]},bankReconciliations:[{id:'BANK',balance:1000}]},post;
  register({get(){},post(p,f){post=f;}},{loadStore:()=>structuredClone(store),saveStore:s=>store=s,isOwner:req=>req.user.role==='owner',audit(){},clock:()=>new Date('2026-12-10T00:00:00Z')});
- return {get:()=>store,call(body,role='owner'){let status=200,result;post({body,user:{username:'Owner',role}},{status(n){status=n;return this;},json(v){result=v;}});return{status,result};}};
+ return {get:()=>store,call(body,role='owner',username='Owner'){let status=200,result;post({body,user:{username,role}},{status(n){status=n;return this;},json(v){result=v;}});return{status,result};}};
 }
 const request={action:'manage_receipt',receiptId:'R',revision:0,reason:'September rent and deposit',parts:[{kind:'rent',tenancyId:'T',month:'2026-09',amount:108000},{kind:'security',tenancyId:'T',amount:50000}]};
 test('combined rent/security links existing cash once, settles September and earns cash profit in October',()=>{
@@ -86,4 +86,65 @@ test('assigning arbitrary combined receipt to a tenant ledger refreshes outstand
  const h=harness(),before=structuredClone(h.get());const payload={action:'manage_receipt',receiptId:'R',revision:0,reason:'Part rent and security allocated from existing receipt',parts:[{kind:'advance',tenancyId:'T',amount:130000},{kind:'security',tenancyId:'T',amount:28000}]};
  assert.equal(h.call(structuredClone(payload)).status,200);const s=h.get();assert.deepEqual(s.receipts,before.receipts);assert.deepEqual(s.expenses,before.expenses);assert.deepEqual(s.bankReconciliations,before.bankReconciliations);
  const report=require('../modules/samast-tenant-report').build(s,{from:'2026-09-01',to:'2026-10-31',today:'2026-12-10'}),p=report.parties.find(p=>p.tenant==='Tenant');assert.equal(p.outstandingBalance,86000);assert.equal(p.ledgerReceipts,130000);assert.equal(p.months.find(m=>m.month==='2026-09').ledgerStatus,'Complete');assert.equal(p.months.find(m=>m.month==='2026-10').ledgerStatus,'Partial');assert.equal(h.call({...structuredClone(payload),revision:1}).result.unchanged,true);
+});
+
+test('Prashant can allocate a full payment automatically and see excess in the chosen rent month',()=>{
+ const h=harness(),initial=h.get();
+ initial.rentals.tenancies[0].baseRent=58000;
+ initial.receipts[0].amount=68440;
+ const before=structuredClone(initial);
+ const payload={action:'manage_receipt',receiptId:'R',revision:0,reason:'September rent paid in October',autoRent:{tenancyId:'T',month:'2026-09'}};
+ assert.equal(h.call(payload,'accounting','Prashant').status,200);
+
+ const saved=h.get(),{catalog}=require('../modules/samast-receipt-management'),receipt=catalog(saved)[0];
+ assert.deepEqual([receipt.amount,receipt.rent,receipt.advance,receipt.unassigned],[68440,62640,5800,0]);
+ assert.equal(saved.rentals.credits[0].createdBy,'Prashant');
+ assert.deepEqual(saved.receipts,before.receipts);
+ assert.deepEqual(saved.bankReconciliations,before.bankReconciliations);
+ const dates={from:'2026-09-01',to:'2026-10-31',today:'2026-12-10'};
+ const party=require('../modules/samast-tenant-report').build(saved,dates).parties.find(p=>p.tenant==='Tenant');
+ const ledger=require('../public/samast-monthly-ledger').build(party);
+ const sep=ledger.rows.find(row=>row.month==='2026-09');
+ assert.deepEqual([sep.expected,sep.received,sep.difference],[62640,68440,-5800]);
+ assert.deepEqual(sep.dates,['2026-10-05']);
+ assert.equal(ledger.rows.find(row=>row.month==='2026-10').received,0);
+ assert.deepEqual(ledger.warnings,[]);
+ const profit=build(saved,{...dates,receipts:saved.receipts,costs:[]});
+ assert.equal(profit.totals.baseRent,58000);
+ assert.equal(profit.totals.received,62640);
+ assert.equal(h.call({...payload,revision:1},'accounting','Prashant').result.unchanged,true);
+ assert.deepEqual(h.get(),saved);
+
+ const manual={action:'manage_receipt',receiptId:'R',revision:1,reason:'Split part of the payment as security',parts:[
+  {kind:'rent',tenancyId:'T',month:'2026-09',amount:62640},
+  {kind:'security',tenancyId:'T',amount:5800}
+ ]};
+ assert.equal(h.call(manual,'accounting','Prashant').status,200);
+ const revised=catalog(h.get())[0];
+ assert.deepEqual([revised.amount,revised.rent,revised.security,revised.advance],[68440,62640,5800,0]);
+ assert.equal(revised.canAutoAllocate,false);
+ assert.equal(h.call({...payload,revision:2},'accounting','Prashant').status,409);
+});
+
+test('automatic allocation respects earlier rent payments and sends a fully excess receipt to advance',()=>{
+ const h=harness(),s=h.get();
+ s.receipts[0].amount=100000;
+ s.receipts.push({...s.receipts[0],id:'R2',amount:15000.25},{...s.receipts[0],id:'R3',amount:7000,date:'2026-11-05'});
+ const payload={action:'manage_receipt',receiptId:'R',revision:0,reason:'Rent received in parts',autoRent:{tenancyId:'T',month:'2026-09'}};
+ for(const [revision,receiptId] of ['R','R2','R3'].entries())assert.equal(h.call({...payload,revision,receiptId}).status,200);
+ const saved=h.get();
+ const rows=require('../modules/samast-receipt-management').catalog(saved);
+ assert.deepEqual(rows.map(r=>[r.rent,r.advance,r.unassigned]),[[100000,0,0],[8000,7000.25,0],[0,7000,0]]);
+ assert.equal(saved.rentals.invoices.length,1);
+});
+
+test('automatic mode protects approved splits and tenant advances already applied to rent',()=>{
+ const payload={action:'manage_receipt',receiptId:'R',revision:0,reason:'Allocate rent automatically',autoRent:{tenancyId:'T',month:'2026-09'}};
+ for(const update of [
+  s=>s.receipts[0].rentComponents={baseRent:100000},
+  s=>{
+   s.rentals.credits.push({id:'C',receiptId:'R',tenancyId:'T',amount:158000,date:'2026-10-05'});
+   s.rentals.allocations.push({id:'A',tenancyId:'T',kind:'credit',creditId:'C',amount:100,date:'2026-10-06'});
+  }
+ ]){const h=harness();update(h.get());const before=structuredClone(h.get());assert.equal(h.call(payload).status,409);assert.deepEqual(h.get(),before);}
 });

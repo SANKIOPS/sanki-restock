@@ -59,7 +59,13 @@ function build(store,{from,to,scope='selected',today}){
  for(const receipt of catalog){
   const parts=receipt.parts.length?receipt.parts:receipt.tenancyId&&receipt.security===0?[{kind:'advance',tenancyId:receipt.tenancyId,amount:receipt.amount}]:[];
   const grouped=new Map();for(const part of parts.filter(p=>p.kind!=='security'))grouped.set(part.tenancyId,money((grouped.get(part.tenancyId)||0)+part.amount));
-  for(const [id,credit]of grouped){const original=list(r.tenancies).find(t=>t.id===id),t=tenancies.find(t=>t.id===(original?.mergedInto||id));if(!t||credit<=0)continue;const p=party(t.tenant,id);ledgerEvents.push({partyId:p.id,tenancyId:id,date:receipt.date,reference:receipt.id,particulars:receipt.description||receipt.payer,floor:history.entries.find(e=>e.profitKind==='rent_due'&&e.tenancyId===id&&e.date.startsWith(receipt.date.slice(0,7)))?.floor||t.floor,debit:0,credit,type:'Receipt',allocations:parts.filter(part=>part.kind==='rent'&&part.tenancyId===id).map(part=>({month:part.month,amount:part.amount})),account:receipt.account,proof:list(store.receipts).find(r=>r.id===receipt.id)?.proof||'',bankReference:list(store.receipts).find(r=>r.id===receipt.id)?.bankReconciliationEvidence?.reference||''});}
+  for(const [id,credit]of grouped){
+   const original=list(r.tenancies).find(t=>t.id===id),t=tenancies.find(t=>t.id===(original?.mergedInto||id));if(!t||credit<=0)continue;
+   const p=party(t.tenant,id),tenantParts=parts.filter(part=>part.tenancyId===id);
+   const allocations=tenantParts.filter(part=>part.kind==='rent').map(({month,amount})=>({month,amount}));
+   const excessRentMonth=tenantParts.find(part=>part.kind==='advance'&&part.month)?.month;
+   ledgerEvents.push({partyId:p.id,tenancyId:id,date:receipt.date,reference:receipt.id,particulars:receipt.description||receipt.payer,floor:history.entries.find(e=>e.profitKind==='rent_due'&&e.tenancyId===id&&e.date.startsWith(receipt.date.slice(0,7)))?.floor||t.floor,debit:0,credit,type:'Receipt',allocations,excessRentMonth,account:receipt.account,proof:list(store.receipts).find(r=>r.id===receipt.id)?.proof||'',bankReference:list(store.receipts).find(r=>r.id===receipt.id)?.bankReconciliationEvidence?.reference||''});
+  }
  }
  // Historical opening collections and security rent adjustments have no new bank entry.
  for(const e of history.entries.filter(e=>e.profitKind==='rent'&&(e.historicalRegister||e.securityApplied)&&!catalog.some(r=>r.id===(e.sourceReceiptId||e.id)))){const p=party(e.tenant,e.tenancyId);ledgerEvents.push({partyId:p.id,tenancyId:e.tenancyId,date:e.date,reference:e.reference||e.id,particulars:e.description,floor:e.floor,debit:0,credit:e.securityApplied||e.received||0,allocations:[{month:e.rentMonth||e.date.slice(0,7),amount:e.securityApplied||e.received||0}],type:e.securityApplied?'Security adjusted':'Historical receipt'});}
