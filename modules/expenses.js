@@ -2275,13 +2275,27 @@ function salaryAdvanceEntries() {
 }
 function salaryAdvanceProofUploadClaim(url){
   try{
-    const name=path.basename(String(url||'').split('?')[0]);if(!name.startsWith('personal-'))return null;
+    const match=/^\/api\/expenses\/photo\/(personal-[\w.-]+)(?:\?.*)?$/.exec(String(url||''));
+    if(!match||!fs.existsSync(path.join(PROOF_DIR,match[1])))return null;
+    const name=match[1];
     const claim=JSON.parse(fs.readFileSync(path.join(PROOF_DIR,name+'.meta.json'),'utf8'));
     return claim&&claim.nature==='PERSONAL'&&claim.purpose==='salary_advance'&&claim.uploadedBy?claim:null;
   }catch(_){return null;}
 }
-function personalSalaryAdvanceProofLinked(url){
+function personalSalaryAdvanceProofLinked(url,req){
+  const privileged=isOwner(req)||rolesOfReq(req).includes('admin');
+  if(!privileged&&!isPrashant(req))return false;
   const claim=salaryAdvanceProofUploadClaim(url);if(!claim)return false;
+  if(claim.advanceRequestId){
+    if(!privileged&&String(claim.uploadedBy).trim().toLowerCase()!=='prashant')return false;
+    if(!['SANKI','SAMAST'].includes(claim.payrollEntity))return false;
+    try {
+      const file=claim.payrollEntity==='SAMAST'?SAMAST_SALARY_PATH:SALARY_PATH;
+      const request=JSON.parse(fs.readFileSync(file,'utf8')).advanceRequests?.[claim.advanceRequestId];
+      return request?.status==='Posted'&&request.payingNature==='PERSONAL'&&request.account===claim.account&&proofList(request.proofs,request.proof).includes(url);
+    } catch { return false; }
+  }
+  if(!privileged)return false;
   return [SALARY_PATH,SAMAST_SALARY_PATH].some(file=>{
     try{
       const salary=JSON.parse(fs.readFileSync(file,'utf8')),records=Object.values(salary.advances||{}).concat(Object.values(salary.advanceRequests||{}));
@@ -3145,10 +3159,12 @@ router.post('/api/expenses/upload', proofUpload.single('photo'), async (req, res
     // reserve the expensive resize for genuinely large camera images.
     if(req.file.buffer.length>1024*1024)try{const image=await Jimp.read(req.file.buffer),max=1400;if(image.bitmap.width>max||image.bitmap.height>max)image.scaleToFit(max,max);stored=await image.quality(62).getBufferAsync(Jimp.MIME_JPEG);ext='.jpg';}catch{/* Preserve valid formats Jimp cannot decode, such as HEIC. */}
     const proofNature=normalizedNature(req.body&&req.body.nature),purpose=String(req.body&&req.body.purpose||'').trim(),salaryAdvanceUpload=proofNature==='PERSONAL'&&purpose==='salary_advance';
-    if(salaryAdvanceUpload&&!isOwner(req)&&!rolesOfReq(req).includes('admin'))return res.status(403).json({success:false,error:'Only Owner or Admin may upload a PERSONAL salary-advance proof.'});
+    const delegated=salaryAdvanceUpload&&!isOwner(req)&&!rolesOfReq(req).includes('admin');
+    const scope=delegated&&isPrashant(req)?require('./salary').delegatedAdvanceProofScope(req,req.body.advanceRequestId,req.body.payrollEntity):null;
+    if(delegated&&!scope)return res.status(403).json({success:false,error:isPrashant(req)?'Open the Owner-approved 7883 advance in Salary → Advances, then attach its payment proof.':'Your role cannot upload a PERSONAL salary-advance proof.'});
     const privacy=proofNature==='PERSONAL'?'personal-':'',filename=privacy+Date.now()+'-'+crypto.randomBytes(6).toString('hex')+ext,finalPath=path.join(PROOF_DIR,filename),temporary=finalPath+'.tmp-'+process.pid;
     fs.writeFileSync(temporary,stored);try{fs.renameSync(temporary,finalPath);}catch(renameError){try{fs.writeFileSync(finalPath,stored);fs.unlinkSync(temporary);}catch{throw renameError;}}
-    if(salaryAdvanceUpload)fs.writeFileSync(finalPath+'.meta.json',JSON.stringify({nature:'PERSONAL',purpose:'salary_advance',uploadedBy:String(req.user&&req.user.username||''),uploadedAt:new Date().toISOString()}));
+    if(salaryAdvanceUpload)fs.writeFileSync(finalPath+'.meta.json',JSON.stringify({nature:'PERSONAL',purpose:'salary_advance',uploadedBy:String(req.user&&req.user.username||''),uploadedAt:new Date().toISOString(),...scope}));
     res.json({success:true,url:'/api/expenses/photo/'+filename});
   }catch(error){console.error('[expenses] Proof storage failed:',error);const code=String(error&&error.code||'WRITE_FAILED');res.status(500).json({success:false,error:code==='ENOSPC'?'Proof storage is full. No expense was submitted; contact the Owner to free storage.':'The image reached the server but could not be stored ('+code+'). Please retry once.'});}
 });
@@ -3161,7 +3177,7 @@ router.get('/api/expenses/photo/:file', (req, res) => {
   if (name.startsWith('personal-')) {
     const s=loadStore(),url='/api/expenses/photo/'+name,linked=Object.values(s.expenses||{}).find(e=>normalizedNature(e.nature)==='PERSONAL'&&canViewExpense(req,e)&&claimantPolicy.expenseProofs(e).includes(url));
     const linkedRefund=expenseRefunds.records(s).find(r=>r.nature==='PERSONAL'&&(r.proofs||[]).includes(url));
-    const linkedSalaryAdvance=personalSalaryAdvanceProofLinked(url),canViewSalaryAdvance=linkedSalaryAdvance&&(isOwner(req)||rolesOfReq(req).includes('admin'));
+    const canViewSalaryAdvance=personalSalaryAdvanceProofLinked(url,req);
     if ((!linked || !canViewExpense(req,linked)) && !(linkedRefund&&isOwner(req)) && !canViewSalaryAdvance) return res.status(403).end();
   }
   const fp = path.join(PROOF_DIR, name);
@@ -9840,6 +9856,7 @@ module.exports.validateApprovalTrimmedDraftExternalRows = validateApprovalTrimme
 module.exports.createBankReconciliationDraft = createBankReconciliationDraft;
 module.exports.trimCumulativeDraftAfterPendingApproval = trimCumulativeDraftAfterPendingApproval;
 module.exports.appBankMovements = appBankMovements;
+module.exports.salaryAdvanceProofUploadClaim = salaryAdvanceProofUploadClaim;
 module.exports.statementScreenshotRowIsPlausible = statementScreenshotRowIsPlausible;
 module.exports.indiaDisplayTimestamp = indiaDisplayTimestamp;
 module.exports.indiaBusinessDate = indiaBusinessDate;

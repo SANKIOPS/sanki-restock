@@ -2883,7 +2883,7 @@ test('PERSONAL salary-advance proofs remain private while Owner and admin can re
   });
   assert.equal(invoke('GET','/api/expenses/photo/:file',{role:'admin',username:'prashant',params:{file:unlinkedName}}).status,403,'admin access is limited to PERSONAL proofs actually linked to a salary advance');
   assert.equal(invoke('GET','/api/expenses/photo/:file',{role:'admin',username:'prashant',params:{file:clientSuppliedName}}).status,403,'a pasted PERSONAL proof URL without salary-advance upload metadata never grants access');
-  const source=fs.readFileSync(path.join(__dirname,'..','modules','expenses.js'),'utf8');assert.match(source,/personalSalaryAdvanceProofLinked\(url\)/);
+  const source=fs.readFileSync(path.join(__dirname,'..','modules','expenses.js'),'utf8');assert.match(source,/personalSalaryAdvanceProofLinked\(url,req\)/);
 });
 
 test('bank interest received records the party and income category in the receiving ledger',()=>{

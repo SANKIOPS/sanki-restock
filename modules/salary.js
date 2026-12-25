@@ -97,6 +97,22 @@ function authorisedAdvanceAccount(req,nature,name){
   return accounts.some(account=>account.nature===nature&&account.name===name);
 }
 
+function isDelegated7883Advance(req,request) {
+  return advanceUsername(req)==='prashant'&&!isOwner(req)&&!rolesOf(req).includes('admin')&&
+    request?.payingNature==='PERSONAL'&&request.account===PRASHANT_DELEGATED_ADVANCE_ACCOUNT;
+}
+
+function delegatedAdvanceProofScope(req,advanceRequestId,payrollEntity) {
+  const entity=entityCode(payrollEntity);
+  if(!['SANKI','SAMAST'].includes(entity)||typeof advanceRequestId!=='string'||!/^ADVR-\d+$/.test(advanceRequestId))return null;
+  try {
+    const file=entity==='SAMAST'?SAMAST_SAL_PATH:SAL_PATH;
+    const request=JSON.parse(fs.readFileSync(file,'utf8')).advanceRequests?.[advanceRequestId];
+    if(!isDelegated7883Advance(req,request)||request.status!=='Approved – proof required')return null;
+    return {advanceRequestId,payrollEntity:entity,account:request.account};
+  } catch { return null; }
+}
+
 function blank() { return { employees: {}, months: {}, divisor: 30, seq: 0, advances: {}, advanceSeq: 0, advanceAudit: [], advanceRequests:{}, advanceRequestSeq:0, advanceRequestAudit:[], payrollPostings:{}, salaryPayments:[], salaryPaymentBatchSeq:0, salaryPaymentAudit:[], finalSalaryAudit:[], oneTimeMigrations:{} }; }
 function load() {
   try {
@@ -1130,11 +1146,22 @@ router.post('/api/salary/advance-requests/:id/reject',guard,(req,res)=>{
 
 router.post('/api/salary/advance-requests/:id/post',guard,(req,res)=>{
   if(!canRequestOrPostAdvance(req))return res.status(403).json({success:false,error:'Only Admin or Prashant can upload proof and post an approved advance.'});
-  const s=load(),r=(s.advanceRequests||{})[req.params.id],b=req.body||{},payoutDate=String(b.payoutDate||'').trim(),requestProofs=r&&payoutDate===r.date?r.proofs||[r.proof]:[],proofs=Array.from(new Set([].concat(Array.isArray(b.proofs)?b.proofs:[],b.proof||[],requestProofs||[]).map(x=>String(x||'').trim()).filter(Boolean)));
+  const s=load(),r=(s.advanceRequests||{})[req.params.id],b=req.body||{},payoutDate=String(b.payoutDate||'').trim(),requestProofs=r&&payoutDate===r.date?r.proofs||[r.proof]:[];
+  const uploadedProofs=[].concat(Array.isArray(b.proofs)?b.proofs:[],b.proof||[]).map(x=>String(x||'').trim()).filter(Boolean);
+  const proofs=Array.from(new Set(uploadedProofs.concat(requestProofs||[]).map(x=>String(x||'').trim()).filter(Boolean)));
   if(!r)return res.status(404).json({success:false,error:'Advance request not found.'});if(r.status!=='Approved – proof required')return res.status(400).json({success:false,error:'The Owner must approve this request before it can be posted.'});if(!proofs.length)return res.status(400).json({success:false,error:'Payment proof is required before posting.'});
   if(!realIsoDate(payoutDate))return res.status(400).json({success:false,error:'Actual payout date is required before posting.'});
   const payingNature=String(r.payingNature||'SANKI').toUpperCase();
   if(!authorisedAdvanceAccount(req,payingNature,r.account))return res.status(400).json({success:false,error:'This paying account is not authorised for Admin salary advances.'});
+  if(isDelegated7883Advance(req,r)){
+    const { salaryAdvanceProofUploadClaim }=require('./expenses');
+    const proofMatchesRequest=url=>{
+      const claim=salaryAdvanceProofUploadClaim(url);
+      return claim?.advanceRequestId===r.id&&claim.payrollEntity===activeSalaryEntity()&&claim.account===r.account&&
+        String(claim.uploadedBy).trim().toLowerCase()===advanceUsername(req);
+    };
+    if(!uploadedProofs.length||!uploadedProofs.every(proofMatchesRequest))return res.status(400).json({success:false,error:'Upload the payment proof from this approved 7883 advance before posting.'});
+  }
   const requestedRecoveryMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(String(r.recoveryStartMonth||''))?r.recoveryStartMonth:payoutDate.slice(0,7),earliestRecoveryMonth=previousPayrollMonth(payoutDate.slice(0,7)),recoveryStartMonth=requestedRecoveryMonth<earliestRecoveryMonth?earliestRecoveryMonth:requestedRecoveryMonth;
   s.advanceSeq=(s.advanceSeq||0)+1;const id='ADV-'+String(s.advanceSeq).padStart(5,'0'),now=new Date().toISOString();s.advances[id]={id,requestId:r.id,empId:r.empId,employeeName:r.employeeName,amount:r.amount,date:payoutDate,payoutDate,proposedDate:r.date,account:r.account,payingNature,proof:proofs[0],proofs,note:r.note,reference:r.reference,recoveryStartMonth,recoveryMonthBasis:'payroll_month',recoveries:[],active:true,createdBy:req.user&&req.user.username||'admin',createdAt:now,approvedBy:r.approvedBy,approvedAt:r.approvedAt};
   const recoveryStartMonthAdjusted=recoveryStartMonth!==requestedRecoveryMonth;r.status='Posted';r.advanceId=id;r.payoutDate=payoutDate;r.proof=proofs[0];r.proofs=proofs;r.recoveryStartMonth=recoveryStartMonth;r.recoveryMonthBasis='payroll_month';r.postedBy=req.user&&req.user.username||'admin';r.postedAt=now;auditAdvanceRequest(s,req,'POSTED',r.id,{advanceId:id,payoutDate,proofCount:proofs.length,payingNature,requestedRecoveryStartMonth:requestedRecoveryMonth,effectiveRecoveryStartMonth:recoveryStartMonth,recoveryStartMonthAdjusted});auditAdvance(s,req,'CREATED',id,{amount:r.amount,account:r.account,payingNature,requestId:r.id,payoutDate,recoveryStartMonth,recoveryMonthBasis:'payroll_month'});save(s);res.json({success:true,request:r,advance:advanceView(s.advances[id],s),recoveryStartMonthAdjusted});
@@ -1489,4 +1516,4 @@ function telegramApi(method,routePath,target,input){
   return Object.assign({status},result||{});
 }
 
-module.exports = { router, summaryForPL, telegramApi, _july2026Import:JULY_2026_IMPORT, _providedAdvanceImport:PROVIDED_ADVANCE_IMPORT, _finalJuly2026Payroll:FINAL_JULY_2026_PAYROLL, _finalAugust2026Advances:FINAL_AUGUST_2026_ADVANCES, _julyImportedMarks:julyImportedMarks, _findImportedEmployee:findImportedEmployee, _ensureHistoricalGuard:ensureHistoricalGuard, _repairGuardSunnyCollision:repairGuardSunnyCollision, _applySunnyGuardAndSurajRepair:applySunnyGuardAndSurajRepair, _removeHistoricalAdvancesV16:removeHistoricalAdvancesV16, _closeHistoricalPayrollCarryV17:closeHistoricalPayrollCarryV17, _salarySheetChanges:salarySheetChanges, _applySalarySheetChanges:applySalarySheetChanges, _advanceSheetRows:advanceSheetRows, _applyAdvanceSheetRows:applyAdvanceSheetRows, _advanceSourceSheet:advanceSourceSheet, _finalAugustPlan:finalAugustPlan, _applyFinalAugustPlan:applyFinalAugustPlan, _repairFinalAugustImportedRoster:repairFinalAugustImportedRoster, _linkFinalAugustSourceSheetRows:linkFinalAugustSourceSheetRows, _applyGuardAugustIncrement:applyGuardAugustIncrement, _computeMonth:computeMonth };
+module.exports = { router, summaryForPL, telegramApi, delegatedAdvanceProofScope, _july2026Import:JULY_2026_IMPORT, _providedAdvanceImport:PROVIDED_ADVANCE_IMPORT, _finalJuly2026Payroll:FINAL_JULY_2026_PAYROLL, _finalAugust2026Advances:FINAL_AUGUST_2026_ADVANCES, _julyImportedMarks:julyImportedMarks, _findImportedEmployee:findImportedEmployee, _ensureHistoricalGuard:ensureHistoricalGuard, _repairGuardSunnyCollision:repairGuardSunnyCollision, _applySunnyGuardAndSurajRepair:applySunnyGuardAndSurajRepair, _removeHistoricalAdvancesV16:removeHistoricalAdvancesV16, _closeHistoricalPayrollCarryV17:closeHistoricalPayrollCarryV17, _salarySheetChanges:salarySheetChanges, _applySalarySheetChanges:applySalarySheetChanges, _advanceSheetRows:advanceSheetRows, _applyAdvanceSheetRows:applyAdvanceSheetRows, _advanceSourceSheet:advanceSourceSheet, _finalAugustPlan:finalAugustPlan, _applyFinalAugustPlan:applyFinalAugustPlan, _repairFinalAugustImportedRoster:repairFinalAugustImportedRoster, _linkFinalAugustSourceSheetRows:linkFinalAugustSourceSheetRows, _applyGuardAugustIncrement:applyGuardAugustIncrement, _computeMonth:computeMonth };
