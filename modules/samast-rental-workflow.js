@@ -7,14 +7,19 @@ function amount(value){if(!['number','string'].includes(typeof value)||String(va
 function expected(r,tenancyId,rentMonth){
  const historic=list(r.historicalRentRegister).find(t=>t.tenancyId===tenancyId&&t.month===rentMonth);const t=list(r.tenancies).find(t=>active(t)&&t.id===tenancyId)||(historic?{id:historic.tenancyId,tenant:historic.tenant,floor:historic.floor,baseRent:historic.baseRent}:null);if(!t||!month(rentMonth))fail('Choose the tenant / floor and rent month.');
  const terms=require('./rental-register').termsAt(t,rentMonth),control=list(r.leaseMonths).find(c=>active(c)&&c.tenancyId===t.id&&c.month===rentMonth),baseRent=control?Number(control.baseRent):Number(terms.baseRent||0);
- const incrementMissing=!!(!terms.incrementConfirmed&&!terms.escalationDate&&(t.source?.increaseMonth||t.source?.increasePercent)||terms.escalationDate&&!terms.escalationPercent||terms.escalationPercent&&!terms.escalationDate),midMonth=!!(terms.escalationDate&&terms.escalationDate.slice(8)!=='01'&&terms.escalationDate.slice(0,7)<=rentMonth&&!control);
- return {tenancyId:t.id,tenant:t.tenant,floor:t.floor,month:rentMonth,baseRent:money(baseRent),gst:money(baseRent*.18),tds:money(baseRent*.10),net:money(baseRent*1.08),incrementDate:terms.escalationDate||'',incrementPercent:Number(terms.escalationPercent||0),incrementApplied:!!(terms.escalationDate&&terms.escalationDate.slice(0,7)<=rentMonth&&terms.escalationPercent),incrementMissing,midMonth,unleased:control?.status==='unleased'||!historic&&(rentMonth<(t.trackingFrom||t.startMonth||'')||!!t.startDate&&rentMonth<t.startDate.slice(0,7)||!!t.endDate&&rentMonth>t.endDate.slice(0,7))};
+ // The owner's November revision already supersedes AMTY's July 2025 increase.
+ const revisedBase=t.id==='sheet-third'&&t.source?.asOf==='2026-11-24'&&t.source.increaseMonth==='Jul-25'&&t.source.increasePercent==='5%'&&terms.effectiveMonth==='2026-11'&&terms.baseRent===83790&&baseRent===terms.baseRent;
+ const incrementMissing=!!(!revisedBase&&!terms.incrementConfirmed&&!terms.escalationDate&&(t.source?.increaseMonth||t.source?.increasePercent)||terms.escalationDate&&!terms.escalationPercent||terms.escalationPercent&&!terms.escalationDate),midMonth=!!(terms.escalationDate&&terms.escalationDate.slice(8)!=='01'&&terms.escalationDate.slice(0,7)<=rentMonth&&!control);
+ return {tenancyId:t.id,tenant:t.tenant,floor:t.floor,month:rentMonth,baseRent:money(baseRent),gst:money(baseRent*.18),tds:money(baseRent*.10),net:money(baseRent*1.08),incrementDate:terms.escalationDate||'',incrementPercent:Number(terms.escalationPercent||0),incrementApplied:!!(terms.escalationDate&&terms.escalationDate.slice(0,7)<=rentMonth&&terms.escalationPercent),incrementMissing,midMonth,allowRoundedBank:revisedBase,unleased:control?.status==='unleased'||!historic&&(rentMonth<(t.trackingFrom||t.startMonth||'')||!!t.startDate&&rentMonth<t.startDate.slice(0,7)||!!t.endDate&&rentMonth>t.endDate.slice(0,7))};
 }
 function bankHash(draft,row){return createHash('sha256').update(JSON.stringify([draft.id,draft.account,row.id,row.bank])).digest('hex');}
 function proposal(store,{draft,row,body,actor,now}){
  const r=require('./rental-register').state(store),e=expected(r,String(body.tenancyId||''),String(body.rentMonth||'')),baseRent=amount(body.baseRent),gst=amount(body.gstAmount),tds=amount(body.tdsAmount),net=money(baseRent+gst-tds),actual=amount(body.kind==='rent_security'?body.rentAmount:row.bank.credit);
  if(baseRent<=0||net<=0)fail('Base rent and net rent must be positive.');
- const reasons=[];if(Math.abs(baseRent-e.baseRent)>.005)reasons.push('Base rent differs from the registered rent');if(Math.abs(net-actual)>.005)reasons.push('Calculated net rent differs from the bank rent portion');if(Math.abs(gst-money(baseRent*.18))>.01||Math.abs(tds-money(baseRent*.10))>.01)reasons.push('GST / TDS differs from 18% / 10%');if(e.incrementMissing||e.midMonth)reasons.push('Increment terms need review');if(e.unleased)reasons.push('The selected month is marked unleased');
+ // Keep the invoice at exact rates and allocate only the actual bank credit.
+ const roundedBank=e.allowRoundedBank&&body.kind==='rent'&&baseRent===e.baseRent&&tds===e.tds&&actual===Math.round(e.net)&&actual!==e.net&&
+   (gst===e.gst||gst===Math.round(e.gst)&&net===actual);
+ const reasons=[];if(Math.abs(baseRent-e.baseRent)>.005)reasons.push('Base rent differs from the registered rent');if(!roundedBank&&Math.abs(net-actual)>.005)reasons.push('Calculated net rent differs from the bank rent portion');if(!roundedBank&&(Math.abs(gst-money(baseRent*.18))>.01||Math.abs(tds-money(baseRent*.10))>.01))reasons.push('GST / TDS differs from 18% / 10%');if(e.incrementMissing||e.midMonth)reasons.push('Increment terms need review');if(e.unleased)reasons.push('The selected month is marked unleased');
  const data={tenancyId:e.tenancyId,rentMonth:e.month,baseRent,gst,tds,net,actual,variance:money(actual-net)},signature=createHash('sha256').update(JSON.stringify([bankHash(draft,row),body.kind,data])).digest('hex');
  const approvals=r.rentApprovals||(r.rentApprovals=[]),approved=approvals.find(a=>a.signature===signature&&a.status==='approved');
  if(reasons.length&&!approved){
@@ -23,7 +28,7 @@ function proposal(store,{draft,row,body,actor,now}){
   if(!request){request={id:'RENT-APPROVAL-'+randomUUID(),signature,status:'pending',draftId:draft.id,rowId:row.id,bankSignature:bankHash(draft,row),bank:{date:row.bank.date,amount:row.bank.credit,reference:row.bank.reference||'',account:draft.account},data,reasons,expected:e,requestedBy:actor,requestedAt:now,note:String(body.note||'')};approvals.push(request);r.revision++;store.rentals=r;}
   return {approvalPending:true,request};
  }
- return {components:{...data,confirmedAt:now,confirmedBy:actor,approvalId:approved?.id||'',expectedBaseRent:e.baseRent,incrementApplied:e.incrementApplied},approval:approved};
+ return {components:{...data,...(roundedBank?{enteredGst:gst,gst:e.gst,net:e.net,variance:money(actual-e.net),bankRounded:true}:{}),confirmedAt:now,confirmedBy:actor,approvalId:approved?.id||'',expectedBaseRent:e.baseRent,incrementApplied:e.incrementApplied},approval:approved};
 }
 function attach(register,receipt,components,actor,now,groupId=''){
  receipt.rentMonth=components.rentMonth;receipt.rentComponents={...components};

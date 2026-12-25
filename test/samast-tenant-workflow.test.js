@@ -48,3 +48,21 @@ test('historical agreed rent is independent of cash and Owner floor corrections 
  s.rentals.historicalRentRegister.find(r=>r.id==='HIST-RENT-2026-08-FRAGANOTE-1').actualReceived=50000;
  const changed=build(s,'2026-08-01','2026-08-31').parties.find(p=>p.id==='fraganote').months[0].entries.find(e=>e.id===f.id);assert.equal(changed.agreedBaseRent,105000);assert.equal(changed.bankReceived,50000);assert.equal(changed.agreedBalance,63400);
 });
+test('AMTY revised rent accepts a whole-rupee bank credit while retaining precise taxes and actual cash',()=>{
+ const register=require('../modules/rental-register'),s={receipts:[]};
+ s.rentals=register.state(s);
+ const draft={id:'D',account:'Bank'},row={id:'bank-0',bank:{date:'2026-12-15',credit:90493}};
+ const check=(extra={})=>wf.proposal(s,{draft,row,body:{tenancyId:'sheet-third',kind:'rent',rentMonth:'2026-12',baseRent:83790,gstAmount:15082,tdsAmount:8379,...extra},actor:'staff',now});
+ for(const gstAmount of [15082,15082.2]){
+  const c=check({gstAmount}).components;
+  assert.deepEqual([c.gst,c.tds,c.net,c.actual,c.variance,c.enteredGst],[15082.2,8379,90493.2,90493,-.2,gstAmount]);
+ }
+ const receipt={id:'R',tenancyId:'sheet-third',amount:90493,date:row.bank.date};
+ const links=wf.attach(s.rentals,receipt,check().components,'staff',now);
+ assert.deepEqual(links.map(l=>l.value.amount),[90493]);
+ assert.equal(s.rentals.invoices[0].bankDue,90493.2);
+ for(const bad of [{gstAmount:15081.99},{tdsAmount:8378.8},{baseRent:83789}])assert.equal(check(bad).needsApproval,true);
+ row.bank.credit=90492;assert.equal(check().needsApproval,true);
+ row.bank.credit=90493;s.rentals.tenancies.find(t=>t.id==='sheet-third').source.increaseMonth='Dec-26';
+ assert.deepEqual(check().reasons,['GST / TDS differs from 18% / 10%','Increment terms need review']);
+});
