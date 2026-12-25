@@ -173,6 +173,8 @@ function createRouter(store=createStore(),options={}){
  r.post(BASE+'/december-plan/:id/remove',run(req=>store.decemberPlan.remove(req.body,req.user,req.params.id)));
  r.post(BASE+'/december-plan/:id/link',run(req=>store.decemberPlan.link(req.body,req.user,req.params.id)));
  r.post(BASE+'/items/:id/review',run(req=>store.decemberPlan.review(req.body,req.user,req.params.id)));
+ r.get(BASE+'/posting-calendar/assignment-options',run(req=>store.postingCalendar.assignmentOptions(req.query,req.user)));
+ r.post(BASE+'/posting-calendar/assign-video',run(req=>store.postingCalendar.assignVideo(req.body,req.user)));
  r.get(BASE+'/posting-calendar/resolve-options',run(req=>store.postingCalendar.resolveOptions(req.query,req.user)));
  r.post(BASE+'/posting-calendar/resolve',run(req=>store.postingCalendar.resolvePost(req.body,req.user)));
  r.post(BASE+'/posting-calendar/deadlines',run(req=>store.postingCalendar.saveDeadlines(req.body,req.user)));
