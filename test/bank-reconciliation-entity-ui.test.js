@@ -46,7 +46,7 @@ function harness(overrides = {}) {
   run(section('    function opts(', '    function payingAccountsForNature('));
   run(line('function bankRowNature('));
   return { context, nodes, calls, uploads, categoryReads, vendorReads, run,
-    expense() { ['bankExpenseNatures', 'syncBankExpenseNature', 'samastExpensePayload'].forEach(name => run(line('function ' + name + '('))); run(line('window.openBankExpense=function')); run(line("el('beSave').addEventListener")); },
+    expense() { ['bankExpenseNatures', 'samastExpensePayload'].forEach(name => run(line('function ' + name + '('))); run(section('    function syncBankExpenseNature()', '    window.openBankExpense=')); run(line('window.openBankExpense=function')); run(line("el('beSave').addEventListener")); },
     incoming() { ['bankIncomingTransferNature', 'bankIncomingSources', 'bankIncomingSource', 'loadSalaryAdvanceCandidates', 'syncBankIncomingClassification', 'syncBankIncomingSource', 'syncBankIncomingAccount', 'syncBankIncoming'].forEach(name => run(line('function ' + name + '('))); run(line("el('biSave').addEventListener")); }
   };
 }
@@ -72,7 +72,7 @@ test('switching expense entity clears its stale category without discarding the 
   h.context.syncBankExpenseNature();
   assert.equal(h.nodes.beLedger.value, ''); assert.equal(h.nodes.beVendor.value, 'Stale vendor');
   assert.equal(h.nodes.beAccount.value, 'Business Bank'); assert.equal(h.nodes.beAmount.value, 100); assert.equal(h.nodes.beDate.value, '2098-06-01');
-  assert.match(h.nodes.beLedgerList.innerHTML, /SAMAST Category/); assert.equal(h.context.bankExpenseNature, 'SAMAST');
+  assert.match(h.nodes.beLedger.innerHTML, /SAMAST Category/); assert.equal(h.context.bankExpenseNature, 'SAMAST');
   assert.ok(h.categoryReads.includes('SAMAST'));
 });
 test('expense save validates and uploads the selected entity and snapshots its payload during upload', async () => {
@@ -116,7 +116,7 @@ test('authorized shared-bank vendor-payment access enables SANKI only for direct
     h.context.bankReconView.rows[0].entityTag = { nature: 'SANKI', source: 'linked_ledger' };
     h.context.openBankExpense('bank-1');
     assert.equal(h.nodes.beNature.value, 'SANKI');
-    assert.match(h.nodes.beLedgerList.innerHTML, /SANKI Category/);
+    assert.match(h.nodes.beLedger.innerHTML, /SANKI Category/);
     assert.equal(h.calls.length, 0, 'opening the form never saves or retags a bank row');
   }
 });
@@ -138,6 +138,24 @@ test('authorized bank expense picker offers all three reporting entities and kee
   assert.equal(h.calls[0].body.nature, 'PERSONAL');
   assert.equal(h.calls[0].body.rowId, 'bank-1');
   assert.equal(Object.hasOwn(h.calls[0].body, 'account'), false);
+});
+
+test('0992 expense opens a native category selector after an explicit entity choice', () => {
+  const h = harness();
+  h.expense();
+  h.context.cfg.crossEntityExpenseBanks = ['ICICI Bank 0992'];
+  h.context.bankReconView.account = 'ICICI Bank 0992';
+  h.context.openBankExpense('bank-1');
+  assert.match(page, /<select id="beLedger"/);
+  assert.equal(h.nodes.beLedger.disabled, true);
+  assert.match(h.nodes.beLedger.innerHTML, /Choose expense entity first/);
+  for (const nature of ['PERSONAL', 'SAMAST', 'SANKI']) {
+    fields(h, { beNature: nature });
+    h.context.syncBankExpenseNature();
+    assert.equal(h.nodes.beLedger.disabled, false);
+    assert.deepEqual(h.nodes.beLedger.options.map(option => option.value), ['', nature + ' Category']);
+    assert.equal(h.nodes.beLedger.value, '');
+  }
 });
 
 test('shared SANKI choice fails closed without exact vendor-payment, role and approval permissions', () => {
@@ -171,7 +189,7 @@ test('shared SANKI expense uses its own category and proof context and submits o
   h.context.el('beBillPhoto').files = [{}]; click(h, 'beSave');
   assert.equal(h.uploads.length, 0); assert.equal(h.calls.length, 0);
   h.context.syncBankExpenseNature();
-  assert.equal(h.nodes.beLedger.value, ''); assert.match(h.nodes.beLedgerList.innerHTML, /SANKI Category/);
+  assert.equal(h.nodes.beLedger.value, ''); assert.match(h.nodes.beLedger.innerHTML, /SANKI Category/);
   fields(h, { beLedger: 'SANKI Category', beBill: 'printed', bePaymentType: 'UPI' });
   h.context.el('beBillPhoto').files = []; click(h, 'beSave'); assert.equal(h.uploads.length, 0);
   h.context.el('beBillPhoto').files = [{}]; click(h, 'beSave'); click(h, 'beSave'); await flush();
@@ -236,7 +254,7 @@ test('bulk draft reporting assignment preselects only an authorized expense enti
   h.context.openBankExpense('bank-1');
   assert.equal(h.nodes.beNature.value, 'SAMAST');
   assert.equal(h.nodes.beAccount.value, 'Business Bank');
-  assert.match(h.nodes.beLedgerList.innerHTML, /SAMAST Category/);
+  assert.match(h.nodes.beLedger.innerHTML, /SAMAST Category/);
   assert.equal(JSON.stringify(h.context.bankReconView), before);
   assert.equal(h.calls.length, 0, 'opening a form does not apply any transaction or bulk assignment');
   h.context.bankReconView.rows[0].entityAssignment = { nature: 'PERSONAL' };

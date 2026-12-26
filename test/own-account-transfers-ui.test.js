@@ -174,7 +174,7 @@ test('manual own-account form asks only canonical source/destination accounts, n
   const form = line('Move money between any accounts');
   assert.match(form, /id="tr_from"/); assert.match(form, /id="tr_to"/);
   assert.doesNotMatch(form, /tr_from_nature|tr_to_nature|From entity|To entity/);
-  assert.match(form, /no separate entity choice is needed/);
+  assert.match(form, /account registry determines how the transfer is posted/);
   assert.match(page, /id="beNature"/); assert.match(page, /id="biReceiptType"/);
   assert.match(page, /id="biClassificationWrap"><summary>Optional special transfer treatment/);
 });

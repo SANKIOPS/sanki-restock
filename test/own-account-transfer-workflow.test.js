@@ -108,6 +108,49 @@ test('an ICICI statement can stage and finalize an account transfer in each exis
   }
 });
 
+test('an exact bank business entity correction preserves the reviewed match and survives finalization', async () => {
+  const draft = seed(), store = read(), source = {
+    id: 'TR-00127', date, fromNature: 'PERSONAL', toNature: 'SANKI', nature: 'PERSONAL',
+    fromAccount: account, toAccount: 'Axis Bank 3448', amount: 1000, classification: 'owner_contribution',
+    bankReference: draft.transactions[0].reference, note: 'Verified transfer'
+  };
+  store.transfers.push(source);
+  fs.writeFileSync(file, JSON.stringify(store));
+  const get = () => dispatch('/api/expenses/bank-statements', {}, { method: 'GET', query: { nature: 'SAMAST', account } });
+  const beforeView = (await get()).body.draft;
+  assert.equal(beforeView.rows.find(row => row.id === 'bank-0').app.id, source.id);
+  const before = read();
+  const route = '/api/expenses/bank-statements/set-business-entity';
+  const body = { account, nature: 'SAMAST', targetNature: 'SANKI', reason: 'Verified original reporting entity', items: [{ draftId: draft.id, rowId: 'bank-0' }] };
+  const preview = await dispatch(route, { ...body, dryRun: true }, { role: 'admin', username: 'prashant' });
+  assert.equal(preview.status, 200, preview.body.error);
+  assert.deepEqual(preview.body.changes[0].linkedRecordIds, [source.id]);
+  assert.deepEqual(read(), before);
+  const stale = await dispatch(route, { ...body, targetNature: 'SAMAST', dryRun: false, fingerprint: preview.body.fingerprint });
+  assert.equal(stale.status, 409);
+  const saved = await dispatch(route, { ...body, dryRun: false, fingerprint: preview.body.fingerprint });
+  assert.equal(saved.status, 200, saved.body.error);
+  const after = read();
+  for (const field of ['transfers', 'bankStatements', 'bankReconciliationDrafts', 'bankReconciliationApprovals', 'expenses', 'adjustments']) {
+    assert.deepEqual(after[field], before[field], field);
+  }
+  assert.equal(after.auditLog.at(-1).action, 'BANK_BUSINESS_ENTITY_CHANGED');
+  const afterView = (await get()).body.draft, row = afterView.rows.find(row => row.id === 'bank-0');
+  assert.deepEqual([row.bankAttribution.businessNature, row.bankAttribution.bankNature], ['SANKI', 'PERSONAL']);
+  assert.equal(row.app.id, source.id);
+  assert.equal(afterView.ledgerClosing, beforeView.ledgerClosing);
+  assert.equal(afterView.bankClosing, beforeView.bankClosing);
+  assert.equal(afterView.balanceDifference, beforeView.balanceDifference);
+  const finalized = await dispatch('/api/expenses/bank-statements/finalize', { draftId: draft.id });
+  assert.equal(finalized.status, 200, finalized.body.error);
+  const record = read().bankStatements[account].imports.at(-1);
+  const history = await dispatch('/api/expenses/bank-statements/history/' + record.id, {}, { method: 'GET', query: { account, nature: 'SAMAST' } });
+  assert.equal(history.status, 200, history.body.error);
+  const historical = history.body.record.reconciliationRows.find(row => row.id === 'bank-0');
+  assert.deepEqual([historical.bankAttribution.businessNature, historical.bankAttribution.bankNature], ['SANKI', 'PERSONAL']);
+  assert.deepEqual(historical.linkedRecordIds, [source.id]);
+});
+
 for(const reportingEntity of [false,true]) test('a shared-bank receipt and staged own transfer complete Owner approval and history: reporting entity '+reportingEntity, async()=>{
   const d=seed(),s=read(),draft=s.bankReconciliationDrafts[d.id];
   draft.transactions.push({date,credit:2000,debit:0,balance:11000,reference:'990001234567',description:'External refund received'});
