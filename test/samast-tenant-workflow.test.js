@@ -66,3 +66,42 @@ test('AMTY revised rent accepts a whole-rupee bank credit while retaining precis
  row.bank.credit=90493;s.rentals.tenancies.find(t=>t.id==='sheet-third').source.increaseMonth='Dec-26';
  assert.deepEqual(check().reasons,['GST / TDS differs from 18% / 10%','Increment terms need review']);
 });
+
+test('GST ledger uses August accruals, opening credit and October payment without adding a bank movement',()=>{
+ const s=fixture();
+ s.rentals.historicalRentRegister=require('../modules/samast-historical-rent-register').seedRows();
+ s.expenses.G={id:'G',nature:'SAMAST',status:'paid',ledger:'GST Payment',amount:74428,billPhoto:photo,payments:[{id:'P',date:'2026-10-30',amount:74428,account:'Bank'}]};
+ s.rentals.gstPaymentMonths=[{sourceId:'G/P',month:'2026-08',reason:'August GST challan'}];
+ const before=structuredClone(s.expenses),h=harness(s);
+ const opening={action:'gst_opening',amount:2494,direction:'credit',reason:'Owner August GST worksheet'};
+ assert.equal(h.call(opening,'admin').status,403);
+ assert.equal(h.call({...opening,revision:4}).status,409);
+ assert.equal(h.call(opening).success,true);
+ assert.equal(h.call(opening).success,true);
+ assert.equal(h.get().rentals.gstOpeningHistory[0].amount,2494);
+ const ledger=build(h.get(),'2026-08-01','2026-10-31').gstLedger;
+ const [aug,sep,oct]=ledger.months;
+ assert.equal(aug.charges.length,5);
+ assert.deepEqual([aug.opening,aug.rentGst,aug.paid,aug.closing,sep.opening],[-2494,77724.36,74428,802.36,802.36]);
+ assert.equal(aug.payments[0].date,'2026-10-30');
+ assert.equal(aug.payments[0].taxMonth,'2026-08');
+ assert.equal(oct.paid,0);
+ assert.equal(build(h.get(),'2026-08-01','2026-08-31').gstLedger.closing,75230.36);
+ assert.equal(build(h.get(),'2026-09-01','2026-10-31').gstLedger.months[0].opening,802.36);
+ assert.deepEqual(h.get().expenses,before);
+ assert.deepEqual(h.get().bankStatements,s.bankStatements);
+});
+
+test('GST fees are paid once, credit carries, and unfinalized payments stay out',()=>{
+ const s=fixture();
+ s.expenses.G={id:'G',nature:'SAMAST',status:'paid',ledger:'GST Payment',amount:21500,billPhoto:photo,payments:[{id:'P',date:'2026-09-29',amount:21500}]};
+ s.expenses.D={id:'D',nature:'SAMAST',status:'paid',ledger:'GST Payment',amount:1000,payments:[{id:'P',date:'2026-10-01',amount:1000,bankReconciliationDraft:'D'}]};
+ s.bankReconciliationDrafts={D:{}};
+ const h=harness(s);
+ const portions=[{kind:'liability',scope:'month',month:'2026-09',amount:21000},{kind:'late_fee',amount:300},{kind:'interest',amount:200}];
+ assert.equal(h.call({action:'gst_allocate',sourceId:'G/P',allocations:portions,proof:photo},'admin').success,true);
+ const {months:[sep,oct]}=build(h.get(),'2026-09-01','2026-10-31').gstLedger;
+ assert.deepEqual([sep.rentGst,sep.lateFee,sep.interest,sep.paid,sep.closing],[18000,300,200,21500,-3000]);
+ assert.deepEqual([oct.opening,oct.rentGst,oct.paid,oct.closing],[-3000,18000,0,15000]);
+ assert.equal(sep.payments.filter(p=>p.kind!=='liability').every(p=>!p.tenancyId),true);
+});

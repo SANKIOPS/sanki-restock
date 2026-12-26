@@ -42,7 +42,118 @@ async function upload(input){if(!input.files[0])throw Error('Attach government /
 function formSubmit(form,fn){const msg=node('p',''),save=node('button','Save');save.type='submit';form.append(save,msg);form.onsubmit=async event=>{event.preventDefault();save.disabled=true;try{await fn();}catch(e){msg.textContent=e.message;save.disabled=false;}};}
 function tdsForm(p,m){detail('TDS proof · '+p.tenant+' · '+month(m.month),host=>{const f=node('form',null,'samast-ledger-form'),t=field(f,'Tenant / floor','select');options(t,current.register.filter(t=>p.tenancyIds.includes(t.id)).map(t=>[t.id,t.floor+' · '+t.tenant]));if(!t.options.length)options(t,p.tenancyIds.map(id=>[id,p.tenant]));const a=field(f,'TDS amount in government record','number',m.tdsAmount||m.expectedTds),ref=field(f,'26AS / certificate reference','text'),date=field(f,'Evidence date','date',new Date().toLocaleDateString('en-CA')),file=field(f,'Government evidence','file');file.accept='image/*,.pdf';formSubmit(f,async()=>save({action:'tds_proof',tenancyId:t.value,month:m.month,amount:a.value,reference:ref.value,date:date.value,proof:await upload(file)}));host.append(f);});}
 function tenantOptions(){const all=new Map(current.register.map(t=>[t.id,[t.id,t.tenant+' · '+t.floor]]));for(const p of current.parties)for(const id of p.tenancyIds)if(!all.has(id))all.set(id,[id,p.tenant+' · historical floor']);return [...all.values()];}
-function gstAllocate(payment){detail('Allocate existing GST payment · '+money(payment.amount),host=>{host.append(node('p',payment.date+' · '+payment.description+'. Split it into GST liability, late fee and interest. Only liability is assigned tenant/month-wise; late fee and interest are whole-payment SAMAST expenses. This does not pay the bank amount again.','muted'));const f=node('form',null,'samast-ledger-form'),rows=node('div'),allocations=[];function add(initialKind='liability'){const row=node('div',null,'samast-ledger-form'),kind=field(row,'Treatment','select');options(kind,[['liability','GST liability'],['late_fee','GST late fee · whole payment expense'],['interest','GST interest · whole payment expense']]);kind.value=initialKind;const t=field(row,'Tenant / floor','select');options(t,tenantOptions());const m=field(row,'GST month','month',payment.month),a=field(row,'Amount','number',allocations.length?'':payment.amount),item={row,kind,t,m,a};const sync=()=>{const liability=kind.value==='liability';t.parentElement.hidden=m.parentElement.hidden=!liability;t.parentElement.style.display=m.parentElement.style.display=liability?'':'none';t.disabled=m.disabled=!liability;if(!liability){t.value='';m.value='';}};kind.onchange=sync;sync();allocations.push(item);row.append(button('Remove',()=>{allocations.splice(allocations.indexOf(item),1);row.remove();}));rows.append(row);}add();f.append(rows,button('Add tenant GST portion',()=>add('liability')),button('Add GST late fee expense',()=>add('late_fee')),button('Add GST interest expense',()=>add('interest')));const file=field(f,payment.proof?'Replace payment proof (optional)':'GST payment proof','file');file.accept='image/*,.pdf';if(payment.proof)f.append(proofLink(payment.proof));formSubmit(f,async()=>save({action:'gst_allocate',sourceId:payment.id,allocations:allocations.map(x=>x.kind.value==='liability'?{kind:'liability',tenancyId:x.t.value,month:x.m.value,amount:x.a.value}:{kind:x.kind.value,amount:x.a.value}),proof:file.files[0]?await upload(file):payment.proof}));host.append(f);});}
+function gstBalance(balance){
+ return balance===0?money(0)+' · Settled':money(Math.abs(balance))+(balance>0?' due':' advance');
+}
+function gstOpening(ledger){
+ const existing=ledger.opening;
+ detail('GST opening balance · 1 Aug 2026',host=>{
+  const f=node('form',null,'samast-ledger-form'),direction=field(f,'Balance type','select');
+  options(direction,[['credit','Advance / credit'],['payable','Outstanding liability']]);
+  direction.value=existing?.direction||'credit';
+  const value=field(f,'Opening amount','number',existing?.amount),reason=field(f,'Source / opening balance remark','text',existing?.reason),file=field(f,'Supporting proof (optional)','file');
+  file.accept='image/*,.pdf';
+  if(existing?.proof)f.append(proofLink(existing.proof));
+  formSubmit(f,async()=>save({action:'gst_opening',direction:direction.value,amount:value.value,reason:reason.value,proof:file.files[0]?await upload(file):existing?.proof||''}));
+  host.append(f);
+ });
+}
+function gstMonthDetails(row){
+ detail('GST ledger · '+month(row.month),host=>{
+  const section=node('div');
+  table(section,['Opening','Rent GST','Adjustments','Late fee','Interest','Payment deducted','Closing'],[[gstBalance(row.opening),money(row.rentGst),money(row.adjustment),money(row.lateFee),money(row.interest),money(row.paid),gstBalance(row.closing)]],false);
+  host.append(section,node('h3','GST charged by tenant and floor'));
+  const charges=node('div');
+  table(charges,['Tenant','Floor','Charge date','GSTIN','GST charged','Source'],row.charges.map(c=>[c.tenant,c.floor,c.date,c.gstin,money(c.amount),c.proof?proofLink(c.proof):c.id]),false);
+  host.append(charges,node('h3','Payments applied'));
+  const payments=node('div');
+  table(payments,['Actual payment date','Tax month','Treatment','Reference / particulars','Applied amount','Proof'],row.payments.map(p=>[p.date,month(p.taxMonth)+(p.monthAssumed?' · payment month used':''),p.kind==='late_fee'?'GST late fee':p.kind==='interest'?'GST interest':'GST principal',[p.reference,p.description].filter(Boolean).join(' · '),money(p.amount),proofLink(p.proof)]),false);
+  host.append(payments);
+  if(row.adjustments.length){
+   host.append(node('h3','Adjustments and amendments'));
+   const adjustments=node('div');
+   table(adjustments,['Recorded date','Reference / remark','Adjustment','Proof'],row.adjustments.map(a=>[a.date,[a.reference,a.reason].filter(Boolean).join(' · '),money(a.amount),proofLink(a.proof)]),false);
+   host.append(adjustments);
+  }
+ });
+}
+function gstAssignMonth(payment){
+ detail('Assign GST tax month · '+money(payment.amount),host=>{
+  host.append(node('p',payment.date+' · '+payment.description,'muted'));
+  const f=node('form',null,'samast-ledger-form');
+  const taxMonth=field(f,'Tax month','month',payment.month),reason=field(f,'Challan / allocation remark','text',payment.monthReason);
+  if(payment.allocations.some(p=>(p.kind||'liability')==='liability'&&p.month))host.append(node('p','Individual portions use the months saved in Split GST payment. This month applies to any whole-payment fees and interest.','muted'));
+  formSubmit(f,async()=>{
+   await api('',{action:'tax_payment_month',revision:current.revision,sourceId:payment.id,month:taxMonth.value,reason:reason.value});
+   $('samastLedgerDialog').close();await mount(report,callbacks);callbacks.refresh?.();
+  });
+  host.append(f);
+ });
+}
+function gstLedger(host,data){
+ const ledger=data.gstLedger;
+ host.replaceChildren(node('h3','VARDHAN GST ledger'));
+ const baseline=ledger.opening;
+ const opening=baseline?gstBalance(baseline.direction==='credit'?-baseline.amount:baseline.amount):'Opening balance required';
+ host.append(node('p','Opening as of 1 Aug 2026 · '+opening+(baseline?' · '+baseline.reason:''),'muted'));
+ if(data.canApprove)host.append(button(baseline?'Edit GST opening balance':'Set GST opening balance',()=>gstOpening(ledger)));
+ if(baseline?.proof)host.append(proofLink(baseline.proof));
+ host.append(node('p','Balance through '+data.to+' · '+gstBalance(ledger.closing)),node('p','Payments are applied to the tax month shown. Open a month for tenant charges, actual payment dates and supporting proof.','muted'));
+ const summary=node('div');
+ table(summary,['Tax month','Opening balance','GST charged','Adjustments','Late fee','Interest','Payment deducted','Closing balance'],ledger.months.map(row=>{
+  const open=()=>gstMonthDetails(row);
+  return [button(month(row.month),open),gstBalance(row.opening),amount(row.rentGst,open),money(row.adjustment),money(row.lateFee),money(row.interest),amount(row.paid,open),button(gstBalance(row.closing),open)];
+ }),false);
+ host.append(summary);
+ if(ledger.review.length)host.append(node('p','Review incomplete GST splits for '+ledger.review.join(', ')+'. Correct the split to include the payment in the balance.','error'));
+ if(!data.gstPayments.length)return;
+ host.append(node('h3','Existing GST payments'));
+ const sources=node('div');
+ table(sources,['Actual payment date','Particulars','Tax month','Bank payment','Proof','Actions'],data.gstPayments.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(p=>{
+  const months=[...new Set(p.allocations.filter(a=>a.month).map(a=>a.month))];
+  const actions=node('div');
+  actions.append(button('Assign tax month',()=>gstAssignMonth(p)),button('Split GST payment',()=>gstAllocate(p)));
+  return [p.date,p.description,months.length?months.map(month).join(', '):month(p.month)+(p.monthAssigned?'':' · payment month used'),money(p.amount),proofLink(p.proof),actions];
+ }),false);
+ host.append(sources);
+}
+function gstAllocate(payment){
+ detail('Allocate existing GST payment · '+money(payment.amount),host=>{
+  host.append(node('p',payment.date+' · '+payment.description+'. Apply GST principal by tax month, with an optional tenant. Late fee and interest are whole-payment VARDHAN expenses.','muted'));
+  const f=node('form',null,'samast-ledger-form'),rows=node('div'),allocations=[];
+  function add(initial={}){
+   const row=node('div',null,'samast-ledger-form'),kind=field(row,'Treatment','select');
+   options(kind,[['month','GST liability · tax month'],['liability','GST liability · tenant and tax month'],['late_fee','GST late fee · whole payment expense'],['interest','GST interest · whole payment expense']]);
+   kind.value=initial.scope==='month'?'month':initial.kind||'liability';
+   const t=field(row,'Tenant / floor','select');
+   options(t,[['','Choose tenant / floor'],...tenantOptions()]);
+   t.value=initial.tenancyId||'';
+   const m=field(row,'GST month','month',initial.month||payment.month),a=field(row,'Amount','number',initial.amount),item={row,kind,t,m,a};
+   function sync(){
+    const tenant=kind.value==='liability',principal=tenant||kind.value==='month';
+    t.parentElement.hidden=t.disabled=!tenant;t.parentElement.style.display=tenant?'':'none';
+    m.parentElement.hidden=m.disabled=!principal;m.parentElement.style.display=principal?'':'none';
+   }
+   kind.onchange=sync;sync();allocations.push(item);
+   row.append(button('Remove',()=>{allocations.splice(allocations.indexOf(item),1);row.remove();}));rows.append(row);
+  }
+  const initial=payment.allocations.length?payment.allocations:[{scope:'month',amount:payment.amount}];
+  initial.forEach(add);
+  f.append(rows,button('Add GST principal portion',()=>add({scope:'month'})),button('Add tenant GST portion',()=>add()),button('Add GST late fee expense',()=>add({kind:'late_fee'})),button('Add GST interest expense',()=>add({kind:'interest'})));
+  const file=field(f,payment.proof?'Replace payment proof (optional)':'GST payment proof','file');
+  file.accept='image/*,.pdf';
+  if(payment.proof)f.append(proofLink(payment.proof));
+  formSubmit(f,async()=>{
+   const portions=allocations.map(({kind,t,m,a})=>{
+    if(kind.value==='month')return {kind:'liability',scope:'month',month:m.value,amount:a.value};
+    if(kind.value==='liability')return {kind:'liability',tenancyId:t.value,month:m.value,amount:a.value};
+    return {kind:kind.value,amount:a.value};
+   });
+   await save({action:'gst_allocate',sourceId:payment.id,allocations:portions,proof:file.files[0]?await upload(file):payment.proof});
+  });
+  host.append(f);
+ });
+}
 function rentTerms(t){detail('Rent and increment · '+t.tenant+' · '+t.floor,host=>{host.append(node('p','An agreed schedule changes expected rent only. Existing bank receipts stay unchanged.','muted'));const f=node('form',null,'samast-ledger-form'),base=field(f,'Base rent before scheduled increment','number',t.agreedBaseRent??t.baseRent),effective=field(f,'Effective rent month','month',report.to.slice(0,7)),date=field(f,'Next increment date','date',t.incrementDate),percent=field(f,'Increment %','number',t.incrementPercent),every=field(f,'Repeat every months','number',t.incrementEveryMonths||12),reason=field(f,'Agreement / reason','text');formSubmit(f,()=>save({action:'rent_terms',tenancyId:t.id,baseRent:base.value,effectiveMonth:effective.value,incrementDate:date.value,incrementPercent:percent.value,incrementEveryMonths:every.value,reason:reason.value}));host.append(f);});}
 function security(data){detail('Security held',host=>{const groups=new Map();data.register.forEach(t=>{const g=groups.get(t.partyId)||{name:t.tenant,rows:[],total:0};g.rows.push(t);g.total+=t.securityHeld;groups.set(t.partyId,g);});table(host,['Tenant','Security held'],[...groups.values()].map(g=>[button(g.name,()=>securityFloors(g)),amount(g.total,()=>securityFloors(g))]));});}
 function securityFloors(g){detail('Security · '+g.name,host=>table(host,['Floor','Security held','Settlement'],g.rows.map(t=>[t.floor,amount(t.securityHeld,()=>repay(t)),button('Repay / adjust',()=>repay(t))])));}
@@ -52,7 +163,7 @@ function renderRegister(data){const host=$('samast-register');table(host,['Tenan
 function addFloor(){detail('Add leased floor',host=>{const f=node('form',null,'samast-ledger-form'),tenant=field(f,'Tenant','text'),floor=field(f,'Floor / unit','text'),property=field(f,'Property','text'),base=field(f,'Monthly base rent','number'),start=field(f,'Rent starts','month',report.to.slice(0,7));formSubmit(f,async()=>{await api('',{action:'add_tenant',revision:current.revision,tenant:tenant.value,floor:floor.value,property:property.value,baseRent:base.value,startMonth:start.value,reason:'Added leased floor from Samast register'});$('samastLedgerDialog').close();await mount(report,callbacks);callbacks.refresh?.();});host.append(f);});}
 function differences(data){const host=$('samast-differences');host.replaceChildren(button('Assign receipts / part payments / advances ('+(data.unassignedReceipts||[]).length+')',receiptAssignments),node('p','Choose a tenant or amount to see one row per rent month, with rent expected, receipts and any pending / excess amount.','muted'));for(const [label,key] of [['Tenant outstanding / advance balance','outstandingBalance'],['GST received difference','gstDifference'],['TDS proof difference','tdsDifference']]){const section=node('section');section.append(node('h3',label));const rows=data.parties.filter(p=>Math.abs(p[key])>.01);const tableHost=node('div');table(section.appendChild(tableHost),['Tenant','Difference'],rows.map(p=>[button(p.tenant,()=>tenant(p)),amount(p[key],()=>key==='outstandingBalance'?runningLedger(p):tenant(p))]));host.append(section);}}
 function panel(key){selectedPanel=['register','summary','gst','tds','differences','attention'].includes(key)?key:'register';document.querySelectorAll('[data-samast-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.samastPanel===selectedPanel)));for(const id of ['register','summary','gst','tds','differences','attention'])$('samast-'+id).hidden=id!==selectedPanel;if(selectedPanel==='register'&&registerData){current=registerData;renderRegister(registerData);}else if(selectedData)current=selectedData;}
-async function mount(r,cb){report=r;callbacks=cb;const g=++generation;$('samastLedgerMessage').textContent='Loading tenant ledgers…';try{const [data,all]=await Promise.all([fetchData(false),fetchData(true)]);if(g!==generation)return;selectedData=data;registerData=all;current=data;renderRegister(all);parties($('samast-gst'),data,'GST');$('samast-gst').prepend(node('p','GST left to pay = collected less linked liability payments. Late fee '+money(data.totals.gstLateFee)+' and interest '+money(data.totals.gstInterest)+' are whole-payment SAMAST expenses and are never assigned tenant-wise.','muted'));if(data.gstExpenses?.length){const h=node('div');table(h,['Payment date','Whole-payment GST expense','Reference / particulars','Amount','Proof'],data.gstExpenses.map(p=>[p.date,p.kind==='late_fee'?'GST late fee':'GST interest',p.reference||p.description||p.id,amount(p.amount,()=>taxDetails([p],'GST expense')),proofLink(p.proof)]));$('samast-gst').append(h);}if(data.gstPayments.length){const h=node('div');table(h,['Existing payment date','Particulars','Amount',''],data.gstPayments.map(p=>[p.date,p.description,amount(p.amount,()=>gstAllocate(p)),button('Split GST payment',()=>gstAllocate(p))]));$('samast-gst').append(h);}parties($('samast-tds'),data,'TDS');$('samast-tds').prepend(node('p','Open a tenant, then a month, to attach government TDS evidence. Missing proof means unverified.','muted'));differences(data);callbacks.attentionData?.(data,report.from,report.to);panel(selectedPanel);$('samastLedgerMessage').textContent='';}catch(e){callbacks.attentionError?.(e,report.from,report.to);error(e);}}
+async function mount(r,cb){report=r;callbacks=cb;const g=++generation;$('samastLedgerMessage').textContent='Loading tenant ledgers…';try{const [data,all]=await Promise.all([fetchData(false),fetchData(true)]);if(g!==generation)return;selectedData=data;registerData=all;current=data;renderRegister(all);gstLedger($('samast-gst'),data);parties($('samast-tds'),data,'TDS');$('samast-tds').prepend(node('p','Open a tenant, then a month, to attach government TDS evidence. Missing proof means unverified.','muted'));differences(data);callbacks.attentionData?.(data,report.from,report.to);panel(selectedPanel);$('samastLedgerMessage').textContent='';}catch(e){callbacks.attentionError?.(e,report.from,report.to);error(e);}}
 function reviewIssue(issue){
  if(!selectedData)throw Error('Tenant checks are still loading.');current=selectedData;
  if(issue.kind==='receipt'){receiptAssignments(issue.sourceId);return;}

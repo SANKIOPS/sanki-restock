@@ -356,7 +356,7 @@ const overview=personal?[
  samastRow('Live Payroll salary','salary','View Payroll calculation →'),
  samastRow('Profit before income tax','profit','View profit →'),
  ['5% of net income',money(samast.totals.netIncomeFivePercent),'—',drill('View monthly calculation →',()=>openSamastSection('samastMonths'))],
- ['GST liability',taxSummary(['Accrued from leased floors '+money(samast.totals.gstAccrued),'Adjustments '+money(samast.totals.gstAdjustment),'Paid to government '+money(samast.totals.gstPaid),'Outstanding '+money(samast.totals.gstLiability)]),'—',drill('Open live GST ledger →',()=>openSamastSection('samastGstHeading'))],
+ ['GST ledger',taxSummary(['GST charged '+money(samast.totals.gstExpected),samast.gstLedger.closing===0?'Settled':money(Math.abs(samast.gstLedger.closing))+(samast.gstLedger.closing>0?' due':' advance')]),'—',drill('Open live GST ledger →',()=>openSamastSection('samastGstHeading'))],
  ['TDS reconciliation',taxSummary(['Expected from leased floors '+money(samast.totals.tdsExpected),'Receipts / certificates '+money(samast.totals.tdsRecorded),'Utilized '+money(samast.totals.tdsUtilized),'Pending evidence '+money(samast.totals.tdsPending)]),'—',drill('Open live TDS ledger →',()=>openSamastSection('samastTdsHeading'))],
  ['Self-assessed income tax',taxSummary(['Calculator setup pending','Paid '+money(samast.incomeTax.paid)]),'—',drill('View tax section →',incomeTaxDetails)],
  ...commonOverview

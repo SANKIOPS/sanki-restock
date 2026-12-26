@@ -162,7 +162,7 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
       samastProfit=require('./samast-profit').build(s,{from,to,receipts:profitRentReceipts,costs:report.transactions.filter(r=>r.expenses),salary:salary||{}});
       for(const rent of samastProfit.entries.filter(row=>['rent','rent_unassigned'].includes(row.profitKind)&&inRange(row,from,to))){income+=Number(rent.received)||0;add('income',{...rent,category:'Rental income',description:rent.description||rent.bankDescription||'Rent receipt'},rent.received);}
       for(const month of samastProfit.months.filter(item=>item.unassignedRent>0))warnings.push('Rent '+month.month+': classify '+money(month.unassignedRent)+' of unassigned receipt portions as rent, security or advance in Manage entries before finalizing profit.');
-      if(samastProfit.totals.gstLiability>0)warnings.push('GST reconciliation: '+money(samastProfit.totals.gstLiability)+' remains payable until a recorded government payment and supporting document are matched.');
+      if(samastProfit.gstLedger.closing>0)warnings.push('GST reconciliation: '+money(samastProfit.gstLedger.closing)+' remains payable in the running GST ledger.');
       if(samastProfit.totals.gstEvidencePending>0)warnings.push('GST reconciliation: payment evidence is still pending for '+money(samastProfit.totals.gstEvidencePending)+' of recorded GST government payments.');
       if(samastProfit.totals.tdsPending>0)warnings.push('TDS reconciliation: '+money(samastProfit.totals.tdsPending)+' remains pending until a proof-backed tenant receipt / 26AS certificate is recorded.');
       result=samastProfit.totals.profit;resultLabel='Profit before income tax';
