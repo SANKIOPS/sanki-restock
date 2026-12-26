@@ -31,6 +31,9 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   const logPath = path.join(path.dirname(usersPath), 'security-activity.jsonl');
   function state(s) { return s.loginSecurity ||= {enabled:false, sessions:{}, requests:{}, devices:{}, limits:{}}; }
   function enabled() { return state(loadUsers()).enabled === true; }
+  // Deployment policy changes only employee IP/device approval. Keep the
+  // security gate enabled so Owner MFA, roles and legacy-auth protections stay on.
+  function staffApprovalRequired(s) { return state(s).enabled === true && process.env.SECURITY_STAFF_LOGIN_APPROVAL_REQUIRED !== 'false'; }
   function seal(value) {
     const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
@@ -109,7 +112,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     if(!required && !p.sid) return true; // Owner migration session survives until enrolment succeeds.
     const row=st.sessions[hash(p.sid||'')],c=context(req);
     return !!row && row.username===u.username && row.expires>Date.now() && row.version===(u.sessionVersion||0) &&
-      (!st.enabled || row.ip===c.ip) && row.device===c.device && row.agent===c.agent;
+      (!st.enabled || u.username!==owner && !staffApprovalRequired(s) || row.ip===c.ip) && row.device===c.device && row.agent===c.agent;
   }
   function recoveryOnly(req) {
     const token=parseCookies(req).sanki_session;
@@ -130,7 +133,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
       return res.json({success:true,...view});
     }
     const c=context(req,res,true);
-    if(st.enabled && u.username!==owner) {
+    if(staffApprovalRequired(s) && u.username!==owner) {
       const known=Object.values(st.devices).some(d=>d.username===u.username && d.device===c.device && d.agent===c.agent && d.ip===c.ip && !d.revoked);
       if(!known) {
         const token=random(),id=crypto.randomUUID();
@@ -164,6 +167,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   }
   router.get('/api/auth/approval-status',(req,res)=>{
     res.setHeader('Cache-Control','no-store');const s=loadUsers(),st=state(s), token=parseCookies(req)[PENDING],c=context(req);
+    if(!staffApprovalRequired(s)) {res.clearCookie(PENDING,options(0));return res.status(401).json({success:false,error:'Employee login approval is no longer required. Sign in again with your username and password.'});}
     const r=token && Object.values(st.requests).find(r=>r.token===hash(token));
     if(!r || r.expires<Date.now() || r.device!==c.device || r.agent!==c.agent || r.ip!==c.ip) return res.status(401).json({success:false,error:'Approval expired. Sign in again.'});
     const u=s.users.find(x=>x.username===r.username);
@@ -172,7 +176,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     delete st.requests[r.id];res.clearCookie(PENDING,options(0));const view=issue(s,u,req,res);event(req,'LOGIN_SUCCESS',u.username);res.json({success:true,...view});
   });
   router.get('/api/security/status',ownerSession,(req,res)=>{
-    const store=loadUsers(),st=state(store);res.json({success:true,people:store.users.map(u=>u.username).sort(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),enabled:st.enabled,mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
+    const store=loadUsers(),st=state(store);res.json({success:true,people:store.users.map(u=>u.username).sort(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),enabled:st.enabled,staffLoginApprovalRequired:staffApprovalRequired(store),mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
       recoveryOnly:recoveryOnly(req),smsAvailable:false,proxyConfigured:clientIp.resolve(req).verified,clientIp:context(req).ip,ipSource:clientIp.resolve(req).source,networkCheck:clientIp.resolve(req),
       requests:Object.values(st.requests).filter(x=>x.status==='pending'&&x.expires>Date.now()).map(({token,...r})=>r),
       sessions:Object.entries(st.sessions).filter(([,s])=>s.expires>Date.now()).map(([id,s])=>({id,...s})),
@@ -226,6 +230,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   });
   router.post('/api/security/requests/:id/decision',ownerSession,(req,res)=>{
     const s=loadUsers(),st=state(s),r=st.requests[req.params.id];
+    if(!staffApprovalRequired(s))return res.status(409).json({success:false,error:'Employee login approval is disabled. The employee can sign in with their own password.'});
     if(!r || r.status!=='pending' || r.expires<Date.now()) return res.status(404).json({success:false,error:'Request expired.'});
     const employee=s.users.find(u=>u.username===r.username);
     if(!employee || employee.disabled || (employee.sessionVersion||0)!==r.version) {r.status='denied';saveUsers(s);return res.status(409).json({success:false,error:'The account changed. The employee must sign in again.'});}

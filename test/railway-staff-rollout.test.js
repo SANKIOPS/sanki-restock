@@ -78,4 +78,21 @@ test('Railway ingress cutover preserves Owner and enforces staff approval',async
   tick();assert.equal((await owner.call('/api/auth/login',{username:'gaganlambasanki',password,code:otp(key)},{'x-railway-edge':''})).status,503);
   assert.equal((await owner.call('/api/security/status')).status,200);
  });
+ await t.test('employee password-login policy removes IP/device approval without disabling Owner MFA or roles',async()=>{
+  process.env.SECURITY_STAFF_LOGIN_APPROVAL_REQUIRED='false';
+  t.after(()=>{delete process.env.SECURITY_STAFF_LOGIN_APPROVAL_REQUIRED;});
+  const fresh=client('9.9.9.9');
+  assert.equal((await fresh.call('/api/auth/login',{username:'prashant',password:'incorrect-password'})).status,401);
+  assert.equal((await fresh.call('/api/auth/login',{username:'prashant',password})).status,200);
+  fresh.ip='1.0.0.1';assert.equal((await fresh.call('/api/auth/me')).status,200,'changing employee IP must not require approval');
+  assert.equal((await fresh.call('/api/security/status')).status,403);
+  assert.equal((await fresh.call('/api/salary/test/approve',{})).status,403);
+  assert.equal((await staff.call('/api/auth/approval-status')).status,401,'old pending login must restart with password, not become approved automatically');
+  const status=(await owner.call('/api/security/status')).d;
+  assert.equal(status.enabled,true);assert.equal(status.staffLoginApprovalRequired,false);assert.equal(status.mfaEnrolled,true);assert.equal(status.recoveryCodesRemaining,9);
+  const ownerNew=client('4.2.2.2');
+  assert.equal((await ownerNew.call('/api/auth/login',{username:'gaganlambasanki',password})).d.mfaRequired,true);
+  tick();assert.equal((await ownerNew.call('/api/auth/login',{username:'gaganlambasanki',password,code:otp(key)})).status,200);
+  ownerNew.ip='4.2.2.3';assert.equal((await ownerNew.call('/api/auth/me')).status,401,'Owner session protection remains enabled');
+ });
 });

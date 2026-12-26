@@ -17,7 +17,9 @@ $('history-user').replaceChildren();const all=text('option','All accounts');all.
 for(const name of Array.from(new Set([...(s.people||[]),...(selected?[selected]:[])]))){const o=text('option',name);o.value=name;$('history-user').append(o);}$('history-user').value=selected;
 if(!historyInitialized){$('history-day').value=initialFilters.get('day')||s.today||'';historyInitialized=true;}
 
-$('state').textContent=s.recoveryOnly?'Recovery session: replace your lost authenticator before opening other app pages.':s.enabled?'Active: sole Owner, staff task permissions and new-IP/device approval.':s.mfaEnrolled?'Owner authenticator verified. Staff restrictions are not yet active.':'Setup pending: existing Owner access is still available.';
+$('state').textContent=s.recoveryOnly?'Recovery session: replace your lost authenticator before opening other app pages.':s.enabled?(s.staffLoginApprovalRequired?'Active: sole Owner, staff task permissions and new-IP/device approval.':'Active: Owner authenticator protected. Employees sign in with their own username and password; no IP/device approval required.'):s.mfaEnrolled?'Owner authenticator verified. Staff restrictions are not yet active.':'Setup pending: existing Owner access is still available.';
+$('staff-login-policy').textContent=s.staffLoginApprovalRequired?'Every new employee IP address or browser/device requires your approval.':'Employees can sign in from a new IP or browser/device using their own username and password. Login history and assigned permissions remain active.';
+$('login-requests-section').hidden=s.enabled&&!s.staffLoginApprovalRequired;
 $('ready').textContent=`Detected IP: ${s.clientIp} · Authenticator: ${s.mfaEnrolled?'verified':'not set up'} · Unused recovery codes: ${s.recoveryCodesRemaining} · Login IP check: ${s.proxyConfigured?'ready':'hosting verification pending'}`;
 $('activate').disabled=s.enabled||!s.mfaEnrolled||s.recoveryCodesRemaining<2||!s.proxyConfigured||s.recoveryOnly;
 $('roles').replaceChildren();for(const [name,roles] of Object.entries(s.roles))$('roles').append(text('p',`${name}: ${roles.join(', ')}`));
