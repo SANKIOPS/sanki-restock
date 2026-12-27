@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Reports · SANKI</title>
 <link rel="stylesheet" href="/pnl.css">
-<link rel="stylesheet" href="/compact-reports.css?v=20261227-receipts-v1">
+<link rel="stylesheet" href="/compact-reports.css?v=20261227-compact-scopes-v1">
 <style>
 #samastLedgerDialog{width:min(96vw,1400px);max-width:96vw;max-height:90vh;background:#fffdf5;color:#174c3e;border:1px solid #bbc9b8;border-radius:8px;padding:22px;overflow:auto}#samastLedgerDialog::backdrop{background:#173f3566}.detail-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.samast-ledger-table{overflow:auto;margin:12px 0}.samast-ledger-table table{width:100%;font-size:13px;table-layout:auto}.samast-ledger-table th,.samast-ledger-table td{padding:10px 8px;vertical-align:top}.samast-ledger-table th{background:#eaf0e2}.samast-ledger-table input[type=search]{width:100%;margin-bottom:12px}.samast-ledger-form{display:flex;gap:12px;flex-wrap:wrap;padding:14px 0;align-items:end}.samast-ledger-form label{display:flex;flex-direction:column;gap:5px;min-width:160px;flex:1}.samast-ledger-form input,.samast-ledger-form select{width:100%;min-width:0}.samast-ledger-form button{min-height:40px}#samast-register>button{margin:15px 0}#samastLedgerMessage:empty{display:none}
 </style></head>
@@ -21,6 +21,7 @@
 </header>
 <form id="filters" class="panel filters">
 <label>Entity<select id="entity">
+<option value="ALL" selected>All entities</option>
 <option>SANKI</option>
 <option value="SAMAST">VARDHAN</option>
 <option>PERSONAL</option>
@@ -42,11 +43,12 @@
 </form>
 <p id="status" role="status" aria-live="polite">
 </p>
-<nav class="report-tabs" role="tablist" aria-label="Report sections">
-<button type="button" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" tabindex="0" data-view="overview">Overview</button>
+<div class="report-navigation">
+<nav id="mainReportTabs" class="report-tabs" role="tablist" aria-label="Report sections">
+<button type="button" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="false" tabindex="-1" data-view="overview">Overview</button>
 <button type="button" role="tab" id="tab-sales" aria-controls="view-sales" aria-selected="false" tabindex="-1" data-view="sales">Sales</button>
 <button type="button" role="tab" id="tab-receipts" aria-controls="view-receipts" aria-selected="false" tabindex="-1" data-view="receipts" hidden>Receipts &amp; Settlements</button>
-<button type="button" role="tab" id="tab-expenses" aria-controls="view-expenses" aria-selected="false" tabindex="-1" data-view="expenses">Expenses</button>
+<button type="button" role="tab" id="tab-expenses" aria-controls="view-expenses" aria-selected="true" tabindex="0" data-view="expenses">Expenses</button>
 <button type="button" role="tab" id="tab-transfers" aria-controls="view-transfers" aria-selected="false" tabindex="-1" data-view="transfers">Transfers</button>
 <button type="button" role="tab" id="tab-samast" aria-controls="view-samast" aria-selected="false" tabindex="-1" data-view="samast" hidden>VARDHAN Profit</button>
 <button type="button" role="tab" id="tab-personal-spending" aria-controls="view-personal-spending" aria-selected="false" tabindex="-1" data-view="personal-spending" hidden>Spending &amp; Budget</button>
@@ -59,7 +61,12 @@
 <button type="button" role="tab" id="tab-liabilities" aria-controls="view-liabilities" aria-selected="false" tabindex="-1" data-view="liabilities">Liabilities</button>
 <button type="button" role="tab" id="tab-review" aria-controls="view-review" aria-selected="false" tabindex="-1" data-view="review">Review</button>
 </nav>
-<section id="view-overview" role="tabpanel" aria-labelledby="tab-overview">
+<details id="reportMore" class="report-more" hidden>
+<summary>More</summary>
+<div id="moreReportTabs" role="tablist" aria-label="More report sections"></div>
+</details>
+</div>
+<section id="view-overview" role="tabpanel" aria-labelledby="tab-overview" hidden>
 <div class="section-heading">
 <div>
 <h2>Period overview</h2>
@@ -165,7 +172,7 @@
 </div>
 </section>
 </section>
-<section id="view-expenses" role="tabpanel" aria-labelledby="tab-expenses" hidden>
+<section id="view-expenses" role="tabpanel" aria-labelledby="tab-expenses">
 <div class="section-heading">
 <h2 id="expenseHeading">Expenses by category</h2>
 </div>
@@ -179,6 +186,7 @@
 </p>
 </div>
 <p id="expenseBasis" class="muted">Expenses by payment date</p>
+<div id="expenseEntitySummary" class="panel scroll" hidden></div>
 <div id="expenses" class="panel scroll">
 </div>
 <section id="operatingCategorySection" hidden>
@@ -191,9 +199,11 @@
 <div id="expensesMatches" class="panel scroll">
 </div>
 </section>
+<div id="expensePayingAccounts">
 <h3>Paying accounts · full selected period</h3>
 <p class="muted">Existing entity tags and payment accounts; advances and refunds can cause differences from report costs.</p>
 <div id="paidFrom" class="panel scroll">
+</div>
 </div>
 </section>
 <section id="view-accounts" role="tabpanel" aria-labelledby="tab-accounts" hidden>
@@ -203,6 +213,11 @@
 <p class="muted section-note">As of the selected end date. Shared accounts include other entities’ money. Balances are not free-to-spend amounts.</p>
 <div id="accounts" class="panel scroll">
 </div>
+<h3 id="otherSummary">Other money movements</h3>
+<p class="muted section-note">Deposits, advances, assets, taxes and repayments, separately from operating costs.</p>
+<div id="otherMovements" class="panel scroll">
+</div>
+
 </section>
 <section id="view-transfers" role="tabpanel" aria-labelledby="tab-transfers" hidden>
 <div class="section-heading">
@@ -216,10 +231,6 @@
 </div>
 <p id="transferFilterStatus" class="muted" role="status" aria-live="polite"></p>
 <div id="transfers" class="panel scroll">
-</div>
-<h3 id="otherSummary">Other money movements</h3>
-<p class="muted section-note">Deposits, advances, assets, taxes and repayments, separately from operating costs.</p>
-<div id="otherMovements" class="panel scroll">
 </div>
 </section>
 <section id="view-liabilities" role="tabpanel" aria-labelledby="tab-liabilities" hidden>
@@ -266,7 +277,7 @@
 <script src="/samast-bank-movement.js?v=20261221-needs-attention-v4"></script>
 <script src="/entity-display-names.js?v=1" data-sanki-entity-names></script>
 <script src="/sales-ledger.js?v=20261227-receipts-v1"></script>
-<script src="/compact-reports.js?v=20261227-receipts-v1"></script>
+<script src="/compact-reports.js?v=20261227-compact-scopes-v1"></script>
 <script src="/sidebar.js">
 </script>
 </body>

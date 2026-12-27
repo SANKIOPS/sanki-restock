@@ -71,3 +71,50 @@ test('Reports transfer register spans allowed books and checks both account perm
  assert.deepEqual(prashant.body.transferRegister.rows.map(row=>row.id),['TR-BUSINESS','TR-PERSONAL','TR-NAMITA']);
  assert.equal(fs.readFileSync(file,'utf8'),before);
 });
+
+test('All entities sums the same paid expense rows and keeps a single accessible transfer register', async t=>{
+ const original=fs.readFileSync(file,'utf8');
+ t.after(()=>fs.writeFileSync(file,original));
+ const store=JSON.parse(original);
+ const day='2026-10-15';
+ const expense=(id,nature,amount,account,extra={})=>({
+  id,nature,amount,account,status:'paid',date:day,ledger:'Food',categoryGroup:'Food & Refreshments',
+  payments:[{id:'PAY-1',date:day,amount,account}],...extra
+ });
+ store.expenses={
+  'EX-SANKI':expense('EX-SANKI','SANKI',100,'Axis Bank 3448'),
+  'EX-VARDHAN':expense('EX-VARDHAN','SAMAST',200,'ICICI Bank 0992',{sourceReportingUnit:'SEWAK_PARK_HOTEL',reportingTreatment:'vardhan_expense_using_hotel_money'}),
+  'EX-PERSONAL':expense('EX-PERSONAL','PERSONAL',300,'ICICI Bank 0993'),
+  'EX-HOTEL':expense('EX-HOTEL','PERSONAL',400,'ICICI Bank 0992',{reportingUnit:'SEWAK_PARK_HOTEL'}),
+  'EX-OTHER-DATE':expense('EX-OTHER-DATE','SANKI',500,'Axis Bank 3448',{date:'2026-11-01',payments:[{id:'PAY-1',date:'2026-11-01',amount:500,account:'Axis Bank 3448'}]}),
+  'EX-UNPAID':expense('EX-UNPAID','SANKI',600,'Axis Bank 3448',{status:'approved',payments:[]}),
+  'EX-GST':expense('EX-GST','SAMAST',700,'IndusInd Bank 7883',{ledger:'GST Payment',gstAllocations:[{kind:'liability',amount:675,month:'2026-10'},{kind:'late_fee',amount:15},{kind:'interest',amount:10}]})
+ };
+ store.transfers=[{id:'TR-ALL',date:day,fromNature:'SANKI',toNature:'SAMAST',fromAccount:'Axis Bank 3448',toAccount:'IndusInd Bank 7883',amount:900}];
+ store.bankReconciliationDrafts={};
+ const before=JSON.stringify(store);
+ fs.writeFileSync(file,before);
+ const route='/api/expenses/compact-report',period={from:day,to:day};
+ const read=(query,user)=>invoke('GET',route,{query:{...period,...query},user});
+ const all=await read({entity:'ALL'});
+ assert.equal(all.status,200,JSON.stringify(all.body));
+ assert.deepEqual(all.body.expenseScopes,['SANKI','SAMAST','PERSONAL','SEWAK_PARK_HOTEL']);
+ const amount=rows=>rows.reduce((sum,row)=>sum+row.amount,0);
+ assert.equal(amount(all.body.expenseRows),1025);
+ assert.deepEqual(all.body.transferRegister.rows.map(row=>row.id),['TR-ALL']);
+ const scopes=[['SANKI',{},100],['SAMAST',{},225],['PERSONAL',{},300],['SEWAK_PARK_HOTEL',{unit:'SEWAK_PARK_HOTEL'},400]];
+ for(const [scope,unit,expected] of scopes){
+  const entity=scope==='SEWAK_PARK_HOTEL'?'PERSONAL':scope;
+  const result=await read({entity,...unit});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  const combinedRows=all.body.expenseRows.filter(row=>row.expenseEntity===scope);
+  assert.deepEqual(combinedRows.map(row=>row.id).sort(),result.body.expenseRows.map(row=>row.id).sort());
+  assert.equal(amount(combinedRows),expected);
+ }
+ const business=await read({entity:'ALL'},{...admin,permissions:{}});
+ assert.equal(business.status,200);
+ assert.deepEqual(business.body.expenseScopes,['SANKI','SAMAST']);
+ assert.ok(business.body.expenseRows.every(row=>['SANKI','SAMAST'].includes(row.expenseEntity)));
+ assert.equal((await read({entity:'ALL'},{role:'claimant',username:'staff',permissions:{}})).status,403);
+ assert.equal(fs.readFileSync(file,'utf8'),before);
+});

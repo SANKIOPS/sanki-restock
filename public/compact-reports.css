@@ -72,3 +72,14 @@
 .report-pending > [role="tabpanel"]{display:none}
 .receipt-views button[aria-pressed=true]{background:var(--green);color:var(--paper)}
 #receiptsStatus:empty{display:none}
+
+.report-navigation{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+.report-more{position:relative;align-self:center}
+.report-more summary{cursor:pointer;border:1px solid var(--line);border-radius:3px;padding:9px 13px;background:var(--paper);color:var(--ink);font-weight:600}
+#moreReportTabs{position:absolute;z-index:4;right:0;min-width:225px;background:var(--paper);border:1px solid var(--line);padding:5px;box-shadow:0 4px 12px #183e3326}
+#moreReportTabs button:not([hidden]){display:block;width:100%;text-align:left;border:0}
+#moreReportTabs button[aria-selected=true]{background:#e9f2ed}
+#expenseEntitySummary{margin-bottom:14px}
+#expenseEntitySummary tbody tr:last-child{font-weight:650}
+
+.report-navigation [hidden]{display:none}

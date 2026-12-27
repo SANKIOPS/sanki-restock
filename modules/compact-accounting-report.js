@@ -246,4 +246,46 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
   }
   return response;
 }
-module.exports={build,buildTransferRegister,START,SAMAST_START};
+function expenseRows(report, canRead=()=>true) {
+  const scope=report.unit||report.entity;
+  const source=report.samastProfit
+    ? report.samastProfit.entries.flatMap(row=>{
+        if(row.profitKind==='expense')return [{...row,amount:row.expense}];
+        if(row.profitKind!=='tax')return [];
+        return [['gstLateFee','GST Late Fee'],['gstInterest','GST Interest Fee']]
+          .filter(([key])=>row[key])
+          .map(([key,category])=>({...row,id:row.id+'/'+key,category,feeCategory:category,amount:row[key]}));
+      })
+    : report.personal?.spending?.entries||report.transactions.filter(row=>row.kind==='expense');
+  return source.filter(row=>inRange(row,report.from,report.to)&&canRead(row)).map(row=>({...row,
+    expenseEntity:scope,
+    category:row.feeCategory||row.appExpense?.category||row.appRecord?.category||row.category||'Uncategorized',
+    categoryGroup:row.categoryGroup||row.appExpense?.categoryGroup||row.appRecord?.categoryGroup||'Ungrouped'
+  }));
+}
+
+function buildCombinedExpenses(sources,{entities,from,to,today,viewer,canRead}){
+  // Expense payments do not use order sales, stock costs or collections.
+  // Keep the same expense, payroll, refund and reporting-unit rules as each workbook.
+  const expenseSources={...sources,orders:{},manualSales:{sales:[]},purchases:{},opening:{},shopifyCosts:{items:[]}};
+  const scopes=entities.map(entity=>({entity}));
+  if(entities.includes('PERSONAL'))scopes.push({entity:'PERSONAL',unit:hotel.UNIT});
+  const effectiveFrom=from<START?START:from,rows=new Map();
+  if(to>=effectiveFrom){
+    for(const scope of scopes){
+      const book=build(expenseSources,{...scope,from:effectiveFrom,to,today,viewer});
+      for(const row of expenseRows(book,canRead)){
+        const existing=rows.get(row.id);
+        if(!existing){rows.set(row.id,row);continue;}
+        // A legacy posting may also appear in its original book. Use the
+        // final reporting entity when the same payment ID is present twice.
+        const expense=sources.expenses.expenses?.[row.appExpense?.id||row.id.split('/')[0]];
+        if(expense?.reportingNature===scope.entity&&row.expenseEntity!==existing.expenseEntity)rows.set(row.id,row);
+      }
+    }
+  }
+  return {expenseScopes:scopes.map(scope=>scope.unit||scope.entity),expenseFrom:effectiveFrom,
+    expenseRows:[...rows.values()].sort((a,b)=>b.date.localeCompare(a.date))};
+}
+
+module.exports={build,buildTransferRegister,buildCombinedExpenses,expenseRows,START,SAMAST_START};

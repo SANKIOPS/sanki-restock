@@ -156,9 +156,13 @@ function build(store,{from,to,viewer='',spendingRows=[],monthSpendingRows=spendi
     return ['SANKI','SAMAST'].includes(owner)?owner:'';
   };
   const paymentByKey=new Map(paymentRows(store,to).map(row=>[row.key,row]));
+  const reconciliationExpenses=new Map(list(store.reconciliationExpenses).map(row=>[row.id,row]));
+  const expenseRefunds=new Map(list(store.expenseRefunds).map(row=>[row.id,row]));
   const normalizeSpending=rows=>rows.filter(row=>{
     if(row.kind!=='expense')return false;
-    const payment=paymentByKey.get(row.id),expense=row.appExpense||row.appRecord||payment&&payment.expense;
+    const refundSource=row.sourceKind==='expense_refund'?expenseRefunds.get(row.reference)?.sources?.[String(row.id).split('/').at(-1)]:null;
+    const expenseId=row.appExpense?.id||row.appRecord?.id||refundSource?.expenseId;
+    const expense=paymentByKey.get(row.id)?.expense||store.expenses?.[expenseId]||reconciliationExpenses.get(expenseId)||row.appExpense||row.appRecord;
     // Sewak Park operating costs belong to the separate hotel report. Only an
     // explicitly tagged personal-use expense belongs in Personal spending.
     return !hotel.isHotelExpense(expense);
