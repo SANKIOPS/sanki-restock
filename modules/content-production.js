@@ -189,6 +189,8 @@ function createRouter(store=createStore(),options={}){
  r.get(BASE+'/priorities',run(req=>store.priorities.view(req.user,req.query.videoGroup)));
  r.post(BASE+'/priorities',run(req=>store.priorities.save(req.body,req.user)));
  r.get(BASE+'/scripts',run(req=>store.scripts.view(req.user)));
+ r.get(BASE+'/scripts/review-queue',run(req=>store.scripts.reviewQueue(req.query,req.user)));
+ r.post(BASE+'/scripts/:id/review',run(req=>store.scripts.review(req.body,req.user,req.params.id)));
  r.post(BASE+'/scripts',run(req=>store.scripts.save(req.body,req.user)));
  r.post(BASE+'/scripts/:id/priority',run(req=>store.scripts.priority(req.body,req.user,req.params.id)));
  r.get(BASE+'/scripts/:id',run(req=>store.scripts.detail(req.user,req.params.id)));
