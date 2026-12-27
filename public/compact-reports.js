@@ -1,7 +1,7 @@
 'use strict';
 (()=>{
 const presentation=window.ExpenseReportPresentation,search=window.CompactReportSearch,loanTrailCalculator=window.PersonalLoanTrail,tableQueries=new Map(),loanTrailCache=new Map();
-const $=id=>document.getElementById(id),money=n=>n==null?'Needs review':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
+const $=id=>document.getElementById(id),reportPage=document.querySelector('main'),money=n=>n==null?'Needs review':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
 const text=(tag,value,cls)=>{const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e;};
 const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
@@ -23,6 +23,7 @@ function selectView(key){
  document.querySelectorAll('[data-view]').forEach(b=>{const on=b.dataset.view===key;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;});
  document.querySelectorAll('[role="tabpanel"]').forEach(p=>p.hidden=p.id!=='view-'+key);
  if(key==='sales')renderSales();
+ if(key==='receipts')renderReceipts();
 }
 const selectedView=()=>document.querySelector('[data-view][aria-selected="true"]').dataset.view;
 const tabs=[...document.querySelectorAll('[data-view]')];tabs.forEach((b,i)=>{b.addEventListener('click',()=>selectView(b.dataset.view));b.addEventListener('keydown',e=>{const visible=tabs.filter(tab=>!tab.hidden),index=visible.indexOf(b);let n;if(e.key==='ArrowRight')n=(index+1)%visible.length;if(e.key==='ArrowLeft')n=(index+visible.length-1)%visible.length;if(e.key==='Home')n=0;if(e.key==='End')n=visible.length-1;if(n!==undefined){e.preventDefault();selectView(visible[n].dataset.view);visible[n].focus();}});});
@@ -106,7 +107,8 @@ function renderGroupedExpenses(){
  const category=$('expenseCategoryFilter').value,rows=inGroup.filter(r=>(!category||r.category===category)&&search.matches(r,query));
  const entryOptions={showGroup:true,paymentRows:true},hasFilter=!!(group||category||search.normalize(query));
  const entity=report.unit===HOTEL?'Sewak Park Hotel':entityLabel(report.entity);
- $('expenseBasis').textContent=entity+' · Paid expenses by payment date';
+ $('expenseHeading').textContent=entity+' expenses';
+ $('expenseBasis').textContent='Paid expenses by payment date';
  $('expensesSearchCount').textContent=rows.length+' payment entries · '+money(sumAmount(rows));
  table($('expenses'),['Expense group','Payments','Amount'],groupedRows(rows,'categoryGroup').map(([label,entries])=>{
   const open=()=>{$('expenseGroupFilter').value=label;renderGroupedExpenses();$('expenseGroupFilter').focus();};
@@ -208,6 +210,33 @@ async function renderSales(){
 }
 for(const id of ['salesChannel','salesSearch'])$(id).addEventListener('input',renderSales);
 for(const id of ['expenseGroupFilter','expenseCategoryFilter'])$(id).addEventListener('change',()=>{if(report)renderGroupedExpenses();});
+
+let receiptView='daily',receiptSource=null;
+async function renderReceipts(refresh=false){
+ if(!report||$('view-receipts').hidden||reportPage.classList.contains('report-pending'))return;
+ const snapshot=report,host=$('receiptsLedger'),status=$('receiptsStatus'),button=$('refreshReceipts');
+ $('receiptsDateBasis').textContent=receiptView==='daily'?'Customer payments by order date':'Provider payouts and cash closings by batch date';
+ document.querySelectorAll('[data-receipt-view]').forEach(tab=>tab.setAttribute('aria-pressed',String(tab.dataset.receiptView===receiptView)));
+ if(!receiptSource||refresh&&!button.disabled){
+  host.replaceChildren();
+  status.textContent='Loading customer payments and settlements…';
+  receiptSource=readJSON('/api/orders-ledger/integrated');
+ }
+ const request=receiptSource;
+ button.disabled=true;
+ try{
+  const data=await request;
+  if(snapshot!==report||request!==receiptSource||$('view-receipts').hidden)return;
+  const start=data.salesLedger?.accountingStartDate;
+  status.textContent=start&&snapshot.from<start?'Sales reconciliation records start '+dayLabel(start)+'.':'';
+  window.SalesLedger.renderData(host,data,receiptView,{from:snapshot.from,to:snapshot.to,bySettlementDate:true});
+ }catch(error){
+  if(request===receiptSource)receiptSource=null;
+  if(snapshot===report&&!$('view-receipts').hidden)status.textContent=error.message;
+ }finally{button.disabled=false;}
+}
+for(const tab of document.querySelectorAll('[data-receipt-view]'))tab.addEventListener('click',()=>{receiptView=tab.dataset.receiptView;renderReceipts();});
+$('refreshReceipts').addEventListener('click',()=>renderReceipts(true));
 
 function renderTransfers(){
  const register=report.transferRegister;
@@ -342,8 +371,8 @@ async function reviewSamastIssue(issue,bank){
  }catch(error){$('detailTitle').textContent='Needs attention';$('detailRows').replaceChildren(text('p',error.message,'error'),drill('Refresh checks',load));showDialog();}
 }
 function renderSamast(){
- const data=report.samastProfit;$('tab-samast').hidden=!data;
- if(!data){window.SamastBankMovement?.cancel();window.SamastAttention?.cancel();if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');return;}
+ const data=report.samastProfit;
+ if(!data){window.SamastBankMovement?.cancel();window.SamastAttention?.cancel();return;}
  $('samastPeriod').textContent=customReportDates?report.from+' to '+report.to:report.from.slice(0,7)===report.to.slice(0,7)?monthLabel(report.from.slice(0,7))+' · up to '+dayLabel(report.to):monthLabel(report.from.slice(0,7))+' to '+monthLabel(report.to.slice(0,7));
  const figures={...data.totals,...data.monthlyCharges};const show=key=>drill(figures[key]==null?'Check unassigned receipts':money(figures[key]),()=>figures[key]==null?window.SamastTenantLedgers.openAssignments():key==='baseRent'?window.SamastTenantLedgers.openIncome():samastDetails('',key==='profit'?'monthlyProfit':key));
  table($('samastSummary'),['Particulars','Amount'],[['Rent income · monthly charges',show('baseRent')],['Expenses paid',show('expense')],['Salaries',show('salary')],['Profit before income tax',show('profit')]],{search:false});
@@ -357,15 +386,17 @@ function renderSamast(){
 
 const personalTabIds=['personal-spending','personal-money','personal-settle','personal-loans','personal-accounts'];
 const genericTabIds=['income','accounts','liabilities','review'];
-function setPersonalMode(on){
- for(const id of personalTabIds)$('tab-'+id).hidden=!on;
- for(const id of genericTabIds)$('tab-'+id).hidden=on||report?.entity==='SAMAST';
- $('tab-sales').hidden=!!report&&!report.allowedEntities.includes('SANKI');
- $('tab-overview').hidden=report?.entity==='SAMAST';
- if(on)$('tab-samast').hidden=true;
- $('tab-overview').textContent=on?'Personal Overview':'Overview';
- document.querySelector('#view-overview h2').textContent=on?'Personal Overview':'Period overview';
- const selected=document.querySelector('[role="tab"][aria-selected="true"]');if(selected?.hidden)selectView('overview');
+function setReportTabs(entity,allowed=report?.allowedEntities){
+ const personal=entity==='PERSONAL',vardhan=entity==='SAMAST',sankiAllowed=allowed?.includes('SANKI')===true;
+ for(const id of personalTabIds)$('tab-'+id).hidden=!personal;
+ for(const id of genericTabIds)$('tab-'+id).hidden=personal||vardhan;
+ $('tab-sales').hidden=!sankiAllowed;
+ $('tab-receipts').hidden=!sankiAllowed;
+ $('tab-samast').hidden=!vardhan;
+ $('tab-overview').hidden=vardhan;
+ $('tab-overview').textContent=personal?'Personal Overview':'Overview';
+ document.querySelector('#view-overview h2').textContent=personal?'Personal Overview':'Period overview';
+ if($('tab-'+selectedView()).hidden)selectView(vardhan?'samast':'overview');
 }
 async function personalPost(url,payload,button){
  if(button)button.disabled=true;
@@ -452,8 +483,8 @@ function renderPersonal(){
  table($('personalWarnings'),['No.','Accounting check'],report.warnings.map((warning,index)=>[index+1,warning]),{search:true,label:'Search accounting checks'});
  $('personalReviewHeading').textContent='Review Decisions'+(reviewCount?' ('+reviewCount+')':'');
 }
-function render(){renderSamast();const r=report,t=r.totals,isHotel=r.unit===HOTEL,samast=r.entity==='SAMAST'?r.samastProfit:null,personal=r.entity==='PERSONAL'&&!isHotel?r.personal:null;setPersonalMode(!!personal);
-$('overviewEntity').textContent=r.displayName||r.entity;document.body.classList.toggle('samast-simple',!!samast);document.querySelector('header h1').textContent=samast?'VARDHAN report':'Reports';$('note').hidden=!!samast;document.querySelector('a[href="/pnl.html"]').hidden=!!samast;if(samast&&!['sales','expenses','transfers'].includes(selectedView()))selectView('samast');
+function render(){renderSamast();const r=report,t=r.totals,isHotel=r.unit===HOTEL,samast=r.entity==='SAMAST'?r.samastProfit:null,personal=r.entity==='PERSONAL'&&!isHotel?r.personal:null;setReportTabs(isHotel?HOTEL:r.entity);
+$('overviewEntity').textContent=r.displayName||r.entity;document.body.classList.toggle('samast-simple',!!samast);$('note').hidden=!!samast;document.querySelector('a[href="/pnl.html"]').hidden=!!samast;
 const prev=r.previous?.totals,commonOverview=[['Actual bank & cash money','By account','—',drill('View accounts →',()=>selectView('accounts'))],['Transfers',r.transfers.length+' recorded','—',drill('View transfers →',()=>selectView('transfers'))],['Loans outstanding',money(r.obligations.loanTotal),'—',drill('View liabilities →',()=>selectView('liabilities'))],['Refundable security',r.obligations.securityKnown?money(r.obligations.securityTotal):'Needs review','—',drill('View deposits →',()=>selectView('liabilities'))],['Needs attention',r.warnings.length+' checks','—',drill('Review entries →',()=>selectView('review'))]],samastRow=(label,key,detailLabel)=>[label,money(samast.totals[key]),'—',drill(detailLabel,()=>samastDetails('',key))];
 const taxSummary=(pairs,cls='tax-summary')=>{const host=document.createElement('div');host.className=cls;for(const pair of pairs)host.append(text('small',pair));return host;};
  const effectivePersonalUseBySource={};if(personal){for(const sourceMap of [personal.moneyTaken.personalUseBySource||{},personal.moneyTaken.accountProvenUseBySource||{}])for(const [source,amount] of Object.entries(sourceMap))effectivePersonalUseBySource[source]=Number(effectivePersonalUseBySource[source]||0)+Number(amount||0);}const effectivePersonalUseTotal=Object.values(effectivePersonalUseBySource).reduce((sum,amount)=>sum+Number(amount||0),0),pendingAccountPositions=personal?.moneyTaken.pendingAccountPositions||[];
@@ -520,41 +551,36 @@ $('detail').showModal();};row.addEventListener('click',open);row.addEventListene
 async function load(){const current=++generation;
 $('entity').value=$('entity').value||'SANKI';updateDateBounds();
 $('status').textContent='Loading report…';
-$('cards').replaceChildren();const selectedReport=$('entity').value,isHotel=selectedReport===HOTEL,p=new URLSearchParams({entity:isHotel?'PERSONAL':selectedReport,from:$('from').value,to:$('to').value});if(isHotel)p.set('unit',HOTEL);try{const response=await fetch('/api/expenses/compact-report?'+p,{cache:'no-store'}),data=await response.json();if(current!==generation)return;if(!response.ok||!data.success)throw Error(data.error||'Could not load report.');report=data;loanTrailCache.clear();const selected=data.unit===HOTEL?HOTEL:data.entity,options=data.allowedEntities.map(n=>{const o=text('option',n);o.value=n;return o;});if(data.allowedEntities.includes('PERSONAL')){const hotelOption=text('option','Sewak Park Hotel (0992)');hotelOption.value=HOTEL;options.push(hotelOption);}$('entity').replaceChildren(...options);
+reportPage.classList.add('report-pending');
+const selectedReport=$('entity').value,isHotel=selectedReport===HOTEL;
+setReportTabs(selectedReport);
+const p=new URLSearchParams({entity:isHotel?'PERSONAL':selectedReport,from:$('from').value,to:$('to').value});if(isHotel)p.set('unit',HOTEL);try{const response=await fetch('/api/expenses/compact-report?'+p,{cache:'no-store'}),data=await response.json();if(current!==generation)return;if(!response.ok||!data.success)throw Error(data.error||'Could not load report.');report=data;loanTrailCache.clear();const selected=data.unit===HOTEL?HOTEL:data.entity,options=data.allowedEntities.map(n=>{const o=text('option',n);o.value=n;return o;});if(data.allowedEntities.includes('PERSONAL')){const hotelOption=text('option','Sewak Park Hotel (0992)');hotelOption.value=HOTEL;options.push(hotelOption);}$('entity').replaceChildren(...options);
 $('entity').value=selected;render();
+reportPage.classList.remove('report-pending');
 if(initialView&&[...tabs].some(tab=>tab.dataset.view===initialView&&!tab.hidden))selectView(initialView);
 else if(selectedView()==='sales')renderSales();
+else if(selectedView()==='receipts')renderReceipts();
 initialView=null;
 if(selectedView()!=='overview')p.set('view',selectedView());
 if(query.has('samastPanel'))p.set('samastPanel',query.get('samastPanel'));
 history.replaceState(null,'','?'+p);
-$('status').textContent=(data.displayName?data.displayName+' · ':'')+data.from+' to '+data.to+(data.entity!=='SAMAST'&&data.from==='2026-08-22'?' · August is a partial month':'');}catch(error){if(current!==generation)return;report=null;
-$('personalBudgetPeriod').textContent='';
-$('personalReviewSummary').textContent='';
-for(const id of ['personalBudgets','personalSpendingEntries','personalMoneyTaken','personalBusinessOwes','personalYouOwe','personalSettlements','personalLoans','personalAccounts','personalTransfers','personalTransferReview','personalLoanReview','personalWarnings'])$(id).replaceChildren();
-setPersonalMode(false);
-$('costReviewNotice').hidden=true;
-$('operatingCategorySection').hidden=true;
-$('tab-samast').hidden=true;
-$('samastMonths')?.replaceChildren();
-$('samastSummary').append(drill('Assign / review existing receipts →',()=>window.SamastTenantLedgers.openAssignments()));
- $('samastBasis').textContent='';if($('tab-samast').getAttribute('aria-selected')==='true')selectView('overview');
-$('unitSummary').hidden=true;
-$('unitBasis').hidden=true;for(const id of ['cards','income','expenses','accounts','transfers','obligations','paidFrom','warnings','otherMovements','incomeMatches','expensesMatches'])$(id).replaceChildren();
-$('incomeSearchCount').textContent='';
-$('expensesSearchCount').textContent='';
-$('salesStatus').textContent='';$('salesTotals').replaceChildren();$('salesDays').replaceChildren();$('operatingCategories').replaceChildren();$('transferFilterStatus').textContent='';
-$('incomeMatchSection').hidden=true;
-$('expensesMatchSection').hidden=true;
-$('basis').textContent='';
-$('comparison').textContent='';
-$('note').textContent='';
-$('status').textContent=error.message;}}
+$('status').textContent=(data.displayName?data.displayName+' · ':'')+data.from+' to '+data.to+(data.entity!=='SAMAST'&&data.from==='2026-08-22'?' · August is a partial month':'');}catch(error){
+ if(current!==generation)return;
+ report=null;
+ $('status').textContent=error.message;
+}}
 const reportBasis=text('p','');reportBasis.id='basis';reportBasis.className='muted';
 $('comparison').before(reportBasis);
 $('samastAugust')?.addEventListener('click',()=>{customReportDates=false;$('from').value='2026-08-01';$('to').value='2026-08-31';load();});
 $('refreshSamast').addEventListener('click',()=>load());
-$('entity').addEventListener('change',()=>updateDateBounds());
+$('entity').addEventListener('change',()=>{
+ updateDateBounds();
+ if($('filters').reportValidity()){load();return;}
+ generation++;
+ reportPage.classList.add('report-pending');
+ setReportTabs($('entity').value);
+ $('status').textContent='Choose a date range for the selected entity.';
+});
 $('filters').addEventListener('submit',e=>{e.preventDefault();load();});
 $('close').addEventListener('click',()=>$('detail').close());
 $('detail').addEventListener('close',()=>{detailGeneration++;});document.querySelectorAll('[data-period]').forEach(b=>b.addEventListener('click',()=>{let from=today,to=today;const period=b.dataset.period,start=reportStart();customReportDates=false;if(period==='yesterday')from=to=shift(today,-1);if(period==='month')from=today.slice(0,7)+'-01';if(period==='last'){to=shift(today.slice(0,7)+'-01',-1);from=to.slice(0,7)+'-01';}if(period==='all')from=start;

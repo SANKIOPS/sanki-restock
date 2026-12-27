@@ -12,9 +12,12 @@
   var findReview=function(id){return((state.data.salesLedger||{}).reviews||[]).find(function(row){return String(row.orderId)===String(id);});};
 
   function filtered(){
-    var ledger=state.data.salesLedger||{},reviews=(ledger.reviews||[]).filter(function(row){return inRange(row.date)&&(!state.filter||state.filter.ids.has(String(row.orderId)));}),ids=new Set(reviews.map(function(row){return String(row.orderId);}));
+    var ledger=state.data.salesLedger||{},reviews=(ledger.reviews||[]).filter(function(row){return inRange(row.date)&&(!state.filter?.ids||state.filter.ids.has(String(row.orderId)));}),ids=new Set(reviews.map(function(row){return String(row.orderId);}));
     var days=(ledger.days||state.data.dailyVerification||[]).filter(function(day){return inRange(day.date);});
-    var batches=(ledger.batches||[]).filter(function(batch){return batch.orderIds&&batch.orderIds.length&&!batch.carryForward?batch.orderIds.some(function(id){return ids.has(String(id));}):inRange(batch.date)&&(!state.filter||state.filter.allowUnlinked)&&(!state.filter||!state.filter.query||JSON.stringify(batch).toLowerCase().includes(state.filter.query));});
+    var batches=(ledger.batches||[]).filter(function(batch){
+      if(state.filter?.bySettlementDate)return inRange(batch.date);
+      return batch.orderIds&&batch.orderIds.length&&!batch.carryForward?batch.orderIds.some(function(id){return ids.has(String(id));}):inRange(batch.date)&&(!state.filter||state.filter.allowUnlinked)&&(!state.filter||!state.filter.query||JSON.stringify(batch).toLowerCase().includes(state.filter.query));
+    });
     if(state.filter&&['pending','reconciled'].includes(state.filter.status))batches=batches.filter(function(batch){return !!batch.reconciled===(state.filter.status==='reconciled');});
     var concerns=(ledger.concerns||[]).map(function(group){var entries=(group.entries||[]).filter(function(entry){return entry.orderId?ids.has(String(entry.orderId)):inRange(entry.date)&&(!state.filter||state.filter.allowUnlinked)&&(!state.filter||!state.filter.query||JSON.stringify(entry).toLowerCase().includes(state.filter.query));});return Object.assign({},group,{entries:entries,count:entries.length,amount:entries.reduce(function(sum,row){return sum+Number(row.amount||0);},0)});}).filter(function(group){return group.entries.length;});
     return{reviews:reviews,ids:ids,days:days,batches:batches,concerns:concerns};

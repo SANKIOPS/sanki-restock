@@ -68,3 +68,7 @@
 #view-expenses .search-toolbar:has(select) label:has(select),#view-sales .search-toolbar label:has(select){flex:0 1 220px}
 #view-transfers>.search-toolbar label{flex:1 1 240px}
 #salesStatus,#transferFilterStatus{margin:12px 0;font-size:13px}
+
+.report-pending > [role="tabpanel"]{display:none}
+.receipt-views button[aria-pressed=true]{background:var(--green);color:var(--paper)}
+#receiptsStatus:empty{display:none}
