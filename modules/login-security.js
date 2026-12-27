@@ -34,6 +34,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
   // Deployment policy changes only employee IP/device approval. Keep the
   // security gate enabled so Owner MFA, roles and legacy-auth protections stay on.
   function staffApprovalRequired(s) { return state(s).enabled === true && process.env.SECURITY_STAFF_LOGIN_APPROVAL_REQUIRED !== 'false'; }
+  function ownerLoginMfaRequired() { return process.env.SECURITY_OWNER_LOGIN_MFA_REQUIRED !== 'false'; }
   function seal(value) {
     const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
@@ -125,7 +126,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     const st=state(s);
     if(st.enabled&&!clientIp.resolve(req).verified)return res.status(503).json({success:false,error:'Secure network verification is unavailable. Contact the Owner; access has not been granted.'});
     if(u.disabled) return res.status(403).json({success:false,error:'This account is disabled.'});
-    if(u.username===owner && st.mfa) {
+    if(u.username===owner && st.mfa && ownerLoginMfaRequired()) {
       const method=factor(st,req.body.code,true);
       if(!method) {saveUsers(s);event(req,'LOGIN_MFA_REQUIRED',u.username);return res.status(401).json({success:false,mfaRequired:true,error:'Enter a fresh authenticator code or an unused recovery code.'});}
       const view=issue(s,u,req,res,{recoveryOnly:method==='recovery'});
@@ -176,7 +177,7 @@ module.exports = function createSecurity({router, loadUsers, saveUsers, verifyPa
     delete st.requests[r.id];res.clearCookie(PENDING,options(0));const view=issue(s,u,req,res);event(req,'LOGIN_SUCCESS',u.username);res.json({success:true,...view});
   });
   router.get('/api/security/status',ownerSession,(req,res)=>{
-    const store=loadUsers(),st=state(store);res.json({success:true,people:store.users.map(u=>u.username).sort(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),enabled:st.enabled,staffLoginApprovalRequired:staffApprovalRequired(store),mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
+    const store=loadUsers(),st=state(store);res.json({success:true,people:store.users.map(u=>u.username).sort(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),enabled:st.enabled,staffLoginApprovalRequired:staffApprovalRequired(store),ownerLoginMfaRequired:!!st.mfa&&ownerLoginMfaRequired(),mfaEnrolled:!!st.mfa,recoveryCodesRemaining:st.mfa?.recovery?.length||0,
       recoveryOnly:recoveryOnly(req),smsAvailable:false,proxyConfigured:clientIp.resolve(req).verified,clientIp:context(req).ip,ipSource:clientIp.resolve(req).source,networkCheck:clientIp.resolve(req),
       requests:Object.values(st.requests).filter(x=>x.status==='pending'&&x.expires>Date.now()).map(({token,...r})=>r),
       sessions:Object.entries(st.sessions).filter(([,s])=>s.expires>Date.now()).map(([id,s])=>({id,...s})),

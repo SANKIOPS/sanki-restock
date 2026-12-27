@@ -18,3 +18,12 @@ with their password. Session revocation continues to work in either mode.
 The Owner authorized disabling employee IP/device approval in the December 2026
 security workflow. Manage changes through the deployment account; never edit
 passwords, MFA seeds, recovery codes or session cookies to change this policy.
+
+## Owner password-only login
+
+`SECURITY_OWNER_LOGIN_MFA_REQUIRED=false` removes the authenticator prompt from
+Owner sign-in only. The Owner explicitly requested this separately from the
+employee policy. Owner passwords remain mandatory. The enrolled authenticator
+and recovery codes remain stored; sensitive security changes still call the
+existing password-plus-authenticator verification. Owner session checks and
+login history remain active. Unset the variable to require MFA on login again.

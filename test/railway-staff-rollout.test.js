@@ -95,4 +95,16 @@ test('Railway ingress cutover preserves Owner and enforces staff approval',async
   tick();assert.equal((await ownerNew.call('/api/auth/login',{username:'gaganlambasanki',password,code:otp(key)})).status,200);
   ownerNew.ip='4.2.2.3';assert.equal((await ownerNew.call('/api/auth/me')).status,401,'Owner session protection remains enabled');
  });
+ await t.test('Owner password-login setting removes only sign-in MFA and keeps security changes protected',async()=>{
+  process.env.SECURITY_OWNER_LOGIN_MFA_REQUIRED='false';
+  t.after(()=>{delete process.env.SECURITY_OWNER_LOGIN_MFA_REQUIRED;});
+  const ownerPassword=client('4.2.2.4');
+  assert.equal((await ownerPassword.call('/api/auth/login',{username:'gaganlambasanki',password:'incorrect-password'})).status,401);
+  assert.equal((await ownerPassword.call('/api/auth/login',{username:'gaganlambasanki',password})).status,200);
+  const status=(await ownerPassword.call('/api/security/status')).d;
+  assert.equal(status.ownerLoginMfaRequired,false);assert.equal(status.enabled,true);assert.equal(status.mfaEnrolled,true);assert.equal(status.recoveryCodesRemaining,9);
+  assert.equal((await ownerPassword.call('/api/security/revoke',{username:'prashant',password})).status,403,'sensitive changes still require a fresh authenticator code');
+  const history=fs.readFileSync(path.join(root,'security-activity.jsonl'),'utf8');
+  assert.match(history,/LOGIN_SUCCESS/);assert.match(history,/gaganlambasanki/);
+ });
 });

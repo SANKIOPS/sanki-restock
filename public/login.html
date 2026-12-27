@@ -51,8 +51,8 @@
       <input id="username" name="username" type="text" autocomplete="username" autofocus required />
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required />
-      <label for="mfa-code">Authenticator or recovery code (Owner)</label>
-      <input id="mfa-code" type="password" autocomplete="one-time-code" placeholder="If requested" />
+      <div id="mfa-fields" hidden><label for="mfa-code">Authenticator or recovery code (Owner)</label>
+      <input id="mfa-code" type="password" autocomplete="one-time-code" placeholder="If requested" /></div>
       <button id="submit-btn" type="submit">Sign in</button>
       <div class="msg" id="msg"></div>
       <div class="msg" id="session-diagnostic" style="display:none"></div>
@@ -137,6 +137,7 @@
           } else if (d && d.approvalPending) {
             show(d.error); pollApproval();
           } else {
+            if(d && d.mfaRequired) document.getElementById('mfa-fields').hidden=false;
             btn.disabled = false;
             show((d && d.error) || 'Sign in failed', 'err');
           }
