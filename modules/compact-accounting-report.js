@@ -20,6 +20,29 @@ const incomeTypes=new Set(['rental_income','hotel_income','sewak_park_hotel_inco
 const balanceCost=/security|deposit|loan principal|salary advance|gst payment|gst paid|capital|asset purchase|credit[ -]?card|card repayment|\bemi\b|loan repayment|owner withdrawal|owner contribution|internal transfer/i;
 const balanceReceipt=/security|deposit|loan|contribution|exchange|refund|transfer/i;
 
+const transferRow=r=>({id:r.id,date:r.date,from:r.fromAccount,to:r.toAccount,fromEntity:nature(r.fromNature||r.nature),toEntity:nature(r.toNature||r.nature),fromReportingUnit:hotel.normalizeReportingUnit(r.fromReportingUnit),toReportingUnit:hotel.normalizeReportingUnit(r.toReportingUnit),classification:r.classification||'internal_transfer',amount:money(r.amount),note:r.note||r.reason||r.particulars||''});
+
+function buildTransferRegister(store,{from,to,accounts,canRead,accountName,sharedAccount}){
+  const options = new Map();
+  function accountKey(entity, value) {
+    const account = accountName(value), shared = sharedAccount(account);
+    const key = JSON.stringify([shared ? 'SHARED' : entity, account]);
+    if (!options.has(key)) options.set(key, {key, account, entity:shared?'SHARED':entity});
+    return key;
+  }
+  for (const {nature:entity,account} of accounts) {
+    if (canRead(entity,account)) accountKey(entity,account);
+  }
+  const rows = [];
+  for (const transfer of list(store.transfers)) {
+    if (!finalizedTransfer(store,transfer) || !inRange(transfer,from,to)) continue;
+    const row = transferRow(transfer);
+    if (!canRead(row.fromEntity,row.from) || !canRead(row.toEntity,row.to)) continue;
+    rows.push({...row,from:accountName(row.from),to:accountName(row.to),fromKey:accountKey(row.fromEntity,row.from),toKey:accountKey(row.toEntity,row.to)});
+  }
+  return {accounts:[...options.values()].sort((a,b)=>a.account.localeCompare(b.account)||a.entity.localeCompare(b.entity)),rows:rows.sort((a,b)=>b.date.localeCompare(a.date))};
+}
+
 function hotelMovement(kind,r,amount,extra={}){
   return {id:r.id,reference:r.reference||r.id,date:r.date,kind,entity:'PERSONAL',reportingUnit:hotel.UNIT,account:r.account||'',category:r.category||r.ledger||kind,description:r.description||r.particulars||r.source||r.vendor||'',amount:money(amount),...extra};
 }
@@ -172,7 +195,6 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
       basis='Recorded income received minus approved paid costs. Transfers, loan principal and refundable security are excluded. This is a cash management view, not earned or tax-adjusted profit.';
     }
   }
-  const transferRow=r=>({id:r.id,date:r.date,from:r.fromAccount,to:r.toAccount,fromEntity:nature(r.fromNature||r.nature),toEntity:nature(r.toNature||r.nature),fromReportingUnit:hotel.normalizeReportingUnit(r.fromReportingUnit),toReportingUnit:hotel.normalizeReportingUnit(r.toReportingUnit),classification:r.classification||'internal_transfer',amount:money(r.amount),note:r.note||''});
   const transfers=[];
   const pendingTransfers=list(s.transfers).filter(r=>activeTransfer(r)&&reconciliationDraftId(r)&&s.bankReconciliationDrafts?.[reconciliationDraftId(r)]&&inRange(r,from,to));
   for(const r of list(s.transfers).filter(r=>finalizedTransfer(s,r)&&inRange(r,from,to))){
@@ -224,4 +246,4 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
   }
   return response;
 }
-module.exports={build,START,SAMAST_START};
+module.exports={build,buildTransferRegister,START,SAMAST_START};

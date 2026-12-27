@@ -32,3 +32,42 @@ test('compact PERSONAL mid-month view retains full month-to-date budget use',asy
  assert.equal(response.body.personal.spending.total,0,'selected-period spending stays selected-period only');
  const food=response.body.personal.spending.budgets.find(row=>row.category==='Food');assert.equal(food.actual,50000,'monthly budget use includes the earlier October expense');assert.equal(food.periodActual,0);assert.equal(response.body.personal.spending.budgetFrom,'2026-10-01');
 });
+
+test('Reports transfer register spans allowed books and checks both account permissions', async t => {
+ const original=fs.readFileSync(file,'utf8');
+ t.after(()=>fs.writeFileSync(file,original));
+ const store=JSON.parse(original);
+ store.accountLedgers={
+  private:{id:'private',nature:'SANKI',type:'cash',name:'Restricted Test Cash',active:true,teamAccess:false}
+ };
+ store.bankReconciliationDrafts={DRAFT:{id:'DRAFT'}};
+ const movement=(id,fromNature,fromAccount,toNature,toAccount,extra={})=>({
+  id,date:'2026-10-15',amount:100,fromNature,fromAccount,toNature,toAccount,classification:'internal_transfer',note:id,...extra
+ });
+ store.transfers=[
+  movement('TR-BUSINESS','SAMAST','IndusInd Bank 7883','SANKI','Axis Bank 3448',{balanceSheetOnly:true}),
+  movement('TR-PERSONAL','PERSONAL','IndusInd Bank 7883','SANKI','Axis Bank 3448'),
+  movement('TR-PRIVATE','SANKI','Axis Bank 3448','SANKI','Restricted Test Cash'),
+  movement('TR-NAMITA','SANKI','Axis Bank 3448','PERSONAL','Namita 5464'),
+  movement('TR-PENDING','SANKI','Axis Bank 3448','SAMAST','IndusInd Bank 7883',{bankReconciliationDraft:'DRAFT'}),
+  movement('TR-FUTURE','SANKI','Axis Bank 3448','SAMAST','IndusInd Bank 7883',{date:'2026-11-01'})
+ ];
+ const before=JSON.stringify(store);
+ fs.writeFileSync(file,before);
+ const query={entity:'SANKI',from:'2026-10-01',to:'2026-10-31'},route='/api/expenses/compact-report';
+ const all=await invoke('GET',route,{query});
+ assert.equal(all.status,200,JSON.stringify(all.body));
+ const register=all.body.transferRegister;
+ assert.deepEqual(register.rows.map(row=>row.id),['TR-BUSINESS','TR-PERSONAL','TR-PRIVATE','TR-NAMITA']);
+ assert.equal(register.rows[0].fromKey,register.rows[1].fromKey);
+ assert.equal(register.accounts.filter(account=>account.account==='IndusInd Bank 7883').length,1);
+ assert.equal(register.rows[0].toKey,register.rows[1].toKey);
+ const business=await invoke('GET',route,{query,user:{...admin,permissions:{}}});
+ assert.equal(business.status,200,JSON.stringify(business.body));
+ assert.deepEqual(business.body.transferRegister.rows.map(row=>row.id),['TR-BUSINESS']);
+ assert.equal(business.body.transferRegister.accounts.some(a=>['Restricted Test Cash','Namita 5464'].includes(a.account)),false);
+ const prashant=await invoke('GET',route,{query,user:{...admin,username:'prashant'}});
+ assert.equal(prashant.status,200);
+ assert.deepEqual(prashant.body.transferRegister.rows.map(row=>row.id),['TR-BUSINESS','TR-PERSONAL','TR-NAMITA']);
+ assert.equal(fs.readFileSync(file,'utf8'),before);
+});

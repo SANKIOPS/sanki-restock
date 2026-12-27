@@ -9862,12 +9862,30 @@ router.get('/api/expenses/compact-report',(req,res)=>{
         sharedAccountPositions[accountRow.name]={account:accountRow.name,from,to,proven:false,status:'needs_review',personalDeficitClosing:0,periodIncrease:0,periodRestored:0,blockers:[error.message]};
       }
     }
+    const allowedBooks=new Set(allowed.filter(n=>n!=='PERSONAL'||canManagePersonalAccounting(req))),registeredAccounts=new Map();
+    for(const record of accountLedgerRecords(s)){
+      const key=record.name.toLowerCase();
+      if(!registeredAccounts.has(key))registeredAccounts.set(key,[]);
+      registeredAccounts.get(key).push(record);
+    }
+    const readableLedger=record=>allowedBooks.has(record.nature)&&(!record.managed||record.teamAccess||isOwner(req));
+    const transferAccountVisible=(book,account)=>{
+      const name=canonicalAccountName(account);
+      if(!name||!allowedBooks.has(book)||!accountVisibleToReq(req,name))return false;
+      const records=registeredAccounts.get(name.toLowerCase())||[];
+      const exact=records.find(record=>record.nature===book);
+      return exact?readableLedger(exact):!records.length||records.some(readableLedger);
+    };
     // Existing visibility policy also applies to every report source row.
     const visible=r=>!r.ownerOnly||isOwner(req),accountAllowed=r=>!r.account||accountVisibleToReq(req,r.account);
-    sources.expenses={...s,expenses:Object.fromEntries(Object.entries(s.expenses||{}).filter(([,r])=>visible(r)&&accountAllowed(r))),receipts:(s.receipts||[]).filter(r=>visible(r)&&accountAllowed(r)),loanRepayments:(s.loanRepayments||[]).filter(accountAllowed),transfers:(s.transfers||[]).filter(r=>accountVisibleToReq(req,r.fromAccount)&&accountVisibleToReq(req,r.toAccount)&& (canManagePersonalAccounting(req)||![r.fromNature,r.toNature].includes('PERSONAL')))};
+    sources.expenses={...s,expenses:Object.fromEntries(Object.entries(s.expenses||{}).filter(([,r])=>visible(r)&&accountAllowed(r))),receipts:(s.receipts||[]).filter(r=>visible(r)&&accountAllowed(r)),loanRepayments:(s.loanRepayments||[]).filter(accountAllowed),transfers:(s.transfers||[]).filter(r=>visible(r)&&transferAccountVisible(normalizedNature(r.fromNature||r.nature),r.fromAccount)&&transferAccountVisible(normalizedNature(r.toNature||r.nature),r.toAccount))};
     const viewer=String(req.user&&req.user.username||''),compactReport=require('./compact-accounting-report'),budgetMonthStart=[to.slice(0,7)+'-01','2026-08-22'].sort().at(-1);let personalMonthSpendingRows=null;
     if(entity==='PERSONAL'&&!unit&&budgetMonthStart<from)personalMonthSpendingRows=compactReport.build(sources,{entity,from:budgetMonthStart,to,today,viewer,accountOwners}).transactions;
     const report=compactReport.build(sources,{entity,unit,from,to,today,accounts,viewer,sharedAccountPositions,personalMonthSpendingRows,accountOwners});const days=Math.round((Date.parse(to)-Date.parse(from))/86400000)+1,previousTo=new Date(Date.parse(from)-86400000).toISOString().slice(0,10),previousFrom=new Date(Date.parse(from)-days*86400000).toISOString().slice(0,10);if(previousTo>=reportStart){const prior=compactReport.build(sources,{entity,unit,from:previousFrom<reportStart?reportStart:previousFrom,to:previousTo,today,viewer,accountOwners});report.previous={from:prior.from,to:prior.to,partial:previousFrom<reportStart,totals:prior.totals,...(prior.unitEconomics?{unitEconomics:{values:prior.unitEconomics.values,stats:prior.unitEconomics.stats}}:{})};}report.allowedEntities=allowed.filter(n=>n!=='PERSONAL'||canManagePersonalAccounting(req));
+    report.transferRegister=compactReport.buildTransferRegister(sources.expenses,{
+      from,to,canRead:transferAccountVisible,accountName:canonicalAccountName,sharedAccount:account=>OWNER_PERSONAL_TRANSFER_ACCOUNTS.includes(account),
+      accounts:[...allowedBooks].flatMap(book=>transferAccountsForNature(book,s).map(account=>({nature:book,account})))
+    });
     res.set('Cache-Control','no-store').json(report);
   }catch(error){res.status(error.status||409).json({success:false,error:error.status?error.message:'Report sources could not be read safely. No records were changed.'});}
 });

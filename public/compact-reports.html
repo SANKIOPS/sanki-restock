@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Reports · SANKI</title>
 <link rel="stylesheet" href="/pnl.css">
-<link rel="stylesheet" href="/compact-reports.css?v=20261225-auto-rent-v1">
+<link rel="stylesheet" href="/compact-reports.css?v=20261226-report-workspace-v1">
 <style>
 #samastLedgerDialog{width:min(96vw,1400px);max-width:96vw;max-height:90vh;background:#fffdf5;color:#174c3e;border:1px solid #bbc9b8;border-radius:8px;padding:22px;overflow:auto}#samastLedgerDialog::backdrop{background:#173f3566}.detail-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.samast-ledger-table{overflow:auto;margin:12px 0}.samast-ledger-table table{width:100%;font-size:13px;table-layout:auto}.samast-ledger-table th,.samast-ledger-table td{padding:10px 8px;vertical-align:top}.samast-ledger-table th{background:#eaf0e2}.samast-ledger-table input[type=search]{width:100%;margin-bottom:12px}.samast-ledger-form{display:flex;gap:12px;flex-wrap:wrap;padding:14px 0;align-items:end}.samast-ledger-form label{display:flex;flex-direction:column;gap:5px;min-width:160px;flex:1}.samast-ledger-form input,.samast-ledger-form select{width:100%;min-width:0}.samast-ledger-form button{min-height:40px}#samast-register>button{margin:15px 0}#samastLedgerMessage:empty{display:none}
 </style></head>
@@ -44,6 +44,9 @@
 </p>
 <nav class="report-tabs" role="tablist" aria-label="Report sections">
 <button type="button" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" tabindex="0" data-view="overview">Overview</button>
+<button type="button" role="tab" id="tab-sales" aria-controls="view-sales" aria-selected="false" tabindex="-1" data-view="sales">Sales</button>
+<button type="button" role="tab" id="tab-expenses" aria-controls="view-expenses" aria-selected="false" tabindex="-1" data-view="expenses">Expenses</button>
+<button type="button" role="tab" id="tab-transfers" aria-controls="view-transfers" aria-selected="false" tabindex="-1" data-view="transfers">Transfers</button>
 <button type="button" role="tab" id="tab-samast" aria-controls="view-samast" aria-selected="false" tabindex="-1" data-view="samast" hidden>VARDHAN Profit</button>
 <button type="button" role="tab" id="tab-personal-spending" aria-controls="view-personal-spending" aria-selected="false" tabindex="-1" data-view="personal-spending" hidden>Spending &amp; Budget</button>
 <button type="button" role="tab" id="tab-personal-money" aria-controls="view-personal-money" aria-selected="false" tabindex="-1" data-view="personal-money" hidden>Money Taken from Entities</button>
@@ -51,9 +54,7 @@
 <button type="button" role="tab" id="tab-personal-loans" aria-controls="view-personal-loans" aria-selected="false" tabindex="-1" data-view="personal-loans" hidden>Loans and Their Use</button>
 <button type="button" role="tab" id="tab-personal-accounts" aria-controls="view-personal-accounts" aria-selected="false" tabindex="-1" data-view="personal-accounts" hidden>Personal Accounts and Transfers</button>
 <button type="button" role="tab" id="tab-income" aria-controls="view-income" aria-selected="false" tabindex="-1" data-view="income">Income</button>
-<button type="button" role="tab" id="tab-expenses" aria-controls="view-expenses" aria-selected="false" tabindex="-1" data-view="expenses">Expenses</button>
 <button type="button" role="tab" id="tab-accounts" aria-controls="view-accounts" aria-selected="false" tabindex="-1" data-view="accounts">Accounts</button>
-<button type="button" role="tab" id="tab-transfers" aria-controls="view-transfers" aria-selected="false" tabindex="-1" data-view="transfers">Transfers</button>
 <button type="button" role="tab" id="tab-liabilities" aria-controls="view-liabilities" aria-selected="false" tabindex="-1" data-view="liabilities">Liabilities</button>
 <button type="button" role="tab" id="tab-review" aria-controls="view-review" aria-selected="false" tabindex="-1" data-view="review">Review</button>
 </nav>
@@ -121,6 +122,17 @@
 <h3>Other accounting checks</h3><div id="personalWarnings" class="panel scroll"></div>
 </div></details>
 </section>
+<section id="view-sales" role="tabpanel" aria-labelledby="tab-sales" hidden>
+<div class="section-heading"><h2>SANKI sales</h2></div>
+<div class="search-toolbar">
+<label for="salesChannel">Channel<select id="salesChannel"><option value="">All channels</option><option>POS</option><option>Website</option><option>Other</option></select></label>
+<label for="salesSearch">Search sales<input id="salesSearch" type="search" placeholder="Order reference, customer or product…" autocomplete="off"></label>
+</div>
+<p class="muted" id="salesStatus" role="status" aria-live="polite"></p>
+<div id="salesTotals" class="panel scroll"></div>
+<h3>Sales by day</h3>
+<div id="salesDays" class="panel scroll"></div>
+</section>
 <section id="view-income" role="tabpanel" aria-labelledby="tab-income" hidden>
 <div class="section-heading">
 <h2>Income by category</h2>
@@ -145,17 +157,19 @@
 <h2 id="expenseHeading">Expenses by category</h2>
 </div>
 <div class="search-toolbar">
+<label for="expenseGroupFilter">Group<select id="expenseGroupFilter"><option value="">All groups</option></select></label>
+<label for="expenseCategoryFilter">Category<select id="expenseCategoryFilter"><option value="">All categories</option></select></label>
 <label for="expensesSearch">Search expenses<input id="expensesSearch" type="search" placeholder="Category, name, particulars, narration or reference…" autocomplete="off" aria-controls="expenses expensesMatches">
 </label>
 <button id="expensesClear" type="button">Clear</button>
 <p id="expensesSearchCount" class="muted" role="status" aria-live="polite">
 </p>
 </div>
-<p id="expenseBasis" class="muted" hidden>COGS is shown separately in Overview. Select Operating Expenses to expand its categories here.</p>
+<p id="expenseBasis" class="muted">Expenses by payment date</p>
 <div id="expenses" class="panel scroll">
 </div>
 <section id="operatingCategorySection" hidden>
-<h3>Operating expense categories</h3>
+<h3>Expense categories</h3>
 <div id="operatingCategories" class="panel scroll">
 </div>
 </section>
@@ -181,7 +195,13 @@
 <div class="section-heading">
 <h2 id="transferSummary">Transfers</h2>
 </div>
-<p class="muted section-note">Money moved between accounts, excluded from income and expenses. Existing purpose labels are preserved.</p>
+<div class="search-toolbar">
+<label for="transferFrom">From account<select id="transferFrom"><option value="">Any account</option></select></label>
+<label for="transferTo">To account<select id="transferTo"><option value="">Any account</option></select></label>
+<button type="button" id="swapTransferAccounts">Swap accounts</button>
+<button type="button" id="clearTransferAccounts">Clear account filters</button>
+</div>
+<p id="transferFilterStatus" class="muted" role="status" aria-live="polite"></p>
 <div id="transfers" class="panel scroll">
 </div>
 <h3 id="otherSummary">Other money movements</h3>
@@ -221,11 +241,9 @@
 </dialog>
 <script src="/expense-report-presentation.js?v=20261118-expense-groups-v1">
 </script>
-<script src="/compact-report-search.js?v=20261118-expense-groups-v1">
+<script src="/compact-report-search.js?v=20261226-report-workspace-v1">
 </script>
 <script src="/unit-economics-details.js?v=20261118-expense-groups-v1">
-</script>
-<script src="/report-expense-groups.js?v=20261118-expense-groups-v1">
 </script>
 <script src="/samast-receipt-management.js?v=20261225-auto-rent-v1"></script>
 <script src="/samast-monthly-ledger.js?v=20261225-auto-rent-v1"></script>
@@ -234,7 +252,7 @@
 <script src="/samast-attention.js?v=20261226-gst-ledger-v1"></script>
 <script src="/samast-bank-movement.js?v=20261221-needs-attention-v4"></script>
 <script src="/entity-display-names.js?v=1" data-sanki-entity-names></script>
-<script src="/compact-reports.js?v=20261226-gst-ledger-v1"></script>
+<script src="/compact-reports.js?v=20261226-report-workspace-v1"></script>
 <script src="/sidebar.js">
 </script>
 </body>
