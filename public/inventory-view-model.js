@@ -142,5 +142,5 @@
       return b.totals.available - a.totals.available || b.totals.received - a.totals.received || b.totals.variants - a.totals.variants;
     });
   }
-  return { colourLabel: colourLabel, variantColour: variantColour, colours: colours, visibleVariants: visibleVariants, includes: includes, listProduct: listProduct, sizeTables: sizeTables, stockTotals: stockTotals, compareRecordedSales: compareRecordedSales };
+  return { colourLabel: colourLabel, variantColour: variantColour, colours: colours, visibleVariants: visibleVariants, includes: includes, listProduct: listProduct, sizeLabel: sizeLabel, sizeTables: sizeTables, stockTotals: stockTotals, compareRecordedSales: compareRecordedSales };
 });

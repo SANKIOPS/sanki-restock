@@ -10,6 +10,8 @@ const inventoryState = require('./inventory-state');
 const { moveTrousersToMen, trouserAudience } = require('./inventory-trouser-audience');
 const sizeHistory = require('./inventory-size-history');
 const adjustmentHistory = require('./inventory-adjustment-history');
+const { planInputs, buildFreshPlan } = require('./fresh-buy-plan');
+const { loadPurchases } = require('./inventory-metadata');
 const dataDir = process.env.DATA_PATH ? path.dirname(process.env.DATA_PATH) : path.join(__dirname, '..');
 const adjustmentClient = new ShopifyClient({ minIntervalMs: 250 });
 const adjustmentsCache = require('./inventory-snapshot-cache').createSnapshotCache({
@@ -249,6 +251,23 @@ router.post('/api/owner/inventory-trousers/move-to-men', async (req, res) => {
     res.status(error.status || 502).json({ success: false, error: String(error.message || error) });
   } finally {
     movingTrouserAudience = false;
+  }
+});
+
+router.get('/api/owner/fresh-buy-plan', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  if (!isInventoryOwner(req)) return res.status(403).json({ success: false, error: 'Owner only.' });
+  const inputs = planInputs(req.query);
+  if (!inputs) return res.status(400).json({ success: false, error: 'Enter 1–5,000 spaces and 1–90 days.' });
+  const evidence = sizeHistory.readFreshSales();
+  if (!evidence) return res.status(503).json({ success: false, error: 'The sales history is unavailable. Try again in a moment.' });
+  try {
+    const catalogue = inventoryState.readSnapshot().snapshot || await inventoryState.snapshot();
+    const plan = buildFreshPlan(inputs, evidence, { items: catalogue.items, physical: DATA, purchases: loadPurchases() });
+    res.json({ success: true, plan });
+  } catch (error) {
+    console.error('Fresh Buy Plan could not be calculated:', error.message);
+    res.status(503).json({ success: false, error: 'Could not read the product catalogue. Try again in a moment.' });
   }
 });
 

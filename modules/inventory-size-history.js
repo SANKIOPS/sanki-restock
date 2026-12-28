@@ -27,6 +27,26 @@ function recordedReceipts(store) {
   return totals;
 }
 
+function* netSaleLines(order) {
+  if (!order || order.cancelledAt || order.test || ['voided', 'refunded'].includes(order.financialStatus)) return;
+  const paid = ['paid', 'partially_refunded'].includes(order.financialStatus);
+  if (!paid && order.deliveryComplete !== true) return;
+  const refunds = new Map();
+  for (const refund of order.refunds || []) {
+    for (const line of refund.lineItems || []) {
+      const id = String(line.lineItemId || '');
+      if (id) refunds.set(id, (refunds.get(id) || 0) + (pieces(line.qty) || 0));
+    }
+  }
+  for (const line of order.lineItems || []) {
+    const qty = Math.max(0, (pieces(line.qty) || 0) - (refunds.get(String(line.id || '')) || 0));
+    if (qty) yield { line, qty };
+  }
+}
+
+const isPos = order => String(order?.sourceName || order?.channel || '').toLowerCase() === 'pos';
+const customPosSku = (line, pos) => pos && !line.variantId && !line.sku && !line.productId ? skuKey(line.title) : '';
+
 function recordedSales(store) {
   const byVariant = new Map(), byUnlinkedSku = new Map(), customPosBySku = new Map();
   const asOf = Date.parse(store.sync?.lastSyncedAt || '');
@@ -34,26 +54,14 @@ function recordedSales(store) {
   if (!Number.isFinite(asOf)) return null;
   const oldest = Date.parse(store.sync?.oldestAt || '');
   for (const order of Object.values(store.orders || {})) {
-    if (!order || order.cancelledAt || order.test || ['voided', 'refunded'].includes(order.financialStatus)) continue;
-    const paid = ['paid', 'partially_refunded'].includes(order.financialStatus);
-    if (!paid && order.deliveryComplete !== true) continue;
-    const refunds = new Map();
-    for (const refund of order.refunds || []) {
-      for (const line of refund.lineItems || []) {
-        const id = String(line.lineItemId || '');
-        if (id) refunds.set(id, (refunds.get(id) || 0) + (pieces(line.qty) || 0));
-      }
-    }
-    const pos = String(order.sourceName || order.channel || '').toLowerCase() === 'pos';
+    const pos = isPos(order);
     const day = pos ? dayInStore(order.processedAt || order.createdAt) : '';
-    for (const line of order.lineItems || []) {
+    for (const { line, qty } of netSaleLines(order)) {
       const id = variantKey(line.variantId), sku = skuKey(line.sku);
-      const qty = Math.max(0, (pieces(line.qty) || 0) - (refunds.get(String(line.id || '')) || 0));
       const map = id ? byVariant : byUnlinkedSku, key = id || sku;
-      if (key && qty) map.set(key, (map.get(key) || 0) + qty);
-      if (pos && qty && !id && !sku && !line.productId) {
-        const title = skuKey(line.title);
-        if (!title) continue;
+      if (key) map.set(key, (map.get(key) || 0) + qty);
+      const title = customPosSku(line, pos);
+      if (title) {
         if (!customPosBySku.has(title)) customPosBySku.set(title, []);
         customPosBySku.get(title).push({ day, qty });
       }
@@ -61,6 +69,33 @@ function recordedSales(store) {
   }
   return { byVariant, byUnlinkedSku, customPosBySku, asOf: new Date(asOf).toISOString(),
     oldestOrderAt: count && Number.isFinite(oldest) ? new Date(oldest).toISOString() : null };
+}
+
+const dayMs = 86400000;
+const isoDay = time => new Date(time).toISOString().slice(0, 10);
+
+function freshSalesEvidence(store) {
+  const syncDay = Date.parse(dayInStore(store.sync?.lastSyncedAt));
+  if (!Number.isFinite(syncDay)) return null;
+  // Use completed store days. A partial trading day would depress the average.
+  const earliest = Date.parse(dayInStore(store.sync?.oldestAt));
+  const start = Math.max(syncDay - 90 * dayMs, (earliest || 0) + dayMs);
+  const since = isoDay(start), until = isoDay(syncDay - dayMs);
+  const lines = [];
+  for (const order of Object.values(store.orders || {})) {
+    const day = dayInStore(order?.processedAt || order?.createdAt);
+    if (!day || day < since || day > until) continue;
+    const pos = isPos(order);
+    for (const { line, qty } of netSaleLines(order)) {
+      const variantId = variantKey(line.variantId);
+      const sku = skuKey(line.sku) || customPosSku(line, pos);
+      if (!variantId && !sku) continue;
+      // Gifts and free samples aren't a signal to buy more of a design.
+      if (line.price != null && Number(line.price) * Number(line.qty) <= Number(line.discount || 0)) continue;
+      lines.push({ day, variantId, sku, qty });
+    }
+  }
+  return { since, until, sampleDays: Math.max(0, (syncDay - start) / dayMs), lines };
 }
 
 function fileSummary(file, summarize, fallback) {
@@ -82,6 +117,7 @@ function fileSummary(file, summarize, fallback) {
 
 const readReceipts = fileSummary(purchaseFile, recordedReceipts, new Map());
 const readSales = fileSummary(orderFile, recordedSales, null);
+const readFreshSales = fileSummary(orderFile, freshSalesEvidence, null);
 
 function uniqueSkus(items) {
   const counts = new Map();
@@ -133,4 +169,4 @@ function stockHistory(item, receipts, sales, unique, adjustments, ownedQty) {
   return history;
 }
 
-module.exports = { readReceipts, readSales, recordedReceipts, recordedSales, uniqueSkus, stockHistory };
+module.exports = { readReceipts, readSales, readFreshSales, recordedReceipts, recordedSales, freshSalesEvidence, uniqueSkus, stockHistory, variantKey };
