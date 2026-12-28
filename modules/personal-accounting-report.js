@@ -5,6 +5,7 @@
 const loans=require('./expense-loans');
 const refunds=require('./expense-refunds');
 const hotel=require('./sewak-park-reporting');
+const expenseProperties=require('./personal-expense-properties');
 const groupManagement=require('./expense-category-groups');
 
 const KNOWN_SANKI_LOANS=new Set(['REC-00200','REC-00201']);
@@ -158,15 +159,21 @@ function build(store,{from,to,viewer='',spendingRows=[],monthSpendingRows=spendi
   const paymentByKey=new Map(paymentRows(store,to).map(row=>[row.key,row]));
   const reconciliationExpenses=new Map(list(store.reconciliationExpenses).map(row=>[row.id,row]));
   const expenseRefunds=new Map(list(store.expenseRefunds).map(row=>[row.id,row]));
-  const normalizeSpending=rows=>rows.filter(row=>{
-    if(row.kind!=='expense')return false;
-    const refundSource=row.sourceKind==='expense_refund'?expenseRefunds.get(row.reference)?.sources?.[String(row.id).split('/').at(-1)]:null;
-    const expenseId=row.appExpense?.id||row.appRecord?.id||refundSource?.expenseId;
-    const expense=paymentByKey.get(row.id)?.expense||store.expenses?.[expenseId]||reconciliationExpenses.get(expenseId)||row.appExpense||row.appRecord;
-    // Sewak Park operating costs belong to the separate hotel report. Only an
-    // explicitly tagged personal-use expense belongs in Personal spending.
-    return !hotel.isHotelExpense(expense);
-  }).map(row=>{const category=row.appExpense&&row.appExpense.category||row.appRecord&&row.appRecord.category||row.category||'Unclassified',group=groupManagement.resolveGroupName(store,row.appExpense&&row.appExpense.categoryGroup||row.appRecord&&row.appRecord.categoryGroup||row.categoryGroup);return{...row,category,categoryGroup:group||'Ungrouped'};});
+  function normalizeSpending(rows){
+    const spending=[];
+    for(const row of rows){
+      if(row.kind!=='expense')continue;
+      const refundSource=row.sourceKind==='expense_refund'?expenseRefunds.get(row.reference)?.sources?.[String(row.id).split('/').at(-1)]:null;
+      const expenseId=row.appExpense?.id||row.appRecord?.id||refundSource?.expenseId;
+      const expense=paymentByKey.get(row.id)?.expense||store.expenses?.[expenseId]||reconciliationExpenses.get(expenseId)||row.appExpense||row.appRecord;
+      if(hotel.isHotelExpense(expense))continue;
+      const category=row.appExpense?.category||row.appRecord?.category||row.category||'Unclassified';
+      const group=groupManagement.resolveGroupName(store,row.appExpense?.categoryGroup||row.appRecord?.categoryGroup||row.categoryGroup);
+      const propertyName=expenseProperties.label(expense);
+      spending.push({...row,category,categoryGroup:group||'Ungrouped',...(propertyName?{propertyId:expense.propertyId,propertyName}:{})});
+    }
+    return spending;
+  }
   const spending=normalizeSpending(spendingRows),monthSpending=monthSpendingRows===spendingRows?spending:normalizeSpending(monthSpendingRows);
   const budgetMonth=to.slice(0,7),monthStart=budgetMonth+'-01',monthFrom=monthStart<REPORT_START?REPORT_START:monthStart;
   const monthActual=new Map(),periodActual=new Map(),groupByCategory=new Map();

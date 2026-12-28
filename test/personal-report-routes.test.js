@@ -118,3 +118,52 @@ test('All entities sums the same paid expense rows and keeps a single accessible
  assert.equal((await read({entity:'ALL'},{role:'claimant',username:'staff',permissions:{}})).status,403);
  assert.equal(fs.readFileSync(file,'utf8'),before);
 });
+
+test('C3 historical tags require clear evidence and only change reporting metadata', async t=>{
+ const original=fs.readFileSync(file,'utf8');
+ t.after(()=>fs.writeFileSync(file,original));
+ const store=JSON.parse(original);
+ const date='2026-10-15',account='ICICI Bank 0993';
+ const expense=(id,particulars,extra={})=>({
+  id,nature:'PERSONAL',date,particulars,amount:450,account,status:'paid',ledger:'Fittings Repairs & Maintenance',
+  payments:[{id:'PAY-001',date,amount:450,account}],...extra
+ });
+ store.expenses={
+  'EX-C3':expense('EX-C3','Kitchen fitting at C-3 house'),
+  'EX-OLDER':expense('EX-OLDER','', {ledger:'C3 Expenses',date:'2026-08-01',payments:[{id:'PAY-001',date:'2026-08-01',amount:450,account}]}),
+  'EX-AMBIGUOUS':expense('EX-AMBIGUOUS','Replacement fitting'),
+  'EX-SHARED':expense('EX-SHARED','Fittings at C3 and at the store'),
+  'EX-BUSINESS':expense('EX-BUSINESS','Fittings for C3 House',{nature:'SANKI'}),
+  'EX-HOTEL':expense('EX-HOTEL','Fittings for C3 House',{reportingUnit:'SEWAK_PARK_HOTEL'})
+ };
+ fs.writeFileSync(file,JSON.stringify(store));
+ const history='/api/expenses/personal-properties/history';
+ const report='/api/expenses/compact-report',query={entity:'PERSONAL',from:date,to:date};
+ const result=await invoke('GET',history);
+ assert.equal(result.status,200);
+ assert.equal((await invoke('GET',history,{user:{...admin,permissions:{}}})).status,403);
+ assert.deepEqual(result.body.rows.map(row=>[row.id,row.result]),[
+  ['EX-AMBIGUOUS','review'],['EX-C3','verified'],['EX-SHARED','review'],['EX-OLDER','verified']
+ ]);
+ const entry=id=>{const {version}=result.body.rows.find(row=>row.id===id);return {id,version};};
+ const before=fs.readFileSync(file,'utf8');
+ assert.equal((await invoke('POST',history,{body:{entries:[entry('EX-C3'),entry('EX-AMBIGUOUS')]}})).status,409);
+ assert.equal((await invoke('POST',history,{body:{entries:[{id:'EX-C3',version:'stale'}]}})).status,409);
+ assert.equal(fs.readFileSync(file,'utf8'),before);
+ const tagged=await invoke('POST',history,{body:{entries:[entry('EX-C3'),entry('EX-OLDER')]}});
+ assert.deepEqual(tagged.body.ids,['EX-C3','EX-OLDER']);
+ const saved=JSON.parse(fs.readFileSync(file,'utf8'));
+ assert.equal(saved.auditLog.at(-1).action,'EXPENSE_PROPERTY_ASSIGNED');
+ for(const id of tagged.body.ids){
+  const {propertyId,auditHistory,...expense}=saved.expenses[id];
+  assert.equal(propertyId,'C3_HOUSE');assert.equal(auditHistory[0].changes[0].field,'propertyId');
+  assert.deepEqual(expense,store.expenses[id]);
+ }
+ const personal=await invoke('GET',report,{query});
+ assert.equal(personal.body.canReviewPersonalProperties,true);
+ assert.deepEqual(personal.body.expenseRows.filter(row=>row.propertyId==='C3_HOUSE').map(row=>[row.appExpense.id,row.amount,row.category]),[['EX-C3',450,'Fittings Repairs & Maintenance']]);
+ const combined=await invoke('GET',report,{query:{...query,entity:'ALL'}});
+ assert.equal(combined.body.expenseRows.filter(row=>row.propertyId==='C3_HOUSE').length,1);
+ assert.equal((await invoke('POST','/api/expenses/EX-BUSINESS',{body:{propertyId:'C3_HOUSE',editReason:'Fixture'}})).status,400);
+ assert.equal((await invoke('POST','/api/expenses/EX-AMBIGUOUS',{body:{propertyId:'C3_HOUSE',editReason:'Checked invoice address'}})).status,200);
+});

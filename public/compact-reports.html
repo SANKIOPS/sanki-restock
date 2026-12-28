@@ -177,11 +177,13 @@
 <h2 id="expenseHeading">Expenses by category</h2>
 </div>
 <div class="search-toolbar">
+<label for="expensePropertyFilter" id="expensePropertyWrap" hidden>Property<select id="expensePropertyFilter"><option value="">All properties</option></select></label>
 <label for="expenseGroupFilter">Group<select id="expenseGroupFilter"><option value="">All groups</option></select></label>
 <label for="expenseCategoryFilter">Category<select id="expenseCategoryFilter"><option value="">All categories</option></select></label>
 <label for="expensesSearch">Search expenses<input id="expensesSearch" type="search" placeholder="Category, name, particulars, narration or reference…" autocomplete="off" aria-controls="expenses expensesMatches">
 </label>
 <button id="expensesClear" type="button">Clear</button>
+<button id="reviewExpenseProperties" type="button" hidden>Review historical C3 expenses</button>
 <p id="expensesSearchCount" class="muted" role="status" aria-live="polite">
 </p>
 </div>
@@ -265,7 +267,7 @@
 </dialog>
 <script src="/expense-report-presentation.js?v=20261118-expense-groups-v1">
 </script>
-<script src="/compact-report-search.js?v=20261226-report-workspace-v1">
+<script src="/compact-report-search.js?v=20261228-c3-property-v1">
 </script>
 <script src="/unit-economics-details.js?v=20261118-expense-groups-v1">
 </script>
@@ -277,7 +279,7 @@
 <script src="/samast-bank-movement.js?v=20261221-needs-attention-v4"></script>
 <script src="/entity-display-names.js?v=1" data-sanki-entity-names></script>
 <script src="/sales-ledger.js?v=20261227-receipts-v1"></script>
-<script src="/compact-reports.js?v=20261227-compact-scopes-v2"></script>
+<script src="/compact-reports.js?v=20261228-c3-property-v1"></script>
 <script src="/sidebar.js">
 </script>
 </body>

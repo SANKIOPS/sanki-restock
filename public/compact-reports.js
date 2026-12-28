@@ -14,7 +14,7 @@ $('to').value=query.get('to')||today;for(const id of ['from','to'])$(id).max=tod
 const reportStart=()=>['SAMAST',ALL].includes($('entity').value)?'2026-08-01':'2026-08-22';
 function updateDateBounds(clamp=true){const start=reportStart();for(const id of ['from','to'])$(id).min=start;if(clamp&&$('from').value<start)$('from').value=start;$('allPeriod').textContent=start==='2026-08-01'?'Since 1 August':'Since 22 August';}
 updateDateBounds();
-let initialView=query.get('view'),report=null,generation=0,expandedSamastMonth='',expandedPersonalGroup='',expandedPersonalCategory='',expandedPersonalMoneySource='',expandedPersonalLoan='',expandedPersonalLoanKind='';
+let initialProperty=query.get('property'),initialView=query.get('view'),report=null,generation=0,expandedSamastMonth='',expandedPersonalGroup='',expandedPersonalCategory='',expandedPersonalMoneySource='',expandedPersonalLoan='',expandedPersonalLoanKind='';
 const dayLabel=value=>new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z'));
 const monthLabel=value=>new Intl.DateTimeFormat('en-GB',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(value+'-01T00:00:00Z'));
 const monthEnd=value=>shift(shift(value.slice(0,7)+'-01',32).slice(0,7)+'-01',-1);
@@ -111,16 +111,26 @@ function groupedRows(rows,key){
 function renderGroupedExpenses(){
  const all=report.expenseRows||[],query=$('expensesSearch').value,combined=report.entity===ALL;
  const labels=(rows,key)=>groupedRows(rows,key).map(([label])=>[label,label]);
- fillFilter('expenseGroupFilter','All groups',labels(all,'categoryGroup'));
+ const properties=report.personalExpenseProperties||[];
+ $('expensePropertyWrap').hidden=!properties.length;
+ $('reviewExpenseProperties').hidden=!report.canReviewPersonalProperties;
+ fillFilter('expensePropertyFilter','All properties',properties.map(property=>[property.id,property.name]));
+ if(initialProperty&&properties.length){
+  $('expensePropertyFilter').value=properties.some(property=>property.id===initialProperty)?initialProperty:'';
+  initialProperty=null;
+ }
+ const property=$('expensePropertyFilter').value;
+ const inProperty=property?all.filter(row=>row.propertyId===property):all;
+ fillFilter('expenseGroupFilter','All groups',labels(inProperty,'categoryGroup'));
  const group=$('expenseGroupFilter').value;
- const inGroup=group?all.filter(r=>r.categoryGroup===group):all;
+ const inGroup=group?inProperty.filter(r=>r.categoryGroup===group):inProperty;
  fillFilter('expenseCategoryFilter','All categories',labels(inGroup,'category'));
  const category=$('expenseCategoryFilter').value,rows=inGroup.filter(r=>(!category||r.category===category)&&search.matches(r,query));
- const entryOptions={showGroup:true,paymentRows:true,showEntity:combined},hasFilter=!!(group||category||search.normalize(query));
+ const entryOptions={showGroup:true,paymentRows:true,showEntity:combined},hasFilter=!!(property||group||category||search.normalize(query));
  const entity=entityLabel(report.unit||report.entity);
  $('expenseHeading').textContent=combined?'Expenses across all entities':entity+' expenses';
  $('expenseBasis').textContent=combined&&report.expenseFrom>report.from?'Paid expense records from '+dayLabel(report.expenseFrom):'Paid expenses by payment date';
- $('expensePayingAccounts').hidden=combined;
+ $('expensePayingAccounts').hidden=combined||!!property;
  const count=rows.length+' payment '+(rows.length===1?'entry':'entries');
  $('expensesSearchCount').textContent=count+(combined?'':' · '+money(sumAmount(rows)));
  const summary=$('expenseEntitySummary');
@@ -150,6 +160,70 @@ function renderGroupedExpenses(){
 for(const [id,kind] of [['income','income'],['expenses','expense']]){$(id+'Search').addEventListener('input',()=>{if(report)breakdown(id,kind);});
 $(id+'Clear').addEventListener('click',()=>{$(id+'Search').value='';if(report)breakdown(id,kind);
 $(id+'Search').focus();});}
+
+$('reviewExpenseProperties').addEventListener('click',reviewExpenseProperties);
+async function reviewExpenseProperties(saved=0){
+ const token=++detailGeneration,master=$('detailRows');
+ $('detailTitle').textContent='Review historical C3 expenses';
+ master.replaceChildren(text('p','Finding saved Personal expenses…'));
+ showDialog();
+ try{
+  const {rows}=await readJSON('/api/expenses/personal-properties/history');
+  if(token!==detailGeneration||!$('detail').open)return;
+  const verified=rows.filter(row=>row.result==='verified'),unverified=rows.filter(row=>row.result==='review'),tagged=rows.filter(row=>row.result==='tagged');
+  let selected=new Map();
+  const status=text('p',saved?saved+' expenses tagged C3 House.':'','muted');
+  status.setAttribute('role','status');
+  const draw=()=>{
+   $('detailTitle').textContent='Review historical C3 expenses';
+   const actions=document.createElement('div');
+   actions.className='search-toolbar';
+   const save=text('button','Tag selected as C3 House','button primary');
+   save.type='button';save.disabled=!selected.size;
+   save.addEventListener('click',async()=>{
+    save.disabled=true;
+    try{
+     const data=await readJSON('/api/expenses/personal-properties/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:[...selected.values()]})});
+     if(!$('detail').open)return;
+     await reviewExpenseProperties(data.ids.length);
+     load();
+    }catch(error){status.textContent=error.message;save.disabled=false;}
+   });
+   const all=text('button','Select verified expenses','button');
+   all.type='button';all.hidden=!verified.length||verified.length>100;
+   all.addEventListener('click',()=>{selected=new Map(verified.map(row=>[row.id,{id:row.id,version:row.version}]));draw();});
+   actions.append(all,save);
+   master.replaceChildren(text('p','Review saved records across all available dates. Open an expense to see its bill and payment evidence.','muted'),status);
+   const render=(label,items,assign=false)=>{
+    const block=document.createElement('section');
+    block.className='expense-section';
+    const host=document.createElement('div');host.className='scroll';
+    block.append(text('h3',label+' ('+items.length+')'),host);
+    const cells=items.map(row=>{
+     const ref=row.id.startsWith('EX-')?drill(row.id,()=>openExpense(row.id,[])):row.id;
+     const data=[row.date,ref,row.vendor,row.particulars||row.category,money(row.amount),row.reason+(row.evidence&&row.evidence!==row.particulars?' · '+row.evidence:'')];
+     if(!assign)return data;
+     const check=document.createElement('input');
+     check.type='checkbox';check.checked=selected.has(row.id);check.setAttribute('aria-label','Select '+row.id);
+     check.addEventListener('change',()=>{
+      if(check.checked&&selected.size>=100){check.checked=false;status.textContent='Select up to 100 expenses per save.';return;}
+      if(check.checked)selected.set(row.id,{id:row.id,version:row.version});else selected.delete(row.id);
+      save.disabled=!selected.size;
+     });
+     return [check,...data];
+    });
+    table(host,[...(assign?['Select']:[]),'Date','Expense','Vendor','Particulars','Expense amount','Evidence'],cells,{search:!assign,label:'Search '+label.toLowerCase()});
+    master.append(block);
+   };
+   render('Verified C3 evidence',verified,true);
+   if(verified.length)master.append(actions);
+   render('Needs confirmation',unverified);
+   if(tagged.length)render('Tagged C3 House',tagged);
+  };
+  restoreDetailList=draw;
+  draw();
+ }catch(error){if(token===detailGeneration)master.replaceChildren(text('p',error.message,'error'));}
+}
 
 const economicsRows=[['sales','Sales'],['discountsReturns','Discounts & Returns'],['gst','GST'],['netSales','Net Sales'],['cogs','COGS'],['grossProfit','Gross Profit'],['orderCosts','Order Costs'],['marketing','Marketing'],['operatingExpenses','Operating Expenses'],['otherIncome','Other Income'],['ebitda','EBITDA'],['interestIncome','Interest Earned'],['otherDeductions','Interest, Tax & Depreciation'],['netProfit','Net Profit']];
 function economicsDetails(key,label,economics=report.unitEconomics,source=economics.entries){
@@ -207,7 +281,17 @@ function renderSales(){
  if(report?.unitEconomics&&!$('view-sales').hidden&&!reportPage.classList.contains('report-pending'))drawSales(report.unitEconomics);
 }
 for(const id of ['salesChannel','salesSearch'])$(id).addEventListener('input',renderSales);
-for(const id of ['expenseGroupFilter','expenseCategoryFilter'])$(id).addEventListener('change',()=>{if(report)renderGroupedExpenses();});
+for(const id of ['expensePropertyFilter','expenseGroupFilter','expenseCategoryFilter'])$(id).addEventListener('change',()=>{
+ if(!report)return;
+ if(id==='expensePropertyFilter'){
+  $('expenseGroupFilter').value='';
+  $('expenseCategoryFilter').value='';
+  const url=new URL(location.href);
+  if($(id).value)url.searchParams.set('property',$(id).value);else url.searchParams.delete('property');
+  history.replaceState(null,'',url);
+ }
+ renderGroupedExpenses();
+});
 
 let receiptView='daily',receiptSource=null;
 async function renderReceipts(refresh=false){
@@ -585,6 +669,7 @@ else if(selectedView()==='receipts')renderReceipts();
 initialView=null;
 if(selectedView()!=='overview')p.set('view',selectedView());
 if(query.has('samastPanel'))p.set('samastPanel',query.get('samastPanel'));
+if($('expensePropertyFilter').value)p.set('property',$('expensePropertyFilter').value);
 history.replaceState(null,'','?'+p);
 $('status').textContent=entityLabel(selected)+' · '+data.from+' to '+data.to;}catch(error){
  if(current!==generation)return;

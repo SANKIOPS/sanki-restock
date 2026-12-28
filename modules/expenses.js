@@ -20,6 +20,7 @@ const transferReimbursements = require('./transfer-reimbursement-links');
 const velocityCodAccounting = require('./velocity-cod-accounting');
 const saleStoreCreditCorrections = require('./sale-store-credit-corrections');
 const hotelReporting = require('./sewak-park-reporting');
+const expenseProperties = require('./personal-expense-properties');
 // ═══════════════════════════════════════════════════════════════
 // Expenses — the money-OUT side of in-app accounting, built around SANKI's
 // real "runner" process and made leakage-proof by PROOF at every gate.
@@ -3277,6 +3278,7 @@ router.get('/api/expenses/config', (req, res) => {
     isPrashant: isPrashant(req),
     canManageRentals: isOwner(req)||isPrashant(req),
     canManagePersonalAccounting: personalView,
+    personalExpenseProperties:personalView?expenseProperties.choices:[],
     canVerifyCounterCash: !claimantPolicy.claimantOnly(req)&&(isOwner(req)||isPrashant(req)),
     canLogCreditCardExpense: canLogCreditCardExpense(req),
     adminOwnerContributionSource: rolesOfReq(req).includes('admin') ? ADMIN_OWNER_CONTRIBUTION_SOURCE : null,
@@ -3313,6 +3315,9 @@ router.post('/api/expenses', (req, res) => {
 
   const nature = normalizedNature(b.nature);
   if (!submissionNatures(req).includes(nature)) return res.status(403).json({ success: false, error: 'You do not have access to this accounting entity.' });
+  const property=expenseProperties.request(b,nature,b.reportingTreatment==='operating_expense');
+  if(property.error)return res.status(400).json({success:false,error:property.error});
+  if(property.value&&!canManagePersonalAccounting(req))return res.status(403).json({success:false,error:'Personal accounting access is required to assign a property.'});
   const hotelMetadata=hotelExpenseMetadataRequest(b,nature);
   if(hotelMetadata.error)return res.status(400).json({success:false,error:hotelMetadata.error});
   if(hotelMetadata.present&&!canManagePersonalAccounting(req))return res.status(403).json({success:false,error:'PERSONAL accounting access is required to classify Sewak Park Hotel activity.'});
@@ -3394,6 +3399,7 @@ router.post('/api/expenses', (req, res) => {
     paidAt: null, paidBy: null
   };
   applyHotelExpenseMetadata(s.expenses[id],hotelMetadata);
+  expenseProperties.apply(s.expenses[id],property);
   if (modelContract) modelCalendar.attachExpense(s, modelContract, s.expenses[id]);
   audit(s,req,'CREATED','expense',id,{nature,after:s.expenses[id]});
   saveStore(s);
@@ -3402,7 +3408,7 @@ router.post('/api/expenses', (req, res) => {
 });
 
 // ── Edit ─────────────────────────────────────────────────────────
-const EXPENSE_METADATA_FIELDS = new Set(['vendor','particulars','ledger','type','reportingUnit','sourceReportingUnit','reportingTreatment','editReason']);
+const EXPENSE_METADATA_FIELDS = new Set(['vendor','particulars','ledger','type','reportingUnit','sourceReportingUnit','reportingTreatment','propertyId','editReason']);
 const EXPENSE_CORRECTION_CONTROL_FIELDS = new Set(['reopenReconciliation','reconciliationReopenReason']);
 function canEditExpenseMetadata(req,e) {
   if(e.rentalFeeId)return false;
@@ -3556,7 +3562,7 @@ function commitExpenseFinancialCorrection(snapshot,s,id,allowedKeys=[]){
   for(const key of new Set([...Object.keys(before.expenses||{}),...Object.keys(s.expenses||{})]))if(key!==id&&JSON.stringify(before.expenses[key])!==JSON.stringify(s.expenses[key]))throw new Error('This correction cannot change another expense. Use its source workflow.');
   bankAuthorityTransaction.commit(DATA_DIR,[{fileName:'expenses.json',before:snapshot.raw,after:JSON.stringify(s)}]);
 }
-function editExpenseMetadata(s,req,e,b,editReason) {
+function editExpenseMetadata(s,req,e,b,editReason,property) {
   if(e.rentalFeeId&&(['vendor','particulars','ledger','type'].some(key=>b[key]!=null&&String(b[key]).trim()!==String(e[key]||''))))return{status:409,error:'This expense belongs to a tenant fee review. Undo that pending review and record the correct fee details; the tenant link cannot be changed independently.'};
   const before=JSON.parse(JSON.stringify(e)),next=Object.assign({},e);
   const hotelMetadata=hotelExpenseMetadataRequest(b,e.nature);
@@ -3583,13 +3589,14 @@ function editExpenseMetadata(s,req,e,b,editReason) {
     next.ledger=ledger;
   }
   applyHotelExpenseMetadata(next,hotelMetadata);
+  expenseProperties.apply(next,property);
   if(next.vendor!==e.vendor&&canApprove(req))next.vendor=registerVendorForNature(s,e.nature,next.vendor,{});
-  const changes=['vendor','particulars','ledger','type','reportingUnit','sourceReportingUnit','reportingTreatment'].filter(key=>next[key]!==e[key]).map(key=>({field:key,before:e[key]==null?'':e[key],after:next[key]==null?'':next[key]}));
+  const changes=['vendor','particulars','ledger','type','reportingUnit','sourceReportingUnit','reportingTreatment','propertyId'].filter(key=>next[key]!==e[key]).map(key=>({field:key,before:e[key]==null?'':e[key],after:next[key]==null?'':next[key]}));
   if(!changes.length)return{changed:false};
   // Descriptive corrections must never rebuild personal payments, reset
   // reimbursement status, or touch reconciled statement snapshots.
   for(const key of ['vendor','particulars','ledger','type'])e[key]=next[key];
-  for(const key of ['reportingUnit','sourceReportingUnit','reportingTreatment']){if(next[key])e[key]=next[key];else delete e[key];}
+  for(const key of ['reportingUnit','sourceReportingUnit','reportingTreatment','propertyId']){if(next[key])e[key]=next[key];else delete e[key];}
   e.auditHistory=Array.isArray(e.auditHistory)?e.auditHistory:[];
   e.auditHistory.push({id:'EDIT-'+String(e.auditHistory.length+1).padStart(3,'0'),reason:editReason||'Pending expense correction',changes,editedBy:req.user&&req.user.username||'system',editedAt:new Date().toISOString()});
   if(e.telegramNeedsReview)e.telegramNeedsReview=false;
@@ -3620,6 +3627,10 @@ router.post('/api/expenses/:id', (req, res, next) => {
   }
   const b = req.body || {};
   if(Object.prototype.hasOwnProperty.call(b,'particulars')&&!String(b.particulars||'').trim())return res.status(400).json({success:false,error:'Particulars are required and cannot be cleared.'});
+  const hotelOperating=Object.hasOwn(b,'reportingTreatment')?b.reportingTreatment==='operating_expense':hotelReporting.isHotelExpense(e);
+  const property=expenseProperties.request(b,b.nature||e.nature,hotelOperating);
+  if(property.error)return res.status(400).json({success:false,error:property.error});
+  if(property.present&&!canManagePersonalAccounting(req))return res.status(403).json({success:false,error:'Personal accounting access is required to change a property.'});
   const requestedHotelMetadata=hotelExpenseMetadataRequest(b,b.nature||e.nature);
   if(requestedHotelMetadata.error)return res.status(400).json({success:false,error:requestedHotelMetadata.error});
   if(requestedHotelMetadata.present&&!canManagePersonalAccounting(req))return res.status(403).json({success:false,error:'PERSONAL accounting access is required to classify Sewak Park Hotel activity.'});
@@ -3641,7 +3652,7 @@ router.post('/api/expenses/:id', (req, res, next) => {
   const editReason = String(b.editReason || '').trim();
   if (finalized && !editReason) return res.status(400).json({ success:false, error:'Reason for editing an approved or paid expense is required.' });
   if(!reconciledExpensePayloadChanged(e,b)){
-    const result=editExpenseMetadata(s,req,e,b,editReason);
+    const result=editExpenseMetadata(s,req,e,b,editReason,property);
     if(result.error)return res.status(result.status).json({success:false,error:result.error});
     if(result.changed)saveStore(s);
     return res.json({success:true,expense:decoratedEditableExpense(s,req,e)});
@@ -3725,6 +3736,7 @@ router.post('/api/expenses/:id', (req, res, next) => {
     e.vendor = vendor;
   }
   applyHotelExpenseMetadata(e,requestedHotelMetadata);
+  expenseProperties.apply(e,property);
   const wasPaidAlready = !!e.paidAlready;
   if (b.paidAlready != null && canApprove(req)) {
     const nextPaidAlready = b.paidAlready === true || b.paidAlready === 'true';
@@ -8341,6 +8353,8 @@ router.post('/api/expenses/bank-statements/personal-historical-bulk',(req,res)=>
     if(!NATURES.includes(vendorSourceNature))return res.status(400).json({success:false,error:'Choose PERSONAL, SAMAST or SANKI as the vendor list.'});
     if(hotelAccount&&!selectedHotelTreatment)return res.status(400).json({success:false,error:'Choose the purpose of these ICICI Bank 0992 payments.'});
     if(!hotelFields)return res.status(400).json({success:false,error:'Choose a valid hotel-money expense purpose.'});
+    const property=expenseProperties.request(b,expenseNature,selectedHotelTreatment==='operating_expense');
+    if(property.error)return res.status(400).json({success:false,error:property.error});
     if(selectedHotelTreatment&&!hotelAccount)return res.status(400).json({success:false,error:'Hotel-money expense treatment is available only for ICICI Bank 0992.'});
     if(hotelFundedVardhan){
       if(!canAccessBankDraft(req,s,draft)||!approvalNatures(req).includes(expenseNature))return res.status(403).json({success:false,error:'Access to ICICI Bank 0992 and VARDHAN accounting is required.'});
@@ -8356,7 +8370,7 @@ router.post('/api/expenses/bank-statements/personal-historical-bulk',(req,res)=>
     if(!pickableLedgers(s,expenseNature).some(item=>item.name===category))return res.status(400).json({success:false,error:'Choose a valid '+expenseNature+' expense category.'});
     if(rows.some(row=>!(num(row.bank.debit)>0)||num(row.bank.credit)>0))return res.status(400).json({success:false,error:'Select debit rows only when recording historical expenses.'});
     const selectedVendor=requestedVendor?registerVendorForNature(s,vendorSourceNature,requestedVendor,{notes:'Added from historical PERSONAL reconciliation'}):'',expenses=[];draft.resolutions=draft.resolutions||{};draft.transactionOwnership=draft.transactionOwnership||{};s.expenses=s.expenses||{};
-    rows.forEach(row=>{const bank=row.bank,amount=num(bank.debit),description=String(bank.description||'Historical personal expense').trim(),vendor=selectedVendor||description.slice(0,120)||'Historical personal expense';s.seq=(s.seq||0)+1;const id='EX-'+String(s.seq).padStart(5,'0'),paymentId='PAY-001',remark=hotelFundedVardhan?'Historical VARDHAN expense paid with Sewak Park Hotel funds':'Historical PERSONAL expense classified from verified bank statement';const expense={id,date:bank.date,particulars:description,amount,isInstallment:false,requestedAmount:amount,nature:expenseNature,type:'variable',ledger:category,vendor,claimant:user,account:draft.account,channel:'Shared',bill:'none',fundedBy:'company',paymentType:'UPI',qrPhoto:'',billPhoto:'',purchasePaymentProof:'',exceptionEvidence:'Uploaded bank statement',exceptionReason:'Historical row; category-only recovery workflow',billNote:'Historical expense created from verified bank statement; original bill not required',paidAlready:false,personalPaidAmount:0,reimbursementStatus:'not_applicable',reimbursementAmount:0,reimbursementPayments:[],paymentProof:'',status:'paid',paidAmount:amount,payments:[{id:paymentId,amount,date:bank.date,account:draft.account,paymentType:'UPI',proof:'',note:'Verified against uploaded bank statement · '+(bank.reference||draft.id),paidBy:user,paidAt:now,personalFunds:false,bankReconciliationDraft:draft.id,bankReconciliationRow:row.id}],createdAt:now,createdBy:user,approvedAt:now,approvedBy:user,paidAt:now,paidBy:user,reconciliationSource:{draftId:draft.id,rowId:row.id,bankReference:String(bank.reference||''),bankDescription:description,remark,historicalBulk:true,vendorSourceNature},...hotelFields};s.expenses[id]=expense;draft.transactionOwnership[row.id]={nature:'PERSONAL',reason:remark,by:user,at:now,source:'historical_personal_workflow'};draft.resolutions[row.id]={action:'create_expense',reason:remark,remark,category,vendor,vendorSourceNature,appId:id+'/'+paymentId,expenseId:id,postingNature:expenseNature,by:user,at:now,historicalBulk:true,...hotelFields};expenses.push(expense);audit(s,req,'HISTORICAL_PERSONAL_EXPENSE_BULK_CREATED','expense',id,{nature:expenseNature,account:draft.account,paymentId,after:expense,note:remark,draftId:draft.id,bankRowId:row.id});});
+    rows.forEach(row=>{const bank=row.bank,amount=num(bank.debit),description=String(bank.description||'Historical personal expense').trim(),vendor=selectedVendor||description.slice(0,120)||'Historical personal expense';s.seq=(s.seq||0)+1;const id='EX-'+String(s.seq).padStart(5,'0'),paymentId='PAY-001',remark=hotelFundedVardhan?'Historical VARDHAN expense paid with Sewak Park Hotel funds':'Historical PERSONAL expense classified from verified bank statement';const expense={id,date:bank.date,particulars:description,amount,isInstallment:false,requestedAmount:amount,nature:expenseNature,type:'variable',ledger:category,vendor,claimant:user,account:draft.account,channel:'Shared',bill:'none',fundedBy:'company',paymentType:'UPI',qrPhoto:'',billPhoto:'',purchasePaymentProof:'',exceptionEvidence:'Uploaded bank statement',exceptionReason:'Historical row; category-only recovery workflow',billNote:'Historical expense created from verified bank statement; original bill not required',paidAlready:false,personalPaidAmount:0,reimbursementStatus:'not_applicable',reimbursementAmount:0,reimbursementPayments:[],paymentProof:'',status:'paid',paidAmount:amount,payments:[{id:paymentId,amount,date:bank.date,account:draft.account,paymentType:'UPI',proof:'',note:'Verified against uploaded bank statement · '+(bank.reference||draft.id),paidBy:user,paidAt:now,personalFunds:false,bankReconciliationDraft:draft.id,bankReconciliationRow:row.id}],createdAt:now,createdBy:user,approvedAt:now,approvedBy:user,paidAt:now,paidBy:user,reconciliationSource:{draftId:draft.id,rowId:row.id,bankReference:String(bank.reference||''),bankDescription:description,remark,historicalBulk:true,vendorSourceNature},...hotelFields};expenseProperties.apply(expense,property);s.expenses[id]=expense;draft.transactionOwnership[row.id]={nature:'PERSONAL',reason:remark,by:user,at:now,source:'historical_personal_workflow'};draft.resolutions[row.id]={action:'create_expense',reason:remark,remark,category,vendor,vendorSourceNature,appId:id+'/'+paymentId,expenseId:id,postingNature:expenseNature,by:user,at:now,historicalBulk:true,...hotelFields};expenses.push(expense);audit(s,req,'HISTORICAL_PERSONAL_EXPENSE_BULK_CREATED','expense',id,{nature:expenseNature,account:draft.account,paymentId,after:expense,note:remark,draftId:draft.id,bankRowId:row.id});});
     if(selectedVendor&&!hotelFundedVardhan){s.personalReconciliationRules=Array.isArray(s.personalReconciliationRules)?s.personalReconciliationRules:[];const tokens=Array.from(new Set(rows.flatMap(row=>reconciliationIdentityTokens((row.bank.description||'')+' '+(row.bank.reference||'')))));tokens.forEach(token=>{let rule=s.personalReconciliationRules.find(x=>x.active!==false&&x.token===token&&String(x.vendor||'').toLowerCase()===selectedVendor.toLowerCase()&&x.category===category&&String(x.vendorSourceNature||'PERSONAL').toUpperCase()===vendorSourceNature);if(rule){rule.confirmations=num(rule.confirmations)+rows.length;rule.lastConfirmedAt=now;rule.lastConfirmedBy=user;}else{s.personalReconciliationRules.push({id:'PHR-'+crypto.randomBytes(6).toString('hex'),token,tokens:[token],vendor:selectedVendor,category,vendorSourceNature,confirmations:rows.length,active:true,createdAt:now,createdBy:user,lastConfirmedAt:now,lastConfirmedBy:user});}});}
     saveStore(s);return res.json(Object.assign({success:true,created:expenses.length,expenses},draftReconciliation(s,draft)));
   }
@@ -8831,6 +8845,9 @@ router.post('/api/expenses/bank-statements/create-expense',(req,res)=>{
   const selectedHotelTreatment=String(b.hotelTreatment||'').trim(),hotelFields=selectedHotelTreatment?hotelTreatmentFields(selectedHotelTreatment):{};
   if(postingNature==='PERSONAL'&&hotelReporting.isHotelAccount(draft.account)&&!selectedHotelTreatment)return res.status(400).json({success:false,error:'Choose whether this ICICI Bank 0992 payment was a Sewak Park Hotel operating expense or personal use of hotel money.'});
   if(selectedHotelTreatment&&!hotelFields)return res.status(400).json({success:false,error:'Choose Sewak Park Hotel operating expense or Personal expense using hotel funds.'});
+  const property=expenseProperties.request(b,postingNature,selectedHotelTreatment==='operating_expense');
+  if(property.error)return res.status(400).json({success:false,error:property.error});
+  if(property.value&&!canManagePersonalAccounting(req))return res.status(403).json({success:false,error:'Personal accounting access is required to assign a property.'});
   if(selectedHotelTreatment&&(postingNature!=='PERSONAL'||!hotelReporting.isHotelAccount(draft.account)))return res.status(400).json({success:false,error:'Hotel-money expense treatment is available only for PERSONAL account ICICI Bank 0992.'});
   // This is the same scoped permission as paying a SANKI vendor bill from
   // shared 7883. It does not make 7883 a SANKI-owned account or authorize
@@ -8874,6 +8891,7 @@ router.post('/api/expenses/bank-statements/create-expense',(req,res)=>{
     audit(s,req,'BANK_RECONCILIATION_TRANSACTION_RETAGGED','bank_reconciliation',draft.id,{nature:postingNature,account:draft.account,before:previous,after:tag,sourceCorrections:[],note:remark,bankRowId:b.rowId,bankMovementPreserved:true});
   }
   const paymentType=PAYMENT_TYPES.includes(b.paymentType)?b.paymentType:'UPI';s.expenses[id]={id,date:bank.date,particulars,amount,isInstallment:false,requestedAmount:amount,nature:postingNature,type:defaultType(ledger),ledger,vendor,claimant:user,account:draft.account,channel:'Shared',bill:['printed','handwritten'].includes(b.bill)?b.bill:'printed',fundedBy:'company',paymentType,qrPhoto:'',billPhoto,purchasePaymentProof:'',exceptionEvidence:'',exceptionReason:'',billNote:'Created directly from bank reconciliation',paidAlready:false,personalPaidAmount:0,reimbursementStatus:'not_applicable',reimbursementAmount:0,reimbursementPayments:[],paymentProof:'',status:'paid',paidAmount:amount,payments:[{id:paymentId,amount,date:bank.date,account:draft.account,paymentType,proof:'',note:'Verified against bank statement · '+(bank.reference||bank.description||draft.id),paidBy:user,paidAt:now,personalFunds:false,bankReconciliationDraft:draft.id,bankReconciliationRow:b.rowId}],createdAt:now,createdBy:user,approvedAt:now,approvedBy:user,paidAt:now,paidBy:user,reconciliationSource:{draftId:draft.id,rowId:b.rowId,bankReference:String(bank.reference||''),bankDescription:String(bank.description||''),remark,vendorSourceNature},...hotelFields,...samastFields};
+  expenseProperties.apply(s.expenses[id],property);
   draft.resolutions=draft.resolutions||{};draft.resolutions[b.rowId]={action:'create_expense',particulars,reason:remark,remark,category:ledger,vendor,vendorSourceNature,appId:id+'/'+paymentId,expenseId:id,postingNature,by:user,at:now,...hotelFields};
   audit(s,req,'CREATED_FROM_BANK_RECONCILIATION','expense',id,{nature:postingNature,account:draft.account,paymentId,before:null,after:s.expenses[id],note:remark,draftId:draft.id,bankRowId:b.rowId,bankReference:bank.reference||''});saveStore(s);
   res.json(Object.assign({expense:s.expenses[id]},draftReconciliation(s,draft)));
@@ -9953,9 +9971,10 @@ router.get('/api/expenses/compact-report',(req,res)=>{
       from,to,canRead:transferAccountVisible,accountName:canonicalAccountName,sharedAccount:account=>OWNER_PERSONAL_TRANSFER_ACCOUNTS.includes(account),
       accounts:allowed.flatMap(book=>transferAccountsForNature(book,s).map(account=>({nature:book,account})))
     });
+    const properties=allowed.includes('PERSONAL')?expenseProperties.choices:[];
     if(combined){
       const expenses=compactReport.buildCombinedExpenses(sources,{entities:allowed,from,to,today,viewer,canRead:readExpenseRow});
-      return res.set('Cache-Control','no-store').json({success:true,entity,from,to,allowedEntities:allowed,...expenses,transferRegister:transferRegister()});
+      return res.set('Cache-Control','no-store').json({success:true,entity,from,to,allowedEntities:allowed,personalExpenseProperties:properties,...expenses,transferRegister:transferRegister()});
     }
     const availableAccounts=ownTransferAccountsForReq(req).concat(accountLedgerRecords(s).filter(record=>record.managed&&record.active&&approvalNatures(req).includes(record.nature)&&accountLedgerVisibleToReq(req,s,record.name,record.nature)).map(record=>({nature:record.nature,account:record.name,label:record.nature+' · '+record.name}))),ownershipAccounts=availableAccounts.concat(NATURES.flatMap(n=>transferAccountsForNature(n,s).map(account=>({nature:n,account})))),accountNatureSets={};for(const row of ownershipAccounts){accountNatureSets[row.account]=accountNatureSets[row.account]||new Set();accountNatureSets[row.account].add(normalizedNature(row.nature));}
     const accountOwners=Object.fromEntries(Object.entries(accountNatureSets).map(([account,natures])=>[
@@ -9977,9 +9996,54 @@ router.get('/api/expenses/compact-report',(req,res)=>{
     if(entity==='PERSONAL'&&!unit&&budgetMonthStart<from)personalMonthSpendingRows=compactReport.build(sources,{entity,from:budgetMonthStart,to,today,viewer,accountOwners}).transactions;
     const report=compactReport.build(sources,{entity,unit,from,to,today,accounts,viewer,sharedAccountPositions,personalMonthSpendingRows,accountOwners});const days=Math.round((Date.parse(to)-Date.parse(from))/86400000)+1,previousTo=new Date(Date.parse(from)-86400000).toISOString().slice(0,10),previousFrom=new Date(Date.parse(from)-days*86400000).toISOString().slice(0,10);if(previousTo>=reportStart){const prior=compactReport.build(sources,{entity,unit,from:previousFrom<reportStart?reportStart:previousFrom,to:previousTo,today,viewer,accountOwners});report.previous={from:prior.from,to:prior.to,partial:previousFrom<reportStart,totals:prior.totals,...(prior.unitEconomics?{unitEconomics:{values:prior.unitEconomics.values,stats:prior.unitEconomics.stats}}:{})};}report.allowedEntities=allowed;
     report.expenseRows=compactReport.expenseRows(report,readExpenseRow);
+    if(entity==='PERSONAL'&&!unit){
+      report.personalExpenseProperties=properties;
+      report.canReviewPersonalProperties=canReviewPersonalProperties(req);
+    }
     report.transferRegister=transferRegister();
     res.set('Cache-Control','no-store').json(report);
   }catch(error){res.status(error.status||409).json({success:false,error:error.status?error.message:'Report sources could not be read safely. No records were changed.'});}
+});
+
+function canReviewPersonalProperties(req) {
+  return isAdmin(req)&&canManagePersonalAccounting(req);
+}
+function propertyCandidates(req,s) {
+  return expenseProperties.historicalCandidates(s,e=>canViewExpense(req,e)&&[e.account,...(e.payments||[]).map(p=>p.account)].every(account=>!account||accountVisibleToReq(req,account)));
+}
+router.get('/api/expenses/personal-properties/history',(req,res)=>{
+  if(!canReviewPersonalProperties(req))return res.status(403).json({success:false,error:'Personal expense editing access is required.'});
+  try{
+    const {store}=readLedgerEditSnapshot();
+    return res.set('Cache-Control','no-store').json({success:true,rows:propertyCandidates(req,store).map(candidate=>candidate.row)});
+  }catch(error){
+    return res.status(409).json({success:false,error:error.message});
+  }
+});
+router.post('/api/expenses/personal-properties/history',(req,res)=>{
+  if(!canReviewPersonalProperties(req))return res.status(403).json({success:false,error:'Personal expense editing access is required.'});
+  const entries=req.body?.entries;
+  if(!Array.isArray(entries)||!entries.length||entries.length>100||entries.some(row=>typeof row?.id!=='string'||typeof row.version!=='string')||new Set(entries.map(row=>row.id)).size!==entries.length)
+    return res.status(400).json({success:false,error:'Select up to 100 verified expenses.'});
+  try{
+    const {raw,store}=readLedgerEditSnapshot(),candidates=new Map(propertyCandidates(req,store).map(candidate=>[candidate.row.id,candidate]));
+    const selected=entries.map(entry=>candidates.get(entry.id));
+    if(selected.some((candidate,index)=>!candidate||candidate.row.version!==entries[index].version||candidate.row.result!=='verified'))
+      return res.status(409).json({success:false,error:'A selection changed or needs individual review. Refresh and check the saved evidence.'});
+    const by=req.user.username,at=new Date().toISOString();
+    for(const {record,row} of selected){
+      const reason='C3 House from existing expense evidence. '+row.reason;
+      expenseProperties.apply(record,{present:true,value:expenseProperties.C3});
+      const changes=[{field:'propertyId',before:'',after:record.propertyId}];
+      record.auditHistory=Array.isArray(record.auditHistory)?record.auditHistory:[];
+      record.auditHistory.push({id:'EDIT-'+String(record.auditHistory.length+1).padStart(3,'0'),changes,reason,editedBy:by,editedAt:at});
+      audit(store,req,'EXPENSE_PROPERTY_ASSIGNED','expense',record.id,{nature:'PERSONAL',before:{propertyId:''},after:{propertyId:record.propertyId},note:reason});
+    }
+    bankAuthorityTransaction.commit(DATA_DIR,[{fileName:'expenses.json',before:raw,after:JSON.stringify(store)}]);
+    return res.json({success:true,ids:entries.map(row=>row.id)});
+  }catch(error){
+    return res.status(409).json({success:false,error:error.message});
+  }
 });
 
 router.get('/api/expenses/:id/payment-evidence',(req,res)=>{
