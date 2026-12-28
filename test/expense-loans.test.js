@@ -328,3 +328,63 @@ test('admin loan reconciliation still requires Owner approval before period fina
   assert.equal(invoke('POST','/api/expenses/bank-statements/create-incoming',{body:{draftId:'BRD-LOAN-ADMIN',rowId:'bank-0',sourceKind:'external',receiptType:loans.TYPE,source:'Example Company',note:'Loan classified by admin',loanTerms:{lenderKind:'company'}}}).status,200);
   const requested=await throughRouter('POST','/api/expenses/bank-statements/finalize',{draftId:'BRD-LOAN-ADMIN'},'admin');assert.equal(requested.status,202,JSON.stringify(requested));assert.equal(requested.body.approvalPending,true);assert.equal(Object.keys(store().bankStatements).length,0);
 });
+
+test('SANKI loan deposits in shared 7883 create one bank movement and one SANKI loan', async ()=>{
+  const shared='IndusInd Bank 7883',date='2098-10-10',draftId='BRD-SHARED-LOAN';
+  reset({openingBalancesByNature:{SAMAST:{[shared]:0},PERSONAL:{[shared]:0}},physicalBankOpeningBalances:{[shared]:0}});
+  const config=invoke('GET','/api/expenses/config').body;
+  assert.equal(config.sharedSankiLoanReceiptAccount,shared);
+  assert.ok(!config.accountsByNature.SANKI.includes(shared),'ordinary SANKI receiving accounts stay scoped');
+  assert.equal(invoke('GET','/api/expenses/config',{username:'other-admin'}).body.sharedSankiLoanReceiptAccount,'');
+  assert.equal(borrow({account:shared},'admin','other-admin').status,403);
+  assert.equal(borrow({account:shared,receiptType:'other_income'},'owner').status,400);
+  const result=borrow({account:shared});
+  assert.equal(result.status,200,JSON.stringify(result));
+  const loan=result.body.receipt;
+  assert.equal(loan.nature,'SANKI');
+  assert.equal(loan.loanTerms.borrowerNature,'SANKI');
+  assert.equal(loan.account,shared);
+  assert.equal(borrow({account:shared}).body.duplicate,true);
+  assert.equal(borrow({account:shared,nature:'SAMAST',requestId:'other-entity-loan-test'}).status,409);
+  assert.equal(store().receipts.length,1);
+  assert.equal(position('2098-12-31','SANKI').liabilities.loans,500000);
+  assert.equal(position('2098-12-31','SAMAST').liabilities.loans,0);
+  assert.equal(position('2098-12-31','PERSONAL').liabilities.loans,0);
+  const all=invoke('GET','/api/expenses/balance-sheet',{role:'owner',query:{asOf:'2098-12-31'}}).body;
+  assert.equal(all.assets.accounts.filter(row=>row.name===shared).length,1);
+  const bank=invoke('GET','/api/expenses/account-ledger',{role:'owner',query:{nature:'SAMAST',account:shared,from:date,to:date}}).body;
+  assert.deepEqual(bank.entries.filter(row=>row.id===loan.id).map(row=>[row.credit,row.entity]),[[500000,'SANKI']]);
+  const s=store();
+  s.bankReconciliationDrafts[draftId]={id:draftId,account:shared,nature:'SAMAST',createdBy:'prashant',createdAt:new Date().toISOString(),matchingPolicy:'balanced_date_amount_v5',
+    transactions:[{date,description:'RTGS Example Company',reference:loan.bankReference,debit:0,credit:500000,balance:500000}],
+    summary:{from:date,to:date,openingBalance:0,closingBalance:500000,totalCredits:500000,totalDebits:0,validated:true},resolutions:{}};
+  fs.writeFileSync(file,JSON.stringify(s));
+  const compared=invoke('POST','/api/expenses/bank-statements/reconcile',{body:{draftId,account:shared}});
+  assert.equal(compared.status,200,JSON.stringify(compared));
+  assert.equal(compared.body.rows[0].status,'matched');
+  assert.equal(compared.body.rows[0].app.id,loan.id);
+  assert.equal(compared.body.rows[0].entityTag.nature,'SANKI');
+  assert.equal(compared.body.balanceDifference,0);
+  const finalized=await throughRouter('POST','/api/expenses/bank-statements/finalize',{draftId});
+  assert.equal(finalized.status,200,JSON.stringify(finalized.body));
+  assert.equal(store().receipts.length,1);
+  assert.equal(store().bankStatements[shared].imports.at(-1).reconciliationRows[0].linkedRecordIds[0],loan.id);
+  assert.equal(borrow({account:shared,reference:'NEW-LOAN-CLOSED-DATE',requestId:'new-loan-closed-date'}).status,409);
+});
+
+test('shared 7883 is listed on the SANKI form only for authorized loan receipts',()=>{
+  const page=fs.readFileSync(path.join(__dirname,'../public/expenses.html'),'utf8');
+  const start=page.indexOf('function syncReceiptAccounts()'),end=page.indexOf('    function syncReceiptType()',start);
+  const context={cfg:{sharedSankiLoanReceiptAccount:'IndusInd Bank 7883'}},nodes={rc_nature:{value:'SANKI'},rc_account:{value:'Counter Cash'},rc_type:{value:'loan_received'}};
+  context.el=id=>nodes[id];
+  context.accountsForNature=nature=>nature==='SANKI'?['Axis Bank 3448','Counter Cash']:['IndusInd Bank 7883'];
+  context.opts=(accounts,selected)=>({accounts,selected});
+  vm.createContext(context);vm.runInContext(page.slice(start,end),context);
+  context.syncReceiptAccounts();
+  assert.deepEqual(Array.from(nodes.rc_account.innerHTML.accounts),['Axis Bank 3448','Counter Cash','IndusInd Bank 7883']);
+  assert.equal(nodes.rc_account.innerHTML.selected,'Counter Cash');
+  nodes.rc_type.value='other_income';context.syncReceiptAccounts();
+  assert.deepEqual(Array.from(nodes.rc_account.innerHTML.accounts),['Axis Bank 3448','Counter Cash']);
+  nodes.rc_type.value='loan_received';context.cfg.sharedSankiLoanReceiptAccount='';context.syncReceiptAccounts();
+  assert.deepEqual(Array.from(nodes.rc_account.innerHTML.accounts),['Axis Bank 3448','Counter Cash']);
+});

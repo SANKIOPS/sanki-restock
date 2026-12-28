@@ -2499,6 +2499,14 @@ function allowedCompanyAccount(s, nature, account) {
   const allowed=companyAccountsForNature(nature,s),exact=allowed.find(name=>name.toLowerCase()===candidate.toLowerCase()),digits=candidate.replace(/\D/g,''),matches=allowed.filter(name=>digits&&name.replace(/\D/g,'').endsWith(digits));
   return exact||(matches.length===1?matches[0]:undefined);
 }
+function canReceiveSankiLoanInSharedBank(req,s) {
+  return approvalNatures(req).includes('SANKI')&&hasNamedBankAccess(req,SHARED_BANK_RECONCILIATION_ACCOUNT)
+    &&accountLedgerVisibleToReq(req,s,SHARED_BANK_RECONCILIATION_ACCOUNT,'SAMAST');
+}
+function sharedBankOpeningDate(s,account) {
+  const dates=['SAMAST','PERSONAL'].map(n=>(s.openingBalanceDatesByNature?.[n]||{})[account]).filter(Boolean).sort();
+  return dates[0]||'2026-08-22';
+}
 function allowedTransferAccount(nature, account, s) {
   const candidate=canonicalAccountName(account),allowed=transferAccountsForNature(nature,s),exact=allowed.find(name=>name.toLowerCase()===candidate.toLowerCase()),digits=candidate.replace(/\D/g,''),matches=allowed.filter(name=>digits&&name.replace(/\D/g,'').endsWith(digits));
   return exact||(matches.length===1?matches[0]:undefined);
@@ -3244,6 +3252,7 @@ router.get('/api/expenses/config', (req, res) => {
     reconciliationNatureByAccount: (canManagePersonalAccounting(req)||isPrashant(req))&&accountVisibleToReq(req,SHARED_BANK_RECONCILIATION_ACCOUNT)?{[SHARED_BANK_RECONCILIATION_ACCOUNT]:'SAMAST'}:{},
     accounts: Array.from(new Set(allowed.flatMap(n=>companyAccountsForNature(n,s)).filter(name=>accountLedgerVisibleToReq(req,s,name)))),
     accountsByNature: Object.fromEntries(NATURES.map(n => [n, allowed.includes(n) && (n!=='PERSONAL'||personalView) ? companyAccountsForNature(n,s).filter(name=>accountLedgerVisibleToReq(req,s,name,n)) : []])),
+    sharedSankiLoanReceiptAccount: canReceiveSankiLoanInSharedBank(req,s)?SHARED_BANK_RECONCILIATION_ACCOUNT:'',
     accountTypesByName: Object.fromEntries(accountLedgerRecords(s).map(record=>[record.name,record.type])),
     bankAccountsByNature: Object.fromEntries(NATURES.map(n => [n, approvalNatures(req).includes(n) && (n !== 'PERSONAL' || personalView) ? ledgerAccountsForNature(s,n).filter(name=>accountLedgerVisibleToReq(req,s,name,n)&&accountLedgerAvailableForNewActivity(s,name,n)&&isBankLedgerName(name,s,n)) : []])),
     reconciliationAccountsByNature: Object.fromEntries(NATURES.map(n => [n, (approvalNatures(req).includes(n)||n==='SAMAST'&&(canManagePersonalAccounting(req)||isPrashant(req))) && (n !== 'PERSONAL' || personalView) ? reconciliationAccountsForNature(s,n).filter(name=>accountLedgerVisibleToReq(req,s,name,n)&&accountLedgerAvailableForNewActivity(s,name,n)&&accountBelongsInLedgerBook(n,name,s)).filter(name=>{const card=creditCardByAccount(name);return !card||canManageRestrictedCard(req,card);}) : []])),
@@ -5714,7 +5723,10 @@ router.post('/api/expenses/receipts', (req,res) => {
   if(!isOwner(req)&&!(nature==='PERSONAL'&&canManagePersonalAccounting(req))&&!prashantServices&&!(b.receiptType===expenseLoans.TYPE&&canApprove(req))) return res.status(403).json({success:false,error:'You cannot record money received for this accounting entity.'});
   const s=loadStore();
   if(!approvalNatures(req).includes(nature)) return res.status(403).json({success:false,error:'You cannot record money for this entity.'});
-  const account=allowedCompanyAccount(s,nature,b.account),amount=num(b.amount),proofs=proofList(b.proofs,b.proof),proof=proofs[0]||'',source=String(b.source||'').trim(),receiptType=String(b.receiptType||'other_income').trim(),category=receiptCategory(receiptType,b.category),note=String(b.note||'').trim(),historicalOpening=b.historicalOpening===true,accountType=(accountLedgerRecord(s,account,nature)||{}).type||inferredAccountLedgerType(account),ownerCashDeclaration=rolesOfReq(req).includes('owner')&&accountType==='cash'&&!proof;
+  const receiptType=String(b.receiptType||'other_income').trim(),requestedAccount=canonicalAccountName(b.account);
+  const sharedSankiLoan=receiptType===expenseLoans.TYPE&&nature==='SANKI'&&(isSharedBankReconciliationAccount(requestedAccount)||requestedAccount==='7883');
+  if(sharedSankiLoan&&!canReceiveSankiLoanInSharedBank(req,s))return res.status(403).json({success:false,error:'You do not have access to record SANKI loan receipts in IndusInd Bank 7883.'});
+  const account=sharedSankiLoan?SHARED_BANK_RECONCILIATION_ACCOUNT:allowedCompanyAccount(s,nature,b.account),amount=num(b.amount),proofs=proofList(b.proofs,b.proof),proof=proofs[0]||'',source=String(b.source||'').trim(),category=receiptCategory(receiptType,b.category),note=String(b.note||'').trim(),historicalOpening=b.historicalOpening===true,accountType=(accountLedgerRecord(s,account,nature)||{}).type||inferredAccountLedgerType(account),ownerCashDeclaration=rolesOfReq(req).includes('owner')&&accountType==='cash'&&!proof;
   if(!account) return res.status(400).json({success:false,error:'Select the account that received the money.'});
   if(!accountVisibleToReq(req,account))return res.status(403).json({success:false,error:'This account is restricted to the Owner.'});
   if(!(amount>0)) return res.status(400).json({success:false,error:'Receipt amount must be greater than 0.'});
@@ -5739,7 +5751,7 @@ router.post('/api/expenses/receipts', (req,res) => {
 });
 
 function assertLoanOpenPeriod(s,nature,account,date){
-  const dates=nature==='SANKI'?s.openingBalanceDates||{}:(s.openingBalanceDatesByNature||{})[nature]||{},starts=String(dates[account]||'');
+  const dates=nature==='SANKI'?s.openingBalanceDates||{}:(s.openingBalanceDatesByNature||{})[nature]||{},starts=isSharedBankReconciliationAccount(account)?sharedBankOpeningDate(s,account):String(dates[account]||'');
   if((starts&&date<starts)||!cashEntryIsVisible(account,date)){const error=new Error('This date precedes the account ledger opening. Review the historical opening liability instead of posting an already included receipt again.');error.status=409;throw error;}
   const bankThrough=((s.bankStatements||{})[bankStatementBookKey(nature,account)]||{}).reconciledThrough||'',cashThrough=(s.cashReconciliations||[]).filter(r=>r.status==='approved'&&r.account===account).map(r=>r.verifiedThrough||'').sort().at(-1)||'',through=[bankThrough,cashThrough].sort().at(-1);
   if(through&&date<=through){const error=new Error('This date is already finalized through '+through+'. Review the closed reconciliation before adding or correcting a loan movement.');error.status=409;throw error;}
@@ -5932,13 +5944,12 @@ function sharedPhysicalBankView(s,account,to,options={}){
   const rows=bankMovementAuthority.project(s,account,'SAMAST',raw);
   const saved=(s.physicalBankOpeningBalances||{})[account];
   const opening=saved!=null?num(saved):num(((s.openingBalancesByNature||{}).SAMAST||{})[account])+num(((s.openingBalancesByNature||{}).PERSONAL||{})[account]);
-  const dates=['SAMAST','PERSONAL'].map(n=>(((s.openingBalanceDatesByNature||{})[n])||{})[account]).filter(Boolean).sort();
   // A validated saved preview is direct evidence of the physical bank close.
   // It may safely drive this read-only display even when an older opening
   // conflict prevents bookkeeping finalization; it never becomes an opening
   // adjustment or posts a transaction by itself.
   const pendingStatements=options.allowPendingBankAnchor?Object.values(s.bankReconciliationDrafts||{}).filter(draft=>draft&&draft.account===account):[];
-  const projection=require('./physical-bank-balance').project({book,movements:rows,opening,openingDate:dates[0]||'2026-08-22',to:to||indiaBusinessDate(),allowPendingBankAnchor:!!options.allowPendingBankAnchor,pendingStatements});
+  const projection=require('./physical-bank-balance').project({book,movements:rows,opening,openingDate:sharedBankOpeningDate(s,account),to:to||indiaBusinessDate(),allowPendingBankAnchor:!!options.allowPendingBankAnchor,pendingStatements});
   projection.bankMovementAuthorityConflicts=rows.bankMovementAuthorityConflicts||[];
   return projection;
 }
@@ -6473,7 +6484,7 @@ function appBankMovements(s,account,nature,options={}){const rows=[],n=normalize
   (s.bankTruthMovements||[]).filter(x=>x.account===account&&inScope(x.nature)).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:'Bank truth · '+(x.description||x.reason||'excluded from business books'),reference:x.reference||'',proof:'',debit:num(x.debit),credit:num(x.credit),bankTruth:true,entity:normalizedNature(x.nature)}));
   (s.adjustments||[]).filter(x=>!x.accountingExcluded&&x.account===account&&(inScope(x.nature)||verifiedSharedVendorCharge(x))).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:x.note||'Adjustment',reference:x.bankReference||'',proof:x.proof||'',debit:Math.max(0,-num(x.amount)),credit:Math.max(0,num(x.amount)),automaticAxisTransferCharge:!!x.automaticAxisTransferCharge,reconciliationDraft:x.reconciliationDraft||'',bankRowId:x.bankRowId||'',entity:normalizedNature(x.nature)}));
   (s.vendorAdvances||[]).filter(x=>!x.accountingExcluded&&x.account===account&&vendorInScope(x.nature)).forEach(x=>rows.push({id:x.paymentReference||x.id,date:x.date,createdAt:x.createdAt,description:(num(x.grossPaymentAmount)>0?'Vendor payment · ':'Vendor advance · ')+x.vendor,reference:x.bankReference||x.paymentReference||'',proof:x.proof||'',debit:num(x.grossPaymentAmount)||num(x.amount),credit:0,entity:normalizedNature(x.nature)}));
-  (s.receipts||[]).filter(x=>!x.accountingExcluded&&!x.historicalOpening&&x.account===account&&inScope(x.nature)).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:x.source,reference:x.bankReference||x.bankReconciliationEvidence&&x.bankReconciliationEvidence.reference||'',proof:x.proof||'',credit:num(x.amount),debit:0,entity:normalizedNature(x.nature),businessNature:normalizedNature(x.reportingNature||x.nature),kind:x.expenseRefundId?'expense_refund':x.refundRecoveryExpenseId?'refund_recovery':'receipt',expenseRefundId:x.expenseRefundId||''}));
+  (s.receipts||[]).filter(x=>!x.accountingExcluded&&!x.historicalOpening&&x.account===account&&(inScope(x.nature)||shared&&x.nature==='SANKI'&&expenseLoans.isLoan(x))).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:x.source,reference:x.bankReference||x.bankReconciliationEvidence&&x.bankReconciliationEvidence.reference||'',proof:x.proof||'',credit:num(x.amount),debit:0,entity:normalizedNature(x.nature),businessNature:normalizedNature(x.reportingNature||x.nature),kind:x.expenseRefundId?'expense_refund':x.refundRecoveryExpenseId?'refund_recovery':'receipt',expenseRefundId:x.expenseRefundId||''}));
   expenseLoans.repayments(s).filter(x=>!x.linkedExpenseMovementId&&x.account===account&&inScope(x.payingNature||x.nature)).forEach(x=>rows.push({id:x.id,date:x.date,createdAt:x.createdAt,description:'Loan payment · '+x.source+(normalizedNature(x.nature)!==normalizedNature(x.payingNature||x.nature)?' · '+normalizedNature(x.nature)+' loan':''),reference:x.bankReference||'',proof:x.proof||'',debit:num(x.amount),credit:0,category:num(x.interestAmount)>0?'Loan principal / interest payment':'Loan principal repayment',loanId:x.loanId,entity:normalizedNature(x.payingNature||x.nature),loanNature:normalizedNature(x.nature)}));
   if(n==='SANKI')personalFundingRows(s).forEach(f=>{
     if(f.account===account)rows.push({id:f.id,date:f.date,createdAt:f.createdAt,description:'Prashant personal funding · '+f.bankName+' '+f.last4,reference:f.reference,proof:f.proof,credit:num(f.amount),debit:0});
