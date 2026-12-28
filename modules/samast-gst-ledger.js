@@ -64,13 +64,14 @@ function build(store, { from, to, charges, payments }) {
     const lateFee = sum(rows.payments.filter(row => row.kind === 'late_fee'), 'amount');
     const interest = sum(rows.payments.filter(row => row.kind === 'interest'), 'amount');
     const paid = sum(rows.payments, 'amount');
+    const principalPaid = sum(rows.payments.filter(row => row.kind === 'liability'), 'amount');
     const movement = rentGst + adjustments + lateFee + interest - paid;
     const openingBalance = balance;
     balance += movement;
     if (taxMonth >= from.slice(0, 7)) {
       months.push({
         month: taxMonth, opening: openingBalance / 100, rentGst: rentGst / 100, adjustment: adjustments / 100,
-        lateFee: lateFee / 100, interest: interest / 100, paid: paid / 100, movement: movement / 100,
+        lateFee: lateFee / 100, interest: interest / 100, paid: paid / 100, principalPaid: principalPaid / 100, feesPaid: (lateFee + interest) / 100, movement: movement / 100,
         closing: balance / 100, ...rows
       });
     }

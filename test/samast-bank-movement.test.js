@@ -36,3 +36,18 @@ test('approval explains a paid-evidence warning only when all of the recorded pa
 });
 
 test('approval navigation starts at the oldest unfinished period even when a backfilled statement was uploaded last',()=>{const f=fixture();f.reviews=[{draftId:'LATER',statementSummary:{from:'2026-12-11',to:'2026-12-11'},rows:[]},{draftId:'FIRST',statementSummary:{from:'2026-12-09',to:'2026-12-10'},workflowStatus:'waiting_approval',rows:[]}];assert.equal(build(f).statementReview[0].draftId,'FIRST');});
+
+test('saved Personal reviews and an explicit finalized purpose do not become new classification requests',()=>{
+ const f=fixture();f.ledger.entries=[bank('PERSONAL',76732,0,{kind:'bank_transaction'}),bank('REVIEWED',2001,0,{kind:'bank_transaction'})];f.ledger.balance=10000-78733;
+ f.store.bankStatements={'Bank 7883':{transactions:{P:{id:'PERSONAL',entityTag:{nature:'PERSONAL',source:'manual',status:'manual',reason:'Checked and confirmed'}}},imports:[{reconciliationRows:[{bank:{transactionId:'REVIEWED'},decision:'Reviewed',reason:'Transfer for household expenses',entityTag:{nature:'PERSONAL'}}]}]}};
+ const before=structuredClone(f),r=build(f);assert.ok(r.groups.other.every(row=>row.classification.status==='recorded'));assert.equal(r.totals.outgoing,78733);assert.equal(r.difference,0);assert.deepEqual(f,before);
+});
+test('a generic review note alone is insufficient for an unexplained Vardhan movement; conflicts remain visible',()=>{
+ const f=fixture();f.ledger.entries=[bank('BTX1',100,0,{kind:'bank_transaction',entityTag:{nature:'SAMAST',status:'manual',source:'manual',reason:'Checked and confirmed'}}),bank('BTX2',200,0,{kind:'bank_transaction',entityTag:{nature:'PERSONAL',status:'manual',sourceConflict:true}})];f.store.bankStatements={'Bank 7883':{imports:[{reconciliationRows:[{bank:{transactionId:'BTX1'},decision:'Reviewed',reason:'Checked and confirmed'}]}]}};
+ const rows=build(f).groups.other;assert.equal(rows[0].classification.status,'missing_purpose');assert.equal(rows[1].classification.status,'conflict');
+});
+test('reimbursement batch inherits all saved expense categories without creating or changing money',()=>{
+ const f=fixture();f.store.expenses.EX1.reimbursementPayments=[{id:'REIM1',amount:1000}];f.movements=[{id:'RB1',entity:'SAMAST',debit:1000,sourceIds:['EX1/REIM1'],description:'Reimbursement to employee'}];f.ledger.entries=[bank('BTX1',1000,0,{entityTag:{linkedRecordIds:['RB1']}})];f.ledger.balance=9000;
+ const before=structuredClone(f),r=build(f);assert.equal(r.groups.other[0].classification.status,'recorded');assert.equal(r.groups.other[0].category,'Repairs');assert.equal(r.totals.outgoing,1000);assert.deepEqual(f,before);
+});
+test('a transfer saved against the exact reconciliation draft and row recovers its source even when the bank tag lost its links',()=>{const f=fixture();f.store.transfers[0].reconciliationDraft='D1';f.store.transfers[0].bankRowId='bank-1';f.store.bankStatements={'Bank 7883':{transactions:{x:{id:'BTX1',reconciliationDraftId:'D1',reconciliationDraftRowIndex:1}}}};f.ledger.entries=[bank('BTX1',700,0,{kind:'bank_transaction'})];f.ledger.balance=9300;const before=structuredClone(f),r=build(f);assert.equal(r.totals.transfers,700);assert.equal(r.totals.other,0);assert.equal(r.groups.transfers[0].toAccount,'Bank 0993');assert.equal(r.difference,0);assert.deepEqual(f,before);});

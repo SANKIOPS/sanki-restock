@@ -3,6 +3,15 @@
 const { list, active } = require('./samast-rental-workflow');
 const { firstMonth } = require('./samast-gst-ledger');
 
+function allocationsForTaxMonth(allocations,saved,split){
+  const rows=list(allocations),principalMonths=[...new Set(rows.filter(p=>(p.kind||'liability')==='liability'&&p.month).map(p=>p.month))];
+  const splitTime=split?.updatedAt||split?.createdAt||'',assignmentTime=saved?.updatedAt||'';
+  // A later whole-payment month assignment supersedes a stale single-month
+  // tenant split, but never rewrites an intentional multi-month or newer split.
+  if(!saved?.month||principalMonths.length>1||splitTime&&assignmentTime&&splitTime>assignmentTime)return rows.map(p=>({...p}));
+  return rows.map(p=>({...p,month:saved.month,monthSource:'saved_payment_month'}));
+}
+
 function sources(store, today = '9999-12-31') {
   const taxKind = require('./samast-profit').taxKind;
   const match = r => active(r) && (r.reportingNature || r.nature) === 'SAMAST' && taxKind(r) === 'gstPaid';
@@ -42,9 +51,9 @@ function sources(store, today = '9999-12-31') {
     return {
       ...payment, month: saved?.month || manual?.month || payment.date.slice(0, 7),
       monthAssigned: !!(saved?.month || manual?.month), monthReason: saved?.reason || manual?.reason || '',
-      proof: split?.proof || payment.proof || source?.billPhoto || '', allocations: list(allocations)
+      proof: split?.proof || payment.proof || source?.billPhoto || '', allocations: allocationsForTaxMonth(allocations,saved,split)
     };
   });
 }
 
-module.exports = { sources };
+module.exports = { sources, allocationsForTaxMonth };

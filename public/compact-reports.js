@@ -113,6 +113,9 @@ function groupedRows(rows,key){
 }
 function renderGroupedExpenses(){
  const all=report.expenseRows||[],query=$('expensesSearch').value,combined=report.entity===ALL;
+ const compactVardhan=report.entity==='SAMAST';for(const id of ['expenseGroupFilter','expenseCategoryFilter'])$(id).closest('label').hidden=compactVardhan;
+ if(compactVardhan){$('expenseHeading').textContent='Expenses';$('expenseBasis').textContent=dayLabel(report.from)+' to '+dayLabel(report.to);for(const id of ['expensePropertyWrap','reviewExpenseProperties','expenseEntitySummary','operatingCategorySection','expensesMatchSection','expensePayingAccounts'])$(id).hidden=true;const selected=all.filter(r=>search.matches(r,query));$('expensesSearchCount').textContent=selected.length+' payments · '+money(sumAmount(selected));window.SamastSummaryInline.expenses($('expenses'),selected,readJSON);return;}
+
  const labels=(rows,key)=>groupedRows(rows,key).map(([label])=>[label,label]);
  const properties=report.personalExpenseProperties||[];
  $('expensePropertyWrap').hidden=!properties.length;
@@ -459,9 +462,7 @@ function renderSamast(){
  const data=report.samastProfit;
  if(!data){window.SamastBankMovement?.cancel();window.SamastAttention?.cancel();return;}
  $('samastPeriod').textContent=customReportDates?report.from+' to '+report.to:report.from.slice(0,7)===report.to.slice(0,7)?monthLabel(report.from.slice(0,7))+' · up to '+dayLabel(report.to):monthLabel(report.from.slice(0,7))+' to '+monthLabel(report.to.slice(0,7));
- const figures={...data.totals,...data.monthlyCharges};const show=key=>drill(figures[key]==null?'Check unassigned receipts':money(figures[key]),()=>figures[key]==null?window.SamastTenantLedgers.openAssignments():key==='baseRent'?window.SamastTenantLedgers.openIncome():samastDetails('',key==='profit'?'monthlyProfit':key));
- table($('samastSummary'),['Particulars','Amount'],[['Rent income',show('baseRent')],['Expenses paid',show('expense')],['Salaries',show('salary')],['Profit before income tax',show('profit')]],{search:false});
- $('samastSummary').append(drill('Assign / review existing receipts →',()=>window.SamastTenantLedgers.openAssignments()));
+ window.SamastSummaryInline.render($('samastSummary'),report,readJSON);
  $('samastBasis').textContent='Rent income is base rent: GST and TDS are separate. Net rent = base rent + GST − TDS. Rent income uses registered charges for the selected months. Actual receipts and outstanding balances appear in each tenant ledger.';
  $('samastSalaryNote').textContent=data.entries.some(row=>row.salaryEstimated)?'Live payroll includes an estimate where attendance is unavailable. Click Salaries for its calculation.':'Profit uses monthly base rent charges, less expenses paid and live payroll salary for the selected dates.';
  window.SamastAttention.mount(report,{text,drill,money,table,read:readJSON,refresh:load,open:reviewSamastIssue});
@@ -674,7 +675,7 @@ if(selectedView()!=='overview')p.set('view',selectedView());
 const livePanel=new URLSearchParams(location.search).get('samastPanel');if(livePanel)p.set('samastPanel',livePanel);
 if($('expensePropertyFilter').value)p.set('property',$('expensePropertyFilter').value);
 history.replaceState(null,'','?'+p);
-$('status').textContent=entityLabel(selected)+' · '+data.from+' to '+data.to;if(!window._reportViewRestored){window._reportViewRestored=true;const saved=window.SankiViewState?.get('reportEntry',null);if(saved?.type==='expense'&&/^EX-[A-Za-z0-9_-]+$/.test(saved.id))openExpense(saved.id,report.transactions.filter(r=>r.appExpense?.id===saved.id));else if(saved?.type==='list'&&['income','expense','result','personal_use'].includes(saved.kind))details(saved.kind,saved.label,saved.category,saved.query);else if(saved?.type==='bank'&&report.entity==='SAMAST'&&report.accounts.some(a=>a.name===saved.account))window.SamastAttention.bank(saved.account,report.from,report.to).then(d=>openSamastBankMovement(saved.key,d,{received:'Money received',expenses:'Expenses paid',salaries:'Salaries paid',personal:'Personal / other entities',transfers:'Transfers out',other:'Other payments'},saved.recordId)).catch(()=>{});}}catch(error){
+$('status').textContent=entityLabel(selected)+' · '+data.from+' to '+data.to;if(!window._reportViewRestored){window._reportViewRestored=true;const saved=window.SankiViewState?.get('reportEntry',null);if(saved?.type==='expense'&&!(report.entity==='SAMAST'&&['expenses','samast'].includes(selectedView()))&&/^EX-[A-Za-z0-9_-]+$/.test(saved.id))openExpense(saved.id,report.transactions.filter(r=>r.appExpense?.id===saved.id));else if(saved?.type==='list'&&!(report.entity==='SAMAST'&&['expenses','samast'].includes(selectedView()))&&['income','expense','result','personal_use'].includes(saved.kind))details(saved.kind,saved.label,saved.category,saved.query);else if(saved?.type==='bank'&&selectedView()==='samast'&&!['summary','register'].includes(livePanel)&&report.entity==='SAMAST'&&report.accounts.some(a=>a.name===saved.account))window.SamastAttention.bank(saved.account,report.from,report.to).then(d=>openSamastBankMovement(saved.key,d,{received:'Money received',expenses:'Expenses paid',salaries:'Salaries paid',personal:'Personal / other entities',transfers:'Transfers out',other:'Other payments'},saved.recordId)).catch(()=>{});}}catch(error){
  if(current!==generation)return;
  report=null;
  $('status').textContent=error.message;
