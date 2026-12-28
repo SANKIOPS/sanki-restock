@@ -41,7 +41,7 @@ test('same request is idempotent, and another expense cannot consume the same tr
 });
 test('claimants cannot list or apply allocations; reason and authorised paying source are mandatory',()=>{
   reset();assert.equal(invoke('/api/expenses/:id/reimbursement-transfers',{role:'claimant'}).status,403);assert.equal(post({}, {role:'claimant'}).status,403);assert.equal(post({reason:''}).status,400);
-  const s=fixture();s.transfer.fromAccount='ICICI Bank 0992';s.transfer.fromNature='PERSONAL';reset(s);assert.equal(post().status,403);assert.equal(read().expenses['EX-LINK'].reimbursementAmount,0);
+  const s=fixture();s.transfer.fromAccount='Namita 5464';s.transfer.fromNature='PERSONAL';reset(s);assert.equal(post().status,403);assert.equal(read().expenses['EX-LINK'].reimbursementAmount,0);
 });
 for(const [name,change] of Object.entries({
   'wrong principal':s=>s.transfer.amount=999,
@@ -72,4 +72,106 @@ test('Owner can undo only the allocation without reversing or deleting the origi
 });
 test('linked settlement is not offered as a second bank movement',()=>{
   reset();post();const s=read(),rows=appBankMovements(s,bank,'SANKI');assert.equal(rows.filter(x=>x.id==='TR-LINK').length,1);assert.equal(rows.some(x=>x.id.includes('/REIM')),false);const receiverRows=appBankMovements(s,recipient,'SANKI');assert.equal(receiverRows.filter(x=>x.id==='TR-LINK').length,1);assert.equal(receiverRows.some(x=>x.id.includes('/REIM')),false);
+});
+
+const batchRoute='/api/expenses/reimbursements/link-existing-payments';
+const batchOptions='/api/expenses/reimbursements/transfer-options';
+const link=(allocations,requestId='RLA-REQUEST-01')=>invoke(batchRoute,{method:'POST',body:{
+  allocations,requestId,reason:'Verified transfers reimbursed these expenses'
+}});
+function addSecondTransfer(s,amount=450){
+  const id='TR-SECOND',reference='REF-SECOND';
+  s.transfers.push({...s.transfer,id,amount});
+  s.record.reconciliationRows.push({...s.row,id:'bank-2',bank:{...s.row.bank,debit:amount,reference,transactionId:reference},
+    ledger:{...s.row.ledger,id,debit:amount},linkedRecordIds:[id]});
+}
+
+test('two verified transfers can settle one claim and the unused portion can settle a second claim',()=>{
+  const s=fixture();
+  s.expenses['EX-OTHER']={...structuredClone(s.expense),id:'EX-OTHER',personalPaidAmount:600};
+  addSecondTransfer(s);
+  reset(s);
+  const before=balances();
+  const options=invoke(batchOptions,{query:{expenseIds:'EX-LINK,EX-OTHER'}});
+  assert.equal(options.status,200);
+  assert.equal(options.body.expenses.length,2);
+  assert.deepEqual(options.body.expenses[0].transfers.map(t=>t.available).sort((a,b)=>a-b),[450,1000]);
+  const allocations=[
+    {expenseId:'EX-LINK',transferId:'TR-LINK',amount:550},
+    {expenseId:'EX-LINK',transferId:'TR-SECOND',amount:450},
+    {expenseId:'EX-OTHER',transferId:'TR-LINK',amount:350}
+  ];
+  const result=link(allocations);
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(result.body.total,1350);
+  assert.equal(result.body.ledgerMovementCreated,false);
+  assert.equal(link(allocations).body.already,true);
+  assert.equal(link(allocations.map((row,index)=>index===2?{...row,amount:100}:row)).status,409);
+  const saved=read();
+  assert.equal(saved.expenses['EX-LINK'].reimbursementStatus,'reimbursed');
+  assert.equal(saved.expenses['EX-LINK'].reimbursementPayments.length,2);
+  assert.equal(saved.expenses['EX-OTHER'].reimbursementStatus,'partially_reimbursed');
+  assert.equal(saved.expenses['EX-OTHER'].reimbursementAmount,350);
+  assert.deepEqual(saved.bankStatements,s.bankStatements);
+  assert.deepEqual(saved.expenses['EX-OTHER'].payments,s.expenses['EX-OTHER'].payments);
+  assert.deepEqual(saved.transfers.map(t=>[t.amount,t.reimbursementAllocations.length]),[[1000,2],[450,1]]);
+  assert.deepEqual(balances(),before);
+  const remaining=invoke('/api/expenses/:id/reimbursement-transfers',{id:'EX-OTHER'}).body;
+  assert.equal(remaining.pending,250);
+  assert.deepEqual(remaining.transfers.map(t=>[t.transferId,t.available]),[['TR-LINK',100]]);
+  assert.equal(link([{expenseId:'EX-OTHER',transferId:'TR-LINK',amount:100}],'RLA-REQUEST-02').status,200);
+  assert.equal(read().expenses['EX-OTHER'].reimbursementAmount,450);
+});
+
+test('allocation batch is atomic and checks the unused amount of every transfer across claims',()=>{
+  const s=fixture();
+  s.expenses['EX-OTHER']={...structuredClone(s.expense),id:'EX-OTHER'};
+  reset(s);
+  const rejected=link([{expenseId:'EX-LINK',transferId:'TR-LINK',amount:650},{expenseId:'EX-OTHER',transferId:'TR-LINK',amount:351}]);
+  assert.equal(rejected.status,409);
+  assert.match(rejected.body.error,/unused balance/);
+  const saved=read();
+  assert.deepEqual(saved.expenses['EX-LINK'].reimbursementPayments,[]);
+  assert.deepEqual(saved.expenses['EX-OTHER'].reimbursementPayments,[]);
+  assert.equal(saved.transfers[0].reimbursementAllocations,undefined);
+  assert.equal(link([{expenseId:'EX-LINK',transferId:'TR-LINK',amount:1.005}]).status,400);
+});
+
+test('a finalized statement-created transfer on shared 7883 uses bank evidence without a second proof upload',()=>{
+  const s=fixture(),shared='IndusInd Bank 7883';
+  Object.assign(s.transfer,{fromNature:'PERSONAL',fromAccount:shared,proof:'',bankStatementEvidence:true});
+  delete s.bankStatements[bank];
+  s.bankStatements[shared]={imports:[s.record]};
+  s.bankStatements[recipient]={imports:[{id:'BST-RECIPIENT',finalizedAt:date,reconciliationRows:[{
+    ...s.row,bank:{date,debit:0,credit:1000,reference:'RECIPIENT-REF',transactionId:'RX-1'},
+    ledger:{id:s.transfer.id,date,debit:0,credit:1000}
+  }]}]};
+  reset(s);
+  const candidate=invoke('/api/expenses/:id/reimbursement-transfers').body.transfers[0];
+  assert.equal(candidate.account,shared);
+  assert.equal(candidate.bankReference,'BANK-REF');
+  assert.equal(link([{expenseId:'EX-LINK',transferId:'TR-LINK',amount:273}]).status,200);
+  const payment=read().expenses['EX-LINK'].reimbursementPayments[0];
+  assert.equal(payment.proof,'');
+  assert.equal(payment.transferAllocationEvidence.bankReference,'BANK-REF');
+  assert.equal(payment.amount,273);
+});
+
+test('undoing one of several allocations restores only its claim and transfer capacity',()=>{
+  const s=fixture();
+  addSecondTransfer(s);
+  reset(s);
+  const original=balances(),allocations=[
+    {expenseId:'EX-LINK',transferId:'TR-LINK',amount:600},
+    {expenseId:'EX-LINK',transferId:'TR-SECOND',amount:400}
+  ];
+  assert.equal(link(allocations).status,200);
+  const undo=invoke('/api/expenses/:id/reimbursements/:paymentId/undo',{method:'POST',role:'owner',body:{reason:'Reverse only the first transfer allocation'}});
+  assert.equal(undo.status,200,JSON.stringify(undo.body));
+  assert.equal(undo.body.pending,600);
+  assert.equal(link(allocations).status,409,'an undone batch cannot be reapplied by an old retry');
+  const after=read();
+  assert.equal(after.expenses['EX-LINK'].reimbursementAmount,400);
+  assert.deepEqual(after.transfers.map(t=>t.reimbursementAllocations.length),[0,1]);
+  assert.deepEqual(balances(),original);
 });

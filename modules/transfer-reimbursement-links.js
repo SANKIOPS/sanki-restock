@@ -18,35 +18,110 @@ const protectsMovement = (store, id) => protectsTransfer(store,id) || sourceRepl
   id === record.expenseId || id === record.expenseId + '/' + record.reimbursementPaymentId) || Object.values(store.expenses || {}).some(e =>
   (e.reimbursementPayments || []).some(p=>p.settledByTransferId) && (id===e.id || [...(e.payments||[]),...(e.reimbursementPayments||[])].some(p=>e.id+'/'+p.id===id)));
 
-function validate(store, expense, transfer, pending) {
-  if (!expense || !transfer) return { error: 'Expense or transfer not found.' };
-  if (!expense.approvedAt || expense.status === 'rejected' || !['pending', 'partially_reimbursed'].includes(expense.reimbursementStatus)) return { error: 'An approved pending reimbursement is required.' };
-  const amount = cents(pending);
-  if (!Number.isSafeInteger(amount) || amount <= 0 || amount !== cents(transfer.amount)) return { error: 'The existing transfer principal must exactly equal the pending reimbursement. Use a reviewed allocation for other amounts.' };
-  if (transfer.accountingExcluded || transfer.classification !== 'internal_transfer' || transfer.salaryAdvanceId || transfer.confirmedBankSplit && cents(transfer.confirmedBankSplit.principal) !== amount || transfer.routedThroughIntermediary || transfer.settledThroughPaytm) return { error: 'Only an active direct internal transfer of the verified principal can be linked.' };
-  const recipient = connections.claimantAccount(expense);
-  if (!recipient || recipient !== transfer.toAccount || transfer.fromAccount === recipient) return { error: 'The transfer recipient must be the account that personally funded this expense.' };
-  if (protectsTransfer(store, transfer.id) || (transfer.reimbursementAllocations || []).length) return { error: 'This transfer is already allocated to a reimbursement.' };
-  const evidence = connections.uniqueFinalizedLink(store, transfer.id);
-  if (!evidence || !evidence.record.finalizedAt || evidence.row.corrected || !evidence.row.ledger || evidence.row.ledger.id !== transfer.id) return { error: 'A unique finalized source-bank link is required; amount-only matches are not accepted.' };
-  const { row, record, key } = evidence;
-  const sourceKey = (transfer.fromNature || transfer.nature) === 'PERSONAL' ? 'PERSONAL|' + transfer.fromAccount : transfer.fromAccount;
-  if (key !== sourceKey || !row.bank || row.bank.reversal || !(cents(row.bank.debit) >= amount) || cents(row.bank.credit) || cents(row.ledger.debit) !== amount || cents(row.ledger.credit) || row.bank.date !== transfer.date || /excluded|failed payment|timing difference/i.test(String(row.decision || ''))) return { error: 'The finalized bank evidence must agree with this transfer’s source, direction, date and principal.' };
-  if (!transfer.proof && !(transfer.proofs || []).length) return { error: 'The existing transfer must retain payment proof.' };
-  return { transferId: transfer.id, amount: amount / 100, date: row.bank.date, account: transfer.fromAccount, recipient, sourceNature: transfer.fromNature || transfer.nature, recordId: record.id, bankRowId: row.id, bankReference: row.bank.reference || transfer.bankReference || '' };
+function prepare(store, bookKey) {
+  const used = new Map(), requests = new Map();
+  for (const expense of Object.values(store.expenses || {})) {
+    const addRequest = (payment, undone) => {
+      const requestId = payment?.transferAllocationRequestId;
+      if (!requestId) return;
+      if (!requests.has(requestId)) requests.set(requestId, []);
+      requests.get(requestId).push({ expenseId: expense.id, payment, undone });
+    };
+    for (const payment of expense.reimbursementPayments || []) {
+      addRequest(payment, false);
+      if (!payment.settledByTransferId) continue;
+      const id = payment.settledByTransferId;
+      if (!used.has(id)) used.set(id, []);
+      used.get(id).push({ expenseId: expense.id, paymentId: payment.id, amount: payment.amount });
+    }
+    for (const reversal of expense.reimbursementReversals || []) addRequest(reversal.payment, true);
+  }
+  return { used, requests, links: connections.finalizedLinks(store), bookKey,
+    replacementTransfers: new Set(sourceReplacements(store).flatMap(record => Object.values(record.transferIds || {}))) };
 }
 
-function apply(store, expense, transfer, plan, reason, by, at = new Date().toISOString()) {
+function expenseEligibility(expense, pending) {
+  if (!expense?.approvedAt || expense.accountingExcluded || expense.status === 'rejected' ||
+      !['pending', 'partially_reimbursed'].includes(expense.reimbursementStatus) || !(cents(pending) > 0)) {
+    return 'An approved reimbursement with an amount still due is required.';
+  }
+  if (!connections.claimantAccount(expense)) return 'The original payment must identify the account that funded this expense.';
+  return '';
+}
+
+function validate(store, expense, transfer, pending, context) {
+  if (!expense || !transfer) return { error: 'Expense or transfer not found.' };
+  const error = expenseEligibility(expense, pending);
+  if (error) return { error };
+  const principal = cents(transfer.amount);
+  const active = !transfer.accountingExcluded && !transfer.voided && !transfer.voidedAt && !transfer.reversedAt &&
+    !transfer.deletedAt && !transfer.provisional && transfer.active !== false &&
+    !['void', 'voided', 'reversed', 'deleted', 'cancelled', 'canceled', 'pending'].includes(transfer.status) &&
+    ![transfer.reconciliationDraft, transfer.bankReconciliationDraft].some(id => id && store.bankReconciliationDrafts?.[id]);
+  if (!Number.isSafeInteger(principal) || principal <= 0 || !active ||
+      !['internal_transfer', 'reimbursement', 'owner_contribution', 'owner_withdrawal'].includes(transfer.classification) ||
+      transfer.salaryAdvanceId || transfer.salaryAdvanceFunding || transfer.fundingTransferId || transfer.loanId ||
+      transfer.creditCardId || transfer.creditCardPaymentId || transfer.gokwikPostingId || transfer.paytmTransactionId ||
+      transfer.creditAbsorbedIntoOpeningAccounts?.length || transfer.openingBalanceTreatment ||
+      transfer.routedThroughIntermediary || transfer.intermediary || transfer.settledThroughPaytm ||
+      transfer.confirmedBankSplit && cents(transfer.confirmedBankSplit.principal) !== principal) {
+    return { error: 'Choose an active direct transfer with verified principal.' };
+  }
+  const recipient = connections.claimantAccount(expense);
+  if (recipient !== transfer.toAccount || transfer.fromAccount === recipient) {
+    return { error: 'The transfer recipient must be the account that personally funded this expense.' };
+  }
+  if (context.replacementTransfers.has(transfer.id)) return { error: 'This transfer belongs to a reimbursement source replacement.' };
+  const links = context.used.get(transfer.id) || [];
+  const mirrors = transfer.reimbursementAllocations || [];
+  const used = links.reduce((sum, allocation) => sum + cents(allocation.amount), 0);
+  if (mirrors.length && (mirrors.length !== links.length || mirrors.some(item => !links.some(link =>
+    link.expenseId === item.expenseId && link.paymentId === item.paymentId && cents(link.amount) === cents(item.amount))))) {
+    return { error: 'The transfer has inconsistent reimbursement links and needs review.' };
+  }
+  const available = principal - used;
+  if (!Number.isSafeInteger(available) || available <= 0 || links.some(item => cents(item.amount) <= 0)) {
+    return { error: 'The full transfer principal is already allocated.' };
+  }
+  const sourceNature = transfer.fromNature || transfer.nature;
+  const sourceKey = context.bookKey(sourceNature, transfer.fromAccount);
+  // The receiving statement may also link the transfer. Only an exact source
+  // debit can confirm the outgoing principal for this allocation.
+  const sourceRows = (context.links.get(transfer.id) || []).filter(evidence =>
+    evidence.key === sourceKey && cents(evidence.row.bank.debit) > 0 && !cents(evidence.row.bank.credit));
+  if (sourceRows.length !== 1) return { error: 'A unique finalized debit on the paying account is required.' };
+  const { row, record } = sourceRows[0], override = connections.movementOverride(store, transfer.id);
+  const date = override?.bankDate && [record.id, record.draftId].includes(override.reconciliationDraft) ? override.bankDate : transfer.date;
+  const bankDebit = cents(row.bank.debit), split = transfer.confirmedBankSplit;
+  if (row.corrected || row.bank.reversal || row.ledger?.id !== transfer.id || bankDebit < principal ||
+      split && bankDebit !== principal + cents(split.charge) || cents(row.ledger.debit) !== principal ||
+      cents(row.ledger.credit) || row.bank.date !== date || /excluded|failed payment|timing difference/i.test(String(row.decision || ''))) {
+    return { error: 'The finalized bank evidence must agree with this transfer’s source, direction, date and principal.' };
+  }
+  if (!transfer.bankStatementEvidence && !transfer.proof && !(transfer.proofs || []).some(Boolean)) {
+    return { error: 'The existing transfer must retain payment proof.' };
+  }
+  return { transferId: transfer.id, amount: principal / 100, available: available / 100, date: row.bank.date,
+    account: transfer.fromAccount, recipient, sourceNature, recordId: record.id, bankRowId: row.id,
+    bankReference: row.bank.reference || transfer.bankReference || '' };
+}
+
+function apply(expense, transfer, plan, reason, by, at, requestId) {
   const payments = expense.reimbursementPayments || [];
-  const history=payments.concat((expense.reimbursementReversals||[]).map(r=>r.payment).filter(Boolean));
+  const history = payments.concat((expense.reimbursementReversals || []).map(r => r.payment).filter(Boolean));
   const seq = history.reduce((max, p) => Math.max(max, Number(String(p.id).replace(/^REIM-/, '')) || 0), 0) + 1;
   const id = 'REIM-' + String(seq).padStart(3, '0');
   const proofs = [...new Set([...(transfer.proofs || []), transfer.proof].filter(Boolean))];
-  const payment = { id, amount: plan.amount, date: plan.date, account: plan.account, accountNatures: [plan.sourceNature], paymentType: 'Existing transfer', proof: proofs[0], proofs, note: reason, paidBy: by, paidAt: at, settledByTransferId: transfer.id, transferAllocationEvidence: { recordId: plan.recordId, bankRowId: plan.bankRowId, bankReference: plan.bankReference, recipient: plan.recipient } };
+  const payment = { id, amount: plan.amount, date: plan.date, account: plan.account, accountNatures: [plan.sourceNature],
+    paymentType: 'Existing transfer', proof: proofs[0] || '', proofs, note: reason, paidBy: by, paidAt: at,
+    settledByTransferId: transfer.id, ...(requestId ? { transferAllocationRequestId: requestId } : {}),
+    transferAllocationEvidence: { recordId: plan.recordId, bankRowId: plan.bankRowId, bankReference: plan.bankReference, recipient: plan.recipient } };
+  const previous = expense.reimbursementAmount == null ? payments.reduce((sum, item) => sum + cents(item.amount), 0) : cents(expense.reimbursementAmount);
   expense.reimbursementPayments = payments.concat(payment);
-  expense.reimbursementAmount = expense.reimbursementPayments.reduce((sum, p) => sum + cents(p.amount), 0) / 100;
-  transfer.reimbursementAllocations = [{ expenseId: expense.id, paymentId: id, amount: plan.amount, reason, linkedBy: by, linkedAt: at }];
+  expense.reimbursementAmount = (previous + cents(plan.amount)) / 100;
+  transfer.reimbursementAllocations = [...(transfer.reimbursementAllocations?.length ? transfer.reimbursementAllocations : plan.previousAllocations || []),
+    { expenseId: expense.id, paymentId: id, amount: plan.amount, reason, linkedBy: by, linkedAt: at }];
   return payment;
 }
 
-module.exports = { postsMovement, allocations, sourceReplacements, replacementForTransfer, replacementForPayment, protectsTransfer, protectsMovement, validate, apply };
+module.exports = { cents, postsMovement, allocations, sourceReplacements, replacementForTransfer, replacementForPayment, protectsTransfer, protectsMovement, prepare, expenseEligibility, validate, apply };

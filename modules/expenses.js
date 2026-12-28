@@ -4289,43 +4289,127 @@ router.post('/api/expenses/:id/reimburse', (req, res) => {
   res.json({ success: true, expense: e });
 });
 
-// Allocate an already finalized transfer; do not post a second reimbursement.
-router.get('/api/expenses/:id/reimbursement-transfers', (req,res) => {
-  if(!canApprove(req))return res.status(403).json({success:false,error:'Only accounting/admin can reimburse.'});
-  const s=loadStore(),e=s.expenses[req.params.id];
-  if(!e)return res.status(404).json({success:false,error:'Expense not found.'});
-  if(!canApproveExpenseNature(req,e))return res.status(403).json({success:false,error:'You cannot reimburse this accounting entity.'});
-  const due=expenseRefunds.reimbursementPosition(s,e).pending;
-  const transfers=(s.transfers||[]).filter(t=>canAccessBankReconciliation(req,s,t.fromNature||t.nature,t.fromAccount)&&accountVisibleToReq(req,t.toAccount)&&approvalNatures(req).includes(t.toNature||t.nature)).map(t=>transferReimbursements.validate(s,e,t,due)).filter(plan=>!plan.error);
-  res.json({success:true,expenseId:e.id,pending:due,transfers});
+// Apply existing transfer principal to approved reimbursements as a single save.
+function canAllocateReimbursement(req,expense){
+  return canApproveExpenseNature(req,expense)&&canManageRestrictedExpense(req,expense);
+}
+function canUseReimbursementTransfer(req,s,transfer,cards){
+  const source=isSharedBankReconciliationAccount(transfer.fromAccount)?'SAMAST':transfer.fromNature||transfer.nature;
+  const recipient=normalizedNature(transfer.toNature||transfer.nature);
+  return canAccessBankReconciliation(req,s,source,transfer.fromAccount,cards)&&
+    approvalNatures(req).includes(recipient)&&accountLedgerVisibleToReq(req,s,transfer.toAccount,recipient);
+}
+function reimbursementTransferError(res,status,error){
+  return res.status(status).json({success:false,error});
+}
+function reimbursementTransferOptions(req,res,ids){
+  if(!canApprove(req))return reimbursementTransferError(res,403,'Only accounting/admin can reimburse.');
+  if(!ids.length||ids.length>60)return reimbursementTransferError(res,400,'Select 1 to 60 reimbursements.');
+  const s=loadStore(),context=transferReimbursements.prepare(s,bankStatementBookKey),cards=loadCreditCards(),options=[];
+  const byRecipient=new Map();
+  for(const transfer of s.transfers||[]){
+    if(!byRecipient.has(transfer.toAccount))byRecipient.set(transfer.toAccount,[]);
+    byRecipient.get(transfer.toAccount).push(transfer);
+  }
+  const accessible=new Map();
+  for(const id of ids){
+    const expense=s.expenses[id];
+    if(!expense)return reimbursementTransferError(res,404,'Expense '+id+' was not found.');
+    if(!canAllocateReimbursement(req,expense))return reimbursementTransferError(res,403,'You cannot reimburse '+id+'.');
+    const pending=expenseRefunds.reimbursementPosition(s,expense).pending,recipient=ledgerConnections.claimantAccount(expense);
+    const error=transferReimbursements.expenseEligibility(expense,pending);
+    const transfers=error?[]:(byRecipient.get(recipient)||[]).flatMap(transfer=>{
+      if(!accessible.has(transfer.id))accessible.set(transfer.id,canUseReimbursementTransfer(req,s,transfer,cards));
+      if(!accessible.get(transfer.id))return [];
+      const plan=transferReimbursements.validate(s,expense,transfer,pending,context);
+      return plan.error?[]:[plan];
+    }).sort((a,b)=>b.date.localeCompare(a.date)||b.transferId.localeCompare(a.transferId));
+    options.push({expenseId:id,pending,recipient,transfers,error});
+  }
+  return res.json({success:true,expenses:options,...(options.length===1?options[0]:{})});
+}
+router.get('/api/expenses/:id/reimbursement-transfers',(req,res)=>reimbursementTransferOptions(req,res,[req.params.id]));
+router.get('/api/expenses/reimbursements/transfer-options',(req,res)=>{
+  const ids=[...new Set(String(req.query.expenseIds||'').split(',').map(x=>x.trim()).filter(Boolean))];
+  return reimbursementTransferOptions(req,res,ids);
 });
-router.post('/api/expenses/:id/reimburse-from-transfer', (req,res) => {
-  if(!canApprove(req))return res.status(403).json({success:false,error:'Only accounting/admin can reimburse.'});
-  const s=loadStore(),e=s.expenses[req.params.id],b=req.body||{},reason=String(b.reason||'').trim();
-  if(!e)return res.status(404).json({success:false,error:'Expense not found.'});
-  if(!canApproveExpenseNature(req,e))return res.status(403).json({success:false,error:'You cannot reimburse this accounting entity.'});
-  const transfer=(s.transfers||[]).find(t=>t.id===String(b.transferId||''));
-  if(!transfer)return res.status(404).json({success:false,error:'Transfer not found.'});
-  // Reconciliation access permits allocating a completed transaction, not
-  // making a payment. Ordinary reimbursement paying-account rights are unchanged.
-  if(!canAccessBankReconciliation(req,s,transfer.fromNature||transfer.nature,transfer.fromAccount)||!accountVisibleToReq(req,transfer.toAccount)||!approvalNatures(req).includes(transfer.toNature||transfer.nature))return res.status(403).json({success:false,error:'This transfer is not available to your accounting role.'});
-  if(reason.length<10)return res.status(400).json({success:false,error:'Explain the confirmed transfer-to-expense allocation (at least 10 characters).'});
-  const existing=(e.reimbursementPayments||[]).find(p=>p.settledByTransferId===transfer.id);
-  if(existing)return res.json({success:true,already:true,expense:e,transferId:transfer.id,ledgerMovementCreated:false});
-  const due=expenseRefunds.reimbursementPosition(s,e).pending,plan=transferReimbursements.validate(s,e,transfer,due);
-  if(plan.error)return res.status(409).json({success:false,error:plan.error});
-  // Compare the actual source and recipient balances before saving. Allocation
-  // must never alter cash, the bank match, the original payment or the expense.
-  const sourceNature=transfer.fromNature||transfer.nature,recipientNature=transfer.toNature||transfer.nature;
-  const before=[recordedAccountBalance(s,sourceNature,transfer.fromAccount),recordedAccountBalance(s,recipientNature,transfer.toAccount)];
-  const payment=transferReimbursements.apply(s,e,transfer,plan,reason,req.user&&req.user.username||'admin');
-  e.reimbursementStatus=expenseRefunds.reimbursementPosition(s,e).pending<=0?'reimbursed':'partially_reimbursed';
-  const after=[recordedAccountBalance(s,sourceNature,transfer.fromAccount),recordedAccountBalance(s,recipientNature,transfer.toAccount)];
-  if(before.some((amount,i)=>roundMoney(amount)!==roundMoney(after[i])))return res.status(409).json({success:false,error:'Allocation would change an existing account balance; nothing was saved.'});
-  audit(s,req,'REIMBURSEMENT_LINKED_TO_TRANSFER','expense',e.id,{nature:e.nature,account:transfer.fromAccount,paymentId:payment.id,after:payment,note:reason});
-  audit(s,req,'TRANSFER_REIMBURSEMENT_ALLOCATED','transfer',transfer.id,{nature:sourceNature,account:transfer.fromAccount,after:transfer.reimbursementAllocations,note:reason});
-  saveStore(s);res.json({success:true,expense:e,transferId:transfer.id,ledgerMovementCreated:false,accountBalancesUnchanged:true});
-});
+
+function saveReimbursementTransferAllocation(req,res,legacyExpenseId=''){
+  if(!canApprove(req))return reimbursementTransferError(res,403,'Only accounting/admin can reimburse.');
+  const b=req.body||{},reason=String(b.reason||'').trim(),requestId=String(b.requestId||'').trim();
+  if(reason.length<10)return reimbursementTransferError(res,400,'Explain the confirmed transfer allocation in at least 10 characters.');
+  if((!legacyExpenseId||requestId)&&!/^[A-Za-z0-9_-]{10,100}$/.test(requestId))return reimbursementTransferError(res,400,'Reopen the allocation form to get a new request ID.');
+  const input=legacyExpenseId?[{expenseId:legacyExpenseId,transferId:b.transferId,amount:b.amount}]:b.allocations;
+  if(!Array.isArray(input)||!input.length||input.length>60)return reimbursementTransferError(res,400,'Choose 1 to 60 payment allocations.');
+
+  const s=loadStore(),context=transferReimbursements.prepare(s,bankStatementBookKey),cards=loadCreditCards();
+  const transfers=new Map((s.transfers||[]).map(transfer=>[transfer.id,transfer]));
+  const checkedTransfers=new Map(),positions=new Map(),pairs=new Set(),items=[];
+  const cents=transferReimbursements.cents;
+  for(const item of input){
+    const id=String(item?.expenseId||'').trim(),transferId=String(item?.transferId||'').trim(),expense=s.expenses[id],transfer=transfers.get(transferId);
+    if(!expense||!transfer)return reimbursementTransferError(res,404,'A selected expense or transfer was not found.');
+    if(!canAllocateReimbursement(req,expense))return reimbursementTransferError(res,403,'You cannot reimburse '+id+'.');
+    if(!checkedTransfers.has(transferId))checkedTransfers.set(transferId,canUseReimbursementTransfer(req,s,transfer,cards));
+    if(!checkedTransfers.get(transferId))return reimbursementTransferError(res,403,'This transfer is not available to your accounting role.');
+    if(!positions.has(id))positions.set(id,expenseRefunds.reimbursementPosition(s,expense).pending);
+    const pair=id+'|'+transferId;
+    if(pairs.has(pair))return reimbursementTransferError(res,400,'Combine repeated allocations to the same expense and transfer into one amount.');
+    pairs.add(pair);
+    if(legacyExpenseId&&!requestId&&item.amount==null&&(expense.reimbursementPayments||[]).some(payment=>payment.settledByTransferId===transferId)){
+      return res.json({success:true,already:true,expense,transferId,ledgerMovementCreated:false});
+    }
+    const value=item.amount==null&&legacyExpenseId?positions.get(id):item.amount,amount=cents(value);
+    if(!['string','number'].includes(typeof value)||!Number.isSafeInteger(amount)||amount<=0||Math.abs(Number(value)*100-amount)>.00001){
+      return reimbursementTransferError(res,400,'Enter each allocation in rupees and paise, greater than zero.');
+    }
+    items.push({expense,transfer,amount,pair});
+  }
+  if(requestId&&context.requests.has(requestId)){
+    const existing=context.requests.get(requestId);
+    const same=existing.length===items.length&&items.every(({pair,amount})=>existing.some(({expenseId,payment})=>
+      pair===expenseId+'|'+payment.settledByTransferId&&amount===cents(payment.amount)&&reason===payment.note));
+    if(!same||existing.some(item=>item.undone))return reimbursementTransferError(res,409,'This request has already been used or reversed. Reopen the form before making a new allocation.');
+    return res.json({success:true,already:true,total:items.reduce((sum,item)=>sum+item.amount,0)/100,ledgerMovementCreated:false});
+  }
+  const expenseApplied=new Map(),transferApplied=new Map(),accounts=new Map();
+  for(const item of items){
+    const {expense,transfer,amount}=item,pending=positions.get(expense.id);
+    const plan=transferReimbursements.validate(s,expense,transfer,pending,context);
+    if(plan.error)return reimbursementTransferError(res,409,transfer.id+' · '+plan.error);
+    const totalForExpense=(expenseApplied.get(expense.id)||0)+amount,totalForTransfer=(transferApplied.get(transfer.id)||0)+amount;
+    if(totalForExpense>cents(pending))return reimbursementTransferError(res,409,'Allocations exceed the amount still due for '+expense.id+'.');
+    if(totalForTransfer>cents(plan.available))return reimbursementTransferError(res,409,'Allocations exceed the unused balance of '+transfer.id+'. Refresh the payment list.');
+    expenseApplied.set(expense.id,totalForExpense);
+    transferApplied.set(transfer.id,totalForTransfer);
+    item.plan={...plan,amount:amount/100,previousAllocations:context.used.get(transfer.id)};
+    const recipientNature=transfer.toNature||transfer.nature;
+    for(const [nature,account] of [[plan.sourceNature,plan.account],[recipientNature,plan.recipient]]){
+      const key=nature+'|'+account;
+      if(!accounts.has(key))accounts.set(key,{nature,account,balance:recordedAccountBalance(s,nature,account)});
+    }
+  }
+  const now=new Date().toISOString(),by=req.user.username||'admin',affected=new Set();
+  for(const item of items){
+    item.payment=transferReimbursements.apply(item.expense,item.transfer,item.plan,reason,by,now,requestId);
+    affected.add(item.expense);
+  }
+  for(const expense of affected)expense.reimbursementStatus=expenseRefunds.reimbursementPosition(s,expense).pending<=0?'reimbursed':'partially_reimbursed';
+  for(const {nature,account,balance} of accounts.values()){
+    if(roundMoney(recordedAccountBalance(s,nature,account))!==roundMoney(balance)){
+      return reimbursementTransferError(res,409,'Allocation would change an existing account balance. No allocations were saved.');
+    }
+  }
+  for(const {expense,transfer,plan,payment} of items){
+    audit(s,req,'REIMBURSEMENT_LINKED_TO_TRANSFER','expense',expense.id,{nature:expense.nature,account:plan.account,paymentId:payment.id,after:payment,note:reason});
+    audit(s,req,'TRANSFER_REIMBURSEMENT_ALLOCATED','transfer',transfer.id,{nature:plan.sourceNature,account:plan.account,after:transfer.reimbursementAllocations,note:reason});
+  }
+  saveStore(s);
+  return res.json({success:true,expenses:[...affected],total:items.reduce((sum,item)=>sum+item.amount,0)/100,
+    ...(legacyExpenseId?{expense:items[0].expense,transferId:items[0].transfer.id}:{}),ledgerMovementCreated:false,accountBalancesUnchanged:true});
+}
+router.post('/api/expenses/:id/reimburse-from-transfer',(req,res)=>saveReimbursementTransferAllocation(req,res,req.params.id));
+router.post('/api/expenses/reimbursements/link-existing-payments',(req,res)=>saveReimbursementTransferAllocation(req,res));
 
 function reimbursementSourceReplacementRecords(s,expenseId,paymentId){
   return transferReimbursements.sourceReplacements(s).filter(record=>record.expenseId===expenseId&&record.reimbursementPaymentId===paymentId);
@@ -4476,7 +4560,7 @@ router.post('/api/expenses/:id/reimbursements/:paymentId/undo',(req,res)=>{
   if(transferReimbursements.replacementForPayment(s,e.id,removed.id))return res.status(409).json({success:false,error:'This reimbursement has a linked payment-source replacement. Its cash handover, deposit and bank return must remain together and cannot be undone independently.'});
   e.reimbursementPayments.splice(index,1);
   if(removed.settledByTransferId){const transfer=(s.transfers||[]).find(t=>t.id===removed.settledByTransferId);if(transfer)transfer.reimbursementAllocations=(transfer.reimbursementAllocations||[]).filter(a=>!(a.expenseId===e.id&&a.paymentId===removed.id));}
-  e.reimbursementAmount=roundMoney(e.reimbursementPayments.reduce((sum,p)=>sum+num(p.amount),0));
+  e.reimbursementAmount=removed.settledByTransferId&&e.reimbursementAmount!=null?roundMoney(Math.max(0,num(e.reimbursementAmount)-num(removed.amount))):roundMoney(e.reimbursementPayments.reduce((sum,p)=>sum+num(p.amount),0));
   const due=expenseRefunds.reimbursementPosition(s,e).pending;
   e.reimbursementStatus=due>0?(e.reimbursementAmount>0?'partially_reimbursed':'pending'):'reimbursed';
   const reversal={payment:removed,reason,undoneBy:req.user&&req.user.username||'owner',undoneAt:new Date().toISOString()};

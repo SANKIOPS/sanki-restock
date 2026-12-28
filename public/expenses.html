@@ -393,13 +393,17 @@
   </div></dialog>
 
   <dialog id="transferReimburseDlg"><div class="dlg">
-    <h3>Link existing transfer to reimbursement</h3>
-    <p class="sub">Use money already transferred to the account that funded this expense. The original transfer, proof and bank match remain unchanged. No new bank debit or recipient credit is created.</p>
+    <h3>Link existing payments</h3>
+    <p class="sub">Apply money already transferred to the account that funded the expense. Choose the amount to apply from each payment.</p>
     <div id="transferReimburseSummary" class="sub"></div>
+    <div class="fld"><label for="transferReimburseClaim">Expense to reimburse</label><select id="transferReimburseClaim"></select></div>
     <div class="fld"><label for="transferReimburseSelect">Verified existing transfer</label><select id="transferReimburseSelect"></select></div>
-    <div class="fld"><label for="transferReimburseReason">Confirmed allocation / reason — required</label><textarea id="transferReimburseReason" rows="3"></textarea></div>
-    <div class="row-actions"><button class="btn green" id="transferReimburseSave" disabled>Confirm link — no new payment</button><button class="btn ghost" id="transferReimburseCancel">Cancel</button></div>
-    <div class="msg" id="transferReimburseMsg"></div>
+    <div class="fld"><label for="transferReimburseAmount">Amount to apply ₹</label><input id="transferReimburseAmount" type="number" min=".01" step=".01" inputmode="decimal"></div>
+    <button type="button" class="btn ghost" id="transferReimburseAdd" disabled>Add allocation</button>
+    <div id="transferReimburseQueue" class="payment-history"></div>
+    <div class="fld"><label for="transferReimburseReason">Allocation reason (required)</label><textarea id="transferReimburseReason" rows="3"></textarea></div>
+    <div class="row-actions"><button class="btn green" id="transferReimburseSave" disabled>Confirm allocation</button><button class="btn ghost" id="transferReimburseCancel">Cancel</button></div>
+    <div class="msg" id="transferReimburseMsg" role="status" aria-live="polite"></div>
   </div></dialog>
 
   <dialog id="replaceReimburseSourceDlg"><div class="dlg">
@@ -996,12 +1000,16 @@
     function reimbursementUndoButton(e){
       if(!cfg.isOwner)return '';
       var payment=(e.reimbursementPayments||[]).slice(-1)[0];
-      if(!payment||(payment.sourceReplacements||[]).length)return '';
+      if(!payment||payment.settledByTransferId||(payment.sourceReplacements||[]).length)return '';
       return '<button class="btn mini ghost" onclick="undoReimbursement(\''+esc(e.id)+'\',\''+esc(payment.id)+'\','+Number(payment.amount||0)+')">Undo reimbursement '+fmt(payment.amount||0)+'</button>';
     }
     function reimbursementReferenceHtml(e,p){
       var replacements=p.sourceReplacements||[],html='<div><b>'+esc(p.transactionReference||e.id+'/'+p.id)+'</b> · '+esc(p.date||'')+' · '+esc(p.account||'')+'</div>';
       if(p.settledByTransferId)html+='<div><b>'+esc(p.settledByTransferId)+'</b> · '+esc(p.date)+'</div><div class="muted">'+esc(p.note||'')+'</div>';
+      if(p.settledByTransferId){
+        if(p.transferAllocationEvidence?.bankReference)html+='<div class="muted">Bank ref '+esc(p.transferAllocationEvidence.bankReference)+'</div>';
+        if(cfg.isOwner)html+='<button class="btn mini ghost" onclick="undoReimbursement(\''+esc(e.id)+'\',\''+esc(p.id)+'\','+Number(p.amount||0)+')">Undo allocation '+fmt(p.amount)+'</button>';
+      }
       replacements.forEach(function(record){html+='<div class="muted"><b>'+esc(record.id)+'</b> · source replaced '+fmt(record.amount)+' · '+esc(record.cashSource&&record.cashSource.account||'')+' → '+esc(record.claimant&&record.claimant.cashAccount||'')+' → '+esc(record.claimant&&record.claimant.bankAccount||'')+' → '+esc(record.returnAccount&&record.returnAccount.account||'')+'</div>';});
       if(cfg.isOwner&&p.sourceReplacementEligible)html+='<button class="btn mini ghost" style="margin-top:4px" onclick="openReimbursementSourceReplacement(\''+esc(e.id)+'\',\''+esc(p.id)+'\')">Replace payment source</button>';
       return html;
@@ -2139,31 +2147,127 @@
       }).catch(function(error){el('payMsg').textContent=error&&error.message||'Could not record payment. Retry without changing the form; it cannot post the same request twice.';}).finally(function(){paySubmitting=false;paymentControls.forEach(function(entry){entry[0].disabled=entry[1];});if(payMode==='vendor')updateVendorPaymentSelection(false);});
     });
 
-    var transferReimburseExpense='',transferReimburseRevision=0,transferReimburseSaving=false;
-    window.openTransferReimburse=function(id){
-      var revision=++transferReimburseRevision;transferReimburseExpense=id;
-      el('transferReimburseSummary').textContent=id+' · '+((expensesById[id]||{}).vendor||'');
+    var transferReimburseRevision=0,transferReimburseSaving=false,transferReimburseRequest='';
+    var transferReimburseClaims=[],transferReimburseQueue=[];
+    function allocationPaise(amount){return Math.round(Number(amount||0)*100);}
+    function pendingAllocation(claimId){
+      var claim=transferReimburseClaims.find(function(item){return item.expenseId===claimId;});
+      return claim?allocationPaise(claim.pending)-transferReimburseQueue.reduce(function(sum,item){return sum+(item.expenseId===claimId?allocationPaise(item.amount):0);},0):0;
+    }
+    function availableAllocation(payment){
+      return allocationPaise(payment.available)-transferReimburseQueue.reduce(function(sum,item){return sum+(item.transferId===payment.transferId?allocationPaise(item.amount):0);},0);
+    }
+    function selectedTransferClaim(){return transferReimburseClaims.find(function(item){return item.expenseId===el('transferReimburseClaim').value;});}
+    function selectedReimburseTransfer(){return (selectedTransferClaim()?.transfers||[]).find(function(item){return item.transferId===el('transferReimburseSelect').value;});}
+    function draftTransferAllocation(){
+      var claim=selectedTransferClaim(),payment=selectedReimburseTransfer(),value=el('transferReimburseAmount').value,amount=allocationPaise(value);
+      if(!claim||!payment||!(amount>0)||!Number.isSafeInteger(amount)||Math.abs(Number(value)*100-amount)>.00001)return null;
+      if(amount>pendingAllocation(claim.expenseId)||amount>availableAllocation(payment))return null;
+      if(transferReimburseQueue.some(function(item){return item.expenseId===claim.expenseId&&item.transferId===payment.transferId;}))return null;
+      return {expenseId:claim.expenseId,transferId:payment.transferId,amount:amount/100};
+    }
+    function updateTransferReimburseButtons(){
+      var entry=draftTransferAllocation();
+      el('transferReimburseAdd').disabled=transferReimburseSaving||!entry||transferReimburseQueue.length>=60;
+      el('transferReimburseSave').disabled=transferReimburseSaving||(!entry&&!transferReimburseQueue.length);
+    }
+    function renderTransferReimburseChoices(preferredClaim){
+      var claims=transferReimburseClaims.filter(function(claim){return pendingAllocation(claim.expenseId)>0;});
+      var claim=claims.find(function(item){return item.expenseId===preferredClaim;})||claims[0];
+      el('transferReimburseClaim').innerHTML=claims.length?claims.map(function(item){
+        return '<option value="'+esc(item.expenseId)+'">'+esc(item.expenseId+' · '+((expensesById[item.expenseId]||{}).vendor||'Expense')+' · '+fmt(pendingAllocation(item.expenseId)/100)+' due')+'</option>';
+      }).join(''):'<option value="">Selected expenses covered</option>';
+      el('transferReimburseClaim').value=claim?.expenseId||'';
+      var payments=(claim?.transfers||[]).filter(function(payment){
+        return availableAllocation(payment)>0&&!transferReimburseQueue.some(function(item){return item.expenseId===claim.expenseId&&item.transferId===payment.transferId;});
+      });
+      el('transferReimburseSelect').innerHTML='<option value="">Select a verified transfer</option>'+payments.map(function(payment){
+        var label=payment.transferId+' · '+payment.date+' · '+payment.account+' → '+payment.recipient+' · '+fmt(availableAllocation(payment)/100)+' available';
+        return '<option value="'+esc(payment.transferId)+'">'+esc(label+(payment.bankReference?' · '+payment.bankReference:''))+'</option>';
+      }).join('');
+      el('transferReimburseSelect').value='';
+      el('transferReimburseAmount').value='';
+      el('transferReimburseAmount').max='';
+      var note=claim?.error||'';
+      if(!note&&claim&&!payments.length)note='No unused verified transfer to '+(claim.recipient||'the funding account')+' was found. Check the recipient and the finalized debit on the paying account.';
+      el('transferReimburseMsg').textContent=note;
+      var total=transferReimburseQueue.reduce(function(sum,item){return sum+allocationPaise(item.amount);},0);
+      el('transferReimburseSummary').textContent=transferReimburseClaims.length+' selected reimbursement'+(transferReimburseClaims.length===1?'':'s')+(total?' · '+fmt(total/100)+' ready to apply':'');
+      el('transferReimburseQueue').innerHTML=transferReimburseQueue.map(function(item,index){
+        return '<div class="payment-entry"><span>'+esc(item.expenseId+' · '+item.transferId)+'</span><b>'+esc(fmt(item.amount))+'</b><button type="button" class="btn mini ghost" data-remove-transfer-allocation="'+index+'">Remove</button></div>';
+      }).join('');
+      updateTransferReimburseButtons();
+    }
+    window.openTransferReimburse=function(ids){
+      if(transferReimburseSaving)return;
+      ids=Array.isArray(ids)?Array.from(new Set(ids)):ids?[ids]:[];
+      if(!ids.length||ids.length>60){setMsg('Select 1 to 60 pending reimbursements.',false);return;}
+      var revision=++transferReimburseRevision;
+      transferReimburseClaims=[];transferReimburseQueue=[];
+      transferReimburseRequest='RLA-'+Date.now()+'-'+Math.random().toString(36).slice(2,10);
+      el('transferReimburseSummary').textContent=ids.length===1?ids[0]+' · '+((expensesById[ids[0]]||{}).vendor||''):'Loading '+ids.length+' selected reimbursements';
+      el('transferReimburseClaim').innerHTML='';
       el('transferReimburseSelect').innerHTML='<option value="">Loading verified transfers…</option>';
-      el('transferReimburseReason').value='';el('transferReimburseMsg').textContent='';el('transferReimburseSave').disabled=true;el('transferReimburseDlg').showModal();
-      api('/api/expenses/'+encodeURIComponent(id)+'/reimbursement-transfers').then(function(d){
-        if(revision!==transferReimburseRevision||transferReimburseExpense!==id)return;
-        if(!d.success){el('transferReimburseMsg').textContent=d.error;return;}
-        el('transferReimburseSelect').innerHTML='<option value="">Select the confirmed transfer</option>'+d.transfers.map(function(t){return '<option value="'+esc(t.transferId)+'">'+esc(t.transferId+' · '+t.date+' · '+t.account+' → '+t.recipient+' · '+fmt(t.amount))+'</option>';}).join('');
-        el('transferReimburseSave').disabled=!d.transfers.length;
-        el('transferReimburseMsg').textContent=d.transfers.length?'Only exact-principal transfers with finalized source-bank evidence are shown.':'No eligible transfer found. Check the paying/recipient accounts, principal and finalized bank evidence; do not record another payment.';
-      }).catch(function(error){if(revision===transferReimburseRevision)el('transferReimburseMsg').textContent=error.message||'Could not load verified transfers.';});
+      el('transferReimburseQueue').innerHTML='';
+      el('transferReimburseAmount').value='';el('transferReimburseReason').value='';
+      el('transferReimburseMsg').textContent='';updateTransferReimburseButtons();
+      if(!el('transferReimburseDlg').open)el('transferReimburseDlg').showModal();
+      var endpoint=ids.length===1?'/api/expenses/'+encodeURIComponent(ids[0])+'/reimbursement-transfers':'/api/expenses/reimbursements/transfer-options?expenseIds='+encodeURIComponent(ids.join(','));
+      api(endpoint).then(function(data){
+        if(revision!==transferReimburseRevision)return;
+        if(!data.success){el('transferReimburseMsg').textContent=data.error;return;}
+        transferReimburseClaims=data.expenses;
+        renderTransferReimburseChoices(ids[0]);
+      }).catch(function(error){
+        if(revision===transferReimburseRevision)el('transferReimburseMsg').textContent=error.message||'Could not load verified transfers.';
+      });
+    };
+    el('transferReimburseClaim').onchange=function(){renderTransferReimburseChoices(this.value);};
+    el('transferReimburseSelect').onchange=function(){
+      var claim=selectedTransferClaim(),payment=selectedReimburseTransfer();
+      var maximum=claim&&payment?Math.min(pendingAllocation(claim.expenseId),availableAllocation(payment))/100:0;
+      el('transferReimburseAmount').max=maximum||'';
+      el('transferReimburseAmount').value=maximum?String(maximum):'';
+      el('transferReimburseMsg').textContent=maximum?fmt(maximum)+' can be applied to this expense.':'';
+      updateTransferReimburseButtons();
+    };
+    el('transferReimburseAmount').oninput=updateTransferReimburseButtons;
+    el('transferReimburseAdd').onclick=function(){
+      if(transferReimburseSaving||transferReimburseQueue.length>=60)return;
+      var entry=draftTransferAllocation();
+      if(!entry)return;
+      transferReimburseQueue.push(entry);
+      renderTransferReimburseChoices(entry.expenseId);
+    };
+    el('transferReimburseQueue').onclick=function(event){
+      var button=event.target.closest('[data-remove-transfer-allocation]');
+      if(!button||transferReimburseSaving)return;
+      transferReimburseQueue.splice(Number(button.dataset.removeTransferAllocation),1);
+      renderTransferReimburseChoices(el('transferReimburseClaim').value);
     };
     el('transferReimburseCancel').onclick=function(){if(!transferReimburseSaving){transferReimburseRevision++;el('transferReimburseDlg').close();}};
     el('transferReimburseDlg').addEventListener('cancel',function(event){if(transferReimburseSaving)event.preventDefault();else transferReimburseRevision++;});
     el('transferReimburseSave').onclick=function(){
       if(transferReimburseSaving)return;
-      var id=transferReimburseExpense,transferId=el('transferReimburseSelect').value,reason=el('transferReimburseReason').value.trim();
-      if(!transferId||reason.length<10){el('transferReimburseMsg').textContent='Select a verified transfer and enter a confirmed allocation reason of at least 10 characters.';return;}
-      transferReimburseSaving=true;el('transferReimburseSave').disabled=true;el('transferReimburseSelect').disabled=true;el('transferReimburseReason').disabled=true;
-      api('/api/expenses/'+encodeURIComponent(id)+'/reimburse-from-transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transferId:transferId,reason:reason})}).then(function(d){
-        if(!d.success){el('transferReimburseMsg').textContent=d.error||'Could not link the transfer.';return;}
-        transferReimburseRevision++;el('transferReimburseDlg').close();loadReimbursements();setMsg(id+' reimbursed using '+transferId+'. Original transfer and account balances unchanged; no new payment created.',true);
-      }).catch(function(error){el('transferReimburseMsg').textContent=error.message||'Could not link the transfer. Retrying the same link cannot create a duplicate.';}).finally(function(){transferReimburseSaving=false;el('transferReimburseSave').disabled=false;el('transferReimburseSelect').disabled=false;el('transferReimburseReason').disabled=false;});
+      var entry=draftTransferAllocation(),reason=el('transferReimburseReason').value.trim();
+      if(el('transferReimburseSelect').value&&!entry){
+        el('transferReimburseMsg').textContent='Enter an amount within the transfer’s available balance and the reimbursement still due.';return;
+      }
+      var allocations=entry?transferReimburseQueue.concat(entry):transferReimburseQueue.slice();
+      if(!allocations.length||allocations.length>60||reason.length<10){
+        el('transferReimburseMsg').textContent='Choose payment allocations and enter a reason of at least 10 characters.';return;
+      }
+      transferReimburseSaving=true;
+      var controls=['transferReimburseClaim','transferReimburseSelect','transferReimburseAmount','transferReimburseReason','transferReimburseCancel'];
+      controls.forEach(function(id){el(id).disabled=true;});updateTransferReimburseButtons();
+      api('/api/expenses/reimbursements/link-existing-payments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        allocations:allocations,reason:reason,requestId:transferReimburseRequest
+      })}).then(function(data){
+        if(!data.success){el('transferReimburseMsg').textContent=data.error||'Could not apply the payments.';return;}
+        transferReimburseRevision++;el('transferReimburseDlg').close();loadReimbursements();
+        setMsg(fmt(data.total)+' applied to reimbursement from existing payments.',true);
+      }).catch(function(error){el('transferReimburseMsg').textContent=error.message||'Could not apply the payments. Retry with the same allocations.';})
+        .finally(function(){transferReimburseSaving=false;controls.forEach(function(id){el(id).disabled=false;});updateTransferReimburseButtons();});
     };
 
     var replaceReimburseSourceExpense='',replaceReimburseSourcePayment='',replaceReimburseSourceRevision=0,replaceReimburseSourceSaving=false,replaceReimburseSourceOptions=null,replaceReimburseSourceRequestId='';
@@ -2222,12 +2326,12 @@
       api('/api/expenses/reimbursements'+q).then(function(d){
         if(!d.success){el('rtable').textContent=d.error||'Could not load.';return;} expensesById={}; d.reimbursements.forEach(function(e){expensesById[e.id]=e;});
         var reimbursedTotal=d.reimbursements.reduce(function(n,e){return n+(Number(e.reimbursementAmount)||0);},0),closingTotal=d.reimbursements.reduce(function(n,e){return n+(Number(e.closingBalance)||0);},0);
-        el('rstats').innerHTML='<div class="stat"><div class="k">Pending reimbursement</div><div class="v">'+fmt(d.pendingTotal)+'</div></div><div class="stat"><div class="k">Reimbursed</div><div class="v">'+fmt(reimbursedTotal)+'</div></div><div class="stat"><div class="k">Closing balance</div><div class="v">'+fmt(closingTotal)+'</div></div><div class="row-actions"><span id="reimburseSelectedTotal" class="muted">0 selected · '+fmt(0)+'</span><button class="btn green" id="reimburseSelected" disabled>Reimburse selected</button>'+(cfg.isOwner?'<button class="btn ghost" id="historicalReimburseSelected" disabled>Mark previously reimbursed</button>':'')+'</div>';
+        el('rstats').innerHTML='<div class="stat"><div class="k">Pending reimbursement</div><div class="v">'+fmt(d.pendingTotal)+'</div></div><div class="stat"><div class="k">Reimbursed</div><div class="v">'+fmt(reimbursedTotal)+'</div></div><div class="stat"><div class="k">Closing balance</div><div class="v">'+fmt(closingTotal)+'</div></div><div class="row-actions"><span id="reimburseSelectedTotal" class="muted">0 selected · '+fmt(0)+'</span><button class="btn green" id="reimburseSelected" disabled>Reimburse selected</button><button class="btn ghost" id="linkReimburseSelected" disabled>Link existing payments</button>'+(cfg.isOwner?'<button class="btn ghost" id="historicalReimburseSelected" disabled>Mark previously reimbursed</button>':'')+'</div>';
         if(!d.reimbursements.length){el('rtable').innerHTML='<span class="muted">No reimbursements found.</span>';return;}
         var people={},personOrder=[];d.reimbursements.forEach(function(e){var person=reimbursementPerson(e),key=person.toLowerCase();if(!people[key]){people[key]={name:person,items:[],due:0};personOrder.push(key);}var due=Math.max(0,(e.personalPaidAmount||0)-(e.reimbursementAmount||0));people[key].items.push(e);people[key].due+=due;});
-        el('rtable').innerHTML='<div class="row-actions"><label><input type="checkbox" id="reimburseSelectAll" aria-label="Select all pending reimbursements"> Select every pending transaction</label></div><div class="claim-list">'+personOrder.map(function(key){var group=people[key],safeKey='rp-'+key.replace(/[^a-z0-9]+/g,'-');return '<details class="claim-card reimbursement-person"><summary><div class="claim-main"><div class="claim-desc">'+esc(group.name)+'<div class="claim-vendor">'+group.items.length+' transaction'+(group.items.length===1?'':'s')+'</div></div><div class="claim-amount">Closing balance '+fmt(group.due)+'</div></div></summary><div class="claim-detail"><div class="row-actions"><label><input type="checkbox" class="reimburse-person-select" data-person="'+esc(safeKey)+'"> Select all pending for '+esc(group.name)+'</label></div><table class="resp"><thead><tr><th></th><th>Date</th><th>Expense / vendor</th><th>Transaction reference</th><th>Proof</th><th>Original</th><th>Reimbursed</th><th>Closing balance</th><th>Status</th><th></th></tr></thead><tbody>'+group.items.map(function(e){var due=e.closingBalance!=null?e.closingBalance:Math.max(0,(e.personalPaidAmount||0)-(e.reimbursementAmount||0)),refs=(e.reimbursementPayments||[]).map(function(p){return reimbursementReferenceHtml(e,p);}).join('<br>')||'—',reimburseProof=(e.reimbursementPayments||[]).slice().reverse().find(function(p){return p.proof||(p.proofs||[]).length;}),proofs=reimburseProof?proofGallery(reimburseProof.proofs||[reimburseProof.proof],'Reimbursement'):proofGallery(e.purchasePaymentProofs||[e.purchasePaymentProof],'Personal payment');return '<tr><td data-label="Select">'+(due>0?'<input type="checkbox" class="reimburse-select '+esc(safeKey)+'" value="'+esc(e.id)+'" data-due="'+due+'" aria-label="Select '+esc(e.id)+'">':'')+'</td><td data-label="Date">'+esc(e.date)+'</td><td data-label="Expense / vendor"><b>'+esc(e.id)+'</b><div>'+esc(e.vendor||e.particulars||'—')+'</div></td><td data-label="Transaction reference">'+refs+'</td><td data-label="Proof">'+(proofs||'—')+'</td><td data-label="Original">'+fmt(e.personalPaidAmount)+'</td><td data-label="Reimbursed">'+fmt(e.reimbursementAmount||0)+'</td><td data-label="Closing balance"><b>'+fmt(due)+'</b></td><td data-label="Status"><span class="badge b-'+esc(e.reimbursementStatus)+'">'+esc(e.reimbursementStatus)+'</span></td><td data-label=""><div class="row-actions">'+(due>0?'<button class="btn mini green" onclick="openReimburse(\''+e.id+'\',false)">Reimburse full</button><button class="btn mini ghost" onclick="openReimburse(\''+e.id+'\',true)">Split / partial</button><button class="btn mini ghost" onclick="openTransferReimburse(\''+e.id+'\')">Link existing transfer</button>'+(cfg.isOwner?'<button class="btn mini ghost" onclick="openHistoricalReimbursement(\''+e.id+'\')">Mark previously reimbursed</button>':''):'')+reimbursementUndoButton(e)+'</div></td></tr>';}).join('')+'</tbody></table></div></details>';}).join('')+'</div>';
-        function updateReimburseSelection(){var boxes=document.querySelectorAll('.reimburse-select:checked'),total=0;Array.prototype.forEach.call(boxes,function(x){total+=Number(x.getAttribute('data-due'))||0;});el('reimburseSelectedTotal').textContent=boxes.length+' selected · '+fmt(total);el('reimburseSelected').disabled=boxes.length<2;if(el('historicalReimburseSelected'))el('historicalReimburseSelected').disabled=boxes.length<1;}
-        Array.prototype.forEach.call(document.querySelectorAll('.reimburse-select'),function(x){x.addEventListener('change',updateReimburseSelection);});Array.prototype.forEach.call(document.querySelectorAll('.reimburse-person-select'),function(x){x.addEventListener('change',function(){var checked=this.checked,person=this.getAttribute('data-person');Array.prototype.forEach.call(document.querySelectorAll('.reimburse-select.'+person),function(box){box.checked=checked;});updateReimburseSelection();});});el('reimburseSelectAll').addEventListener('change',function(){var checked=this.checked;Array.prototype.forEach.call(document.querySelectorAll('.reimburse-select,.reimburse-person-select'),function(x){x.checked=checked;});updateReimburseSelection();});el('reimburseSelected').addEventListener('click',openBatchReimburse);if(el('historicalReimburseSelected'))el('historicalReimburseSelected').addEventListener('click',function(){openHistoricalReimbursement(Array.prototype.map.call(document.querySelectorAll('.reimburse-select:checked'),function(x){return x.value;}));});
+        el('rtable').innerHTML='<div class="row-actions"><label><input type="checkbox" id="reimburseSelectAll" aria-label="Select all pending reimbursements"> Select every pending transaction</label></div><div class="claim-list">'+personOrder.map(function(key){var group=people[key],safeKey='rp-'+key.replace(/[^a-z0-9]+/g,'-');return '<details class="claim-card reimbursement-person"><summary><div class="claim-main"><div class="claim-desc">'+esc(group.name)+'<div class="claim-vendor">'+group.items.length+' transaction'+(group.items.length===1?'':'s')+'</div></div><div class="claim-amount">Closing balance '+fmt(group.due)+'</div></div></summary><div class="claim-detail"><div class="row-actions"><label><input type="checkbox" class="reimburse-person-select" data-person="'+esc(safeKey)+'"> Select all pending for '+esc(group.name)+'</label></div><table class="resp"><thead><tr><th></th><th>Date</th><th>Expense / vendor</th><th>Transaction reference</th><th>Proof</th><th>Original</th><th>Reimbursed</th><th>Closing balance</th><th>Status</th><th></th></tr></thead><tbody>'+group.items.map(function(e){var due=e.closingBalance!=null?e.closingBalance:Math.max(0,(e.personalPaidAmount||0)-(e.reimbursementAmount||0)),refs=(e.reimbursementPayments||[]).map(function(p){return reimbursementReferenceHtml(e,p);}).join('<br>')||'—',reimburseProof=(e.reimbursementPayments||[]).slice().reverse().find(function(p){return p.proof||(p.proofs||[]).length;}),proofs=reimburseProof?proofGallery(reimburseProof.proofs||[reimburseProof.proof],'Reimbursement'):proofGallery(e.purchasePaymentProofs||[e.purchasePaymentProof],'Personal payment');return '<tr><td data-label="Select">'+(due>0?'<input type="checkbox" class="reimburse-select '+esc(safeKey)+'" value="'+esc(e.id)+'" data-due="'+due+'" aria-label="Select '+esc(e.id)+'">':'')+'</td><td data-label="Date">'+esc(e.date)+'</td><td data-label="Expense / vendor"><b>'+esc(e.id)+'</b><div>'+esc(e.vendor||e.particulars||'—')+'</div></td><td data-label="Transaction reference">'+refs+'</td><td data-label="Proof">'+(proofs||'—')+'</td><td data-label="Original">'+fmt(e.personalPaidAmount)+'</td><td data-label="Reimbursed">'+fmt(e.reimbursementAmount||0)+'</td><td data-label="Closing balance"><b>'+fmt(due)+'</b></td><td data-label="Status"><span class="badge b-'+esc(e.reimbursementStatus)+'">'+esc(e.reimbursementStatus)+'</span></td><td data-label=""><div class="row-actions">'+(due>0?'<button class="btn mini green" onclick="openReimburse(\''+e.id+'\',false)">Reimburse full</button><button class="btn mini ghost" onclick="openReimburse(\''+e.id+'\',true)">Split / partial</button><button class="btn mini ghost" onclick="openTransferReimburse(\''+e.id+'\')">Link existing payments</button>'+(cfg.isOwner?'<button class="btn mini ghost" onclick="openHistoricalReimbursement(\''+e.id+'\')">Mark previously reimbursed</button>':''):'')+reimbursementUndoButton(e)+'</div></td></tr>';}).join('')+'</tbody></table></div></details>';}).join('')+'</div>';
+        function updateReimburseSelection(){var boxes=document.querySelectorAll('.reimburse-select:checked'),total=0;Array.prototype.forEach.call(boxes,function(x){total+=Number(x.getAttribute('data-due'))||0;});el('reimburseSelectedTotal').textContent=boxes.length+' selected · '+fmt(total);el('reimburseSelected').disabled=boxes.length<2;el('linkReimburseSelected').disabled=!boxes.length;if(el('historicalReimburseSelected'))el('historicalReimburseSelected').disabled=boxes.length<1;}
+        Array.prototype.forEach.call(document.querySelectorAll('.reimburse-select'),function(x){x.addEventListener('change',updateReimburseSelection);});Array.prototype.forEach.call(document.querySelectorAll('.reimburse-person-select'),function(x){x.addEventListener('change',function(){var checked=this.checked,person=this.getAttribute('data-person');Array.prototype.forEach.call(document.querySelectorAll('.reimburse-select.'+person),function(box){box.checked=checked;});updateReimburseSelection();});});el('reimburseSelectAll').addEventListener('change',function(){var checked=this.checked;Array.prototype.forEach.call(document.querySelectorAll('.reimburse-select,.reimburse-person-select'),function(x){x.checked=checked;});updateReimburseSelection();});el('reimburseSelected').addEventListener('click',openBatchReimburse);el('linkReimburseSelected').addEventListener('click',function(){openTransferReimburse(Array.prototype.map.call(document.querySelectorAll('.reimburse-select:checked'),function(box){return box.value;}));});if(el('historicalReimburseSelected'))el('historicalReimburseSelected').addEventListener('click',function(){openHistoricalReimbursement(Array.prototype.map.call(document.querySelectorAll('.reimburse-select:checked'),function(x){return x.value;}));});
       });
     }
 
