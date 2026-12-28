@@ -93,7 +93,7 @@ function build(store,{from,to,scope='selected',today}){
  totals.gstLateFee=money(gstExpenses.filter(x=>x.kind==='late_fee').reduce((n,x)=>n+x.amount,0));totals.gstInterest=money(gstExpenses.filter(x=>x.kind==='interest').reduce((n,x)=>n+x.amount,0));
  const pendingReceipts=pendingRentalReceipts(store,end);
  for(const p of selected)for(const m of p.months)m.pendingReceipts=pendingReceipts.flatMap(receipt=>receipt.allocations.filter(a=>a.partyId===p.id&&a.month===m.month).map(a=>({...receipt,allocatedAmount:a.amount,floor:a.floor})));
- const result={success:true,from:start,to:end,scope,revision:Number(r.revision||0),register,unassignedReceipts,pendingReceipts,parties:selected.sort((a,b)=>a.tenant.localeCompare(b.tenant)),totals,unallocatedGst,gstPayments:taxSources,gstExpenses,gstLedger,approvals:list(r.rentApprovals).filter(a=>a.status==='pending')};result.taxView=require('./vardhan-tax-view').build(store,result);require('./payment-source-links').enrich(store,result);return result;
+ const result={success:true,from:start,to:end,scope,revision:Number(r.revision||0),register,unassignedReceipts,pendingReceipts,parties:selected.sort((a,b)=>a.tenant.localeCompare(b.tenant)),totals,unallocatedGst,gstPayments:taxSources,gstExpenses,gstLedger,approvals:list(r.rentApprovals).filter(a=>a.status==='pending')};result.taxView=require('./vardhan-tax-view').build(store,result);return require('./payment-source-links').enrich(store,result);
 }
 function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()}){
  const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''))&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
