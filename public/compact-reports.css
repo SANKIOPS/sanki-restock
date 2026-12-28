@@ -93,3 +93,10 @@
 .tax-focused{outline:2px solid #078363;outline-offset:-2px;background:#e8f1df!important}
 
 .tx-difference-note{display:block;font-size:11px;line-height:1.25;color:#587068;margin-top:3px}.tax-view .tx-table td:last-child a{white-space:nowrap}
+
+#expenses .expense-breakdown>thead th:nth-child(1){width:65%}#expenses .expense-breakdown>thead th:nth-child(2){width:10%}#expenses .expense-breakdown>thead th:nth-child(3){width:25%}
+#expenses .expense-breakdown>tbody>tr>td:not([colspan]),#expenses .expense-breakdown>tbody>tr>td:not([colspan])>.vr-link{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#expenses .expense-breakdown>tbody>tr>td:nth-child(3),#expenses .expense-breakdown>thead th:nth-child(3){text-align:right}
+#expenses .expense-transactions>thead th:nth-child(1){width:9%}#expenses .expense-transactions>thead th:nth-child(2){width:12%}#expenses .expense-transactions>thead th:nth-child(3){width:20%}#expenses .expense-transactions>thead th:nth-child(4){width:22%}#expenses .expense-transactions>thead th:nth-child(5){width:15%}#expenses .expense-transactions>thead th:nth-child(6){width:10%}#expenses .expense-transactions>thead th:nth-child(7),#expenses .expense-transactions>thead th:nth-child(8){width:6%}
+#expenses .expense-transactions>tbody>tr>td:not([colspan]),#expenses .expense-transactions>tbody>tr>td:not([colspan])>.vr-link{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.expense-inline-total{font-weight:700;color:#075c46;margin:0 0 6px!important}.expense-total-row{font-weight:700;background:#e8efdf}
