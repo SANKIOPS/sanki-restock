@@ -90,33 +90,8 @@ function gstAssignMonth(payment){
   host.append(f);
  });
 }
-function gstLedger(host,data){
- const ledger=data.gstLedger;
- host.replaceChildren(node('h3','VARDHAN GST ledger'));
- const baseline=ledger.opening;
- const opening=baseline?gstBalance(baseline.direction==='credit'?-baseline.amount:baseline.amount):'Opening balance required';
- host.append(node('p','Opening as of 1 Aug 2026 · '+opening+(baseline?' · '+baseline.reason:''),'muted'));
- if(data.canApprove)host.append(button(baseline?'Edit GST opening balance':'Set GST opening balance',()=>gstOpening(ledger)));
- if(baseline?.proof)host.append(proofLink(baseline.proof));
- host.append(node('p','Balance through '+data.to+' · '+gstBalance(ledger.closing)),node('p','Payments are applied to the tax month shown. Open a month for tenant charges, actual payment dates and supporting proof.','muted'));
- const summary=node('div');
- table(summary,['Tax month','Opening balance','GST charged','Adjustments','Late fee','Interest','Payment deducted','Closing balance'],ledger.months.map(row=>{
-  const open=()=>gstMonthDetails(row);
-  return [button(month(row.month),open),gstBalance(row.opening),amount(row.rentGst,open),money(row.adjustment),money(row.lateFee),money(row.interest),amount(row.paid,open),button(gstBalance(row.closing),open)];
- }),false);
- host.append(summary);
- if(ledger.review.length)host.append(node('p','Review incomplete GST splits for '+ledger.review.join(', ')+'. Correct the split to include the payment in the balance.','error'));
- if(!data.gstPayments.length)return;
- host.append(node('h3','Existing GST payments'));
- const sources=node('div');
- table(sources,['Actual payment date','Particulars','Tax month','Bank payment','Proof','Actions'],data.gstPayments.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(p=>{
-  const months=[...new Set(p.allocations.filter(a=>a.month).map(a=>a.month))];
-  const actions=node('div');
-  actions.append(button('Assign tax month',()=>gstAssignMonth(p)),button('Split GST payment',()=>gstAllocate(p)));
-  return [p.date,p.description,months.length?months.map(month).join(', '):month(p.month)+(p.monthAssigned?'':' · payment month used'),money(p.amount),proofLink(p.proof),actions];
- }),false);
- host.append(sources);
-}
+function gstLedger(host,data){window.VardhanTaxTabs.render(host,'gst',data,()=>mount(report,callbacks));}
+
 function gstAllocate(payment){
  detail('Allocate existing GST payment · '+money(payment.amount),host=>{
   host.append(node('p',payment.date+' · '+payment.description+'. Apply GST principal by tax month, with an optional tenant. Late fee and interest are whole-payment VARDHAN expenses.','muted'));
@@ -162,14 +137,14 @@ function approvals(host,data){if(!data.canApprove||!data.approvals.length)return
 function renderRegister(data){window.VardhanRentalRegister.render($('samast-register'),report,{addFloor});}
 function addFloor(){detail('Add leased floor',host=>{const f=node('form',null,'samast-ledger-form'),tenant=field(f,'Tenant','text'),floor=field(f,'Floor / unit','text'),property=field(f,'Property','text'),base=field(f,'Monthly base rent','number'),start=field(f,'Rent starts','month',report.to.slice(0,7));formSubmit(f,async()=>{await api('',{action:'add_tenant',revision:current.revision,tenant:tenant.value,floor:floor.value,property:property.value,baseRent:base.value,startMonth:start.value,reason:'Added leased floor from Samast register'});$('samastLedgerDialog').close();await mount(report,callbacks);callbacks.refresh?.();});host.append(f);});}
 function differences(data){const host=$('samast-differences');host.replaceChildren(button('Assign receipts / part payments / advances ('+(data.unassignedReceipts||[]).length+')',receiptAssignments),node('p','Choose a tenant or amount to see one row per rent month, with rent expected, receipts and any pending / excess amount.','muted'));for(const [label,key] of [['Tenant outstanding / advance balance','outstandingBalance'],['GST received difference','gstDifference'],['TDS proof difference','tdsDifference']]){const section=node('section');section.append(node('h3',label));const rows=data.parties.filter(p=>Math.abs(p[key])>.01);const tableHost=node('div');table(section.appendChild(tableHost),['Tenant','Difference'],rows.map(p=>[button(p.tenant,()=>tenant(p)),amount(p[key],()=>key==='outstandingBalance'?runningLedger(p):tenant(p))]));host.append(section);}}
-function panel(key){selectedPanel=['register','summary','gst','tds','differences','attention'].includes(key)?key:'register';document.querySelectorAll('[data-samast-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.samastPanel===selectedPanel)));for(const id of ['register','summary','gst','tds','differences','attention'])$('samast-'+id).hidden=id!==selectedPanel;if(selectedPanel==='register'&&registerData){current=registerData;renderRegister(registerData);}else if(selectedData)current=selectedData;}
-async function mount(r,cb){report=r;callbacks=cb;const g=++generation;$('samastLedgerMessage').textContent='Loading tenant ledgers…';try{const [data,all]=await Promise.all([fetchData(false),fetchData(true)]);if(g!==generation)return;selectedData=data;registerData=all;current=data;renderRegister(all);gstLedger($('samast-gst'),data);parties($('samast-tds'),data,'TDS');$('samast-tds').prepend(node('p','Open a tenant, then a month, to attach government TDS evidence. Missing proof means unverified.','muted'));differences(data);callbacks.attentionData?.(data,report.from,report.to);panel(selectedPanel);$('samastLedgerMessage').textContent='';}catch(e){callbacks.attentionError?.(e,report.from,report.to);error(e);}}
+function panel(key){window.SankiViewState?.url({samastPanel:key});selectedPanel=['register','summary','gst','tds','differences','attention'].includes(key)?key:'register';document.querySelectorAll('[data-samast-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.samastPanel===selectedPanel)));for(const id of ['register','summary','gst','tds','differences','attention'])$('samast-'+id).hidden=id!==selectedPanel;if(selectedPanel==='register'&&registerData){current=registerData;renderRegister(registerData);}else if(selectedData)current=selectedData;}
+async function mount(r,cb){report=r;callbacks=cb;const g=++generation;$('samastLedgerMessage').textContent='Loading tenant ledgers…';try{const [data,all]=await Promise.all([fetchData(false),fetchData(true)]);if(g!==generation)return;selectedData=data;registerData=all;current=data;renderRegister(all);gstLedger($('samast-gst'),data);window.VardhanTaxTabs.render($('samast-tds'),'tds',data,()=>mount(report,callbacks));differences(data);callbacks.attentionData?.(data,report.from,report.to);panel(selectedPanel);$('samastLedgerMessage').textContent='';}catch(e){callbacks.attentionError?.(e,report.from,report.to);error(e);}}
 function reviewIssue(issue){
  if(!selectedData)throw Error('Tenant checks are still loading.');current=selectedData;
  if(issue.kind==='receipt'){receiptAssignments(issue.sourceId);return;}
  if(issue.kind==='gst'){const payment=current.gstPayments.find(p=>p.id===issue.sourceId);if(!payment)throw Error('This payment changed. Refresh the report.');gstAllocate(payment);return;}
  const p=current.parties.find(p=>p.id===issue.partyId),m=p?.months.find(m=>m.month===issue.month);
- if(issue.kind==='tds'){if(!p||!m)throw Error('This tenant month changed. Refresh the report.');tdsForm(p,m);return;}
+ if(issue.kind==='tds'){panel('tds');window.VardhanTaxTabs.focus?.('tds',issue);return;}
  if(issue.kind==='rent'){if(!p||!m)throw Error('This rent month changed. Refresh the report.');monthDetails(p,m);$('samastLedgerBody').append(button('Assign existing receipts / part payments',receiptAssignments),button('Review full tenant ledger',()=>runningLedger(p)));return;}
  if(issue.kind==='approval'){const a=current.approvals.find(a=>a.id===issue.sourceId);if(!a)throw Error('This approval is no longer pending. Refresh the report.');detail('Pending rent approval',h=>{approvals(h,{...current,approvals:[a]});if(!current.canApprove)h.append(node('p','Owner approval is required.','muted'));const section=h.querySelector('details');if(section)section.open=true;});return;}
 }

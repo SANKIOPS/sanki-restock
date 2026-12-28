@@ -21,7 +21,7 @@ function build(store, { from, to, charges, payments }) {
     if (taxMonth < firstMonth || !charge.gstExpected) continue;
     bucket(taxMonth).charges.push({
       id: charge.id, tenant: charge.tenant, floor: charge.floor, date: charge.date,
-      gstin: charge.gstin || '', amount: charge.gstExpected, proof: charge.leaseProof || ''
+      baseRent:charge.baseDue,tenancyId:charge.tenancyId,gstin: charge.gstin || '', amount: charge.gstExpected, proof: charge.leaseProof || ''
     });
   }
 

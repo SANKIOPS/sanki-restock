@@ -3437,7 +3437,8 @@ function expenseFinalizedReconciliationTargets(s,e){
   }
   return targets;
 }
-function decoratedEditableExpense(s,req,e,blockedReferences) {
+function decoratedEditableExpense(s,req,e,blockedReferences,paymentResolver) {
+  const sourceLinks=paymentResolver||require('./payment-source-links').create(s);
   const refs=blockedReferences||unpayBlockedReferences(s),lock=expenseFinancialLock(s,e,{blockedReferences:refs});
   const category=pickableLedgers(s,normalizedNature(e.nature)).find(item=>item.name===e.ledger);
   const financialFieldsReopenable=lock.locked&&canEditExpenseFinancials(req)&&expenseHasActiveReconciliationDecision(s,e);
@@ -3448,7 +3449,7 @@ function decoratedEditableExpense(s,req,e,blockedReferences) {
     canEditMetadata:!!s.expenses[e.id]&&canEditExpenseMetadata(req,e),
     canManageExpense:canApprove(req)&&canApproveExpenseNature(req,e),
     financialFieldsLocked:lock.locked&&!financialFieldsReopenable,financialFieldsReopenable,financialLockReason:lock.reason,finalizedReconciliationTargets,
-    payments:(e.payments||[]).map(p=>Object.assign({},p,{unpayBlockedReason:expenseRefunds.hasSource(s,e.id)?'Reverse the linked refund before removing this payment.':unpayBlockedReason(e,p,refs)}))
+    payments:(e.payments||[]).map(p=>Object.assign({},p,{paymentEvidence:sourceLinks({id:e.id+'/'+p.id,account:p.account||e.account,proof:p.proof,proofs:p.proofs}),unpayBlockedReason:expenseRefunds.hasSource(s,e.id)?'Reverse the linked refund before removing this payment.':unpayBlockedReason(e,p,refs)}))
   }));
 }
 function reconciledExpensePayloadChanged(e,b) {
@@ -4688,7 +4689,7 @@ router.get('/api/expenses/list', (req, res) => {
   const totalCount = list.length;
   if (limit) list = list.slice(0, limit);
   const blockedRefs=unpayBlockedReferences(s);
-  list=list.map(e=>decoratedEditableExpense(s,req,e,blockedRefs));
+  const paymentResolver=require('./payment-source-links').create(s);list=list.map(e=>decoratedEditableExpense(s,req,e,blockedRefs,paymentResolver));
   res.json({ success: true, expenses: list, totals, totalCount, hasMore: totalCount > list.length });
 });
 
@@ -6189,7 +6190,7 @@ router.get('/api/expenses/samast-bank-movement',(req,res)=>{
     const ledger=read(from,to),before=new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10),openingLedger=read('',before);
     const movements=appBankMovements(s,account,'SAMAST',{physical:true});
     const reviews=Object.values(s.bankReconciliationDrafts||{}).filter(draft=>draft.account===account&&draft.summary?.validated===true&&draft.summary.from<=to&&draft.summary.to>=from).map(draft=>draftReconciliation(s,draft,{readOnly:true,precomputedMovements:accountingReadBankMovements(s,account,draft.nature)}));
-    res.json(require('./samast-bank-movement').build({ledger,openingLedger,store:s,movements,reviews,from,to,canPrivate:canManagePersonalAccounting(req)}));
+    const data=require('./samast-bank-movement').build({ledger,openingLedger,store:s,movements,reviews,from,to,canPrivate:canManagePersonalAccounting(req)}),sourceLinks=require('./payment-source-links').create(s);for(const rows of Object.values(data.groups||{}))for(const row of rows)if(!row.privacyRedacted)row.paymentEvidence=sourceLinks({id:row.appReference||row.id,transactionId:row.bankId,account:data.account,date:row.date,proof:row.proof,proofs:row.proofs});res.json(data);
   }catch(error){res.status(error.status>=400?error.status:409).json({success:false,error:error.message||'Bank movement could not be read safely.'});}
 });
 function statementDate(v){
@@ -7859,6 +7860,7 @@ bankBusinessEntity.register(router,{
   readDraft:(store,draft)=>draftReconciliation(store,draft,{readOnly:true}),
   readHistory:(store,account,nature,record)=>bankBusinessEntity.rowsOf(bankHistoryAttribution(store,account,nature,record))
 });
+router.get('/api/expenses/bank-statements/source-entry',(req,res)=>{const s=readLedgerEditSnapshot().store,account=String(req.query.account||''),nature=normalizedNature(req.query.nature);if(!canAccessBankReconciliation(req,s,nature,account))return res.status(403).json({success:false,error:'You cannot view this bank reconciliation source.'});try{res.json(require('./reconciliation-source-view').build(s,{account,nature,bookKey:bankStatementBookKey(nature,account),importId:String(req.query.import||''),draftId:String(req.query.draft||''),rowId:String(req.query.row||''),source:String(req.query.source||''),reference:String(req.query.reference||''),date:String(req.query.date||'')}));}catch(e){res.status(e.status||400).json({success:false,error:e.message});}});
 router.get('/api/expenses/bank-statements/history/:id',(req,res)=>{const s=loadStore(),account=String(req.query.account||''),nature=normalizedNature(req.query.nature);if(!canAccessBankReconciliation(req,s,nature,account))return res.status(403).json({success:false,error:'You cannot view this bank reconciliation history.'});const book=(s.bankStatements||{})[bankStatementBookKey(nature,account)]||{},record=(book.imports||[]).find(item=>item.id===String(req.params.id||''));if(!record)return res.status(404).json({success:false,error:'Finalized reconciliation period not found.'});res.json({success:true,record:Object.assign(bankHistoryAttribution(s,account,nature,finalizedEntryUndo.decorate(s,record)),{historyLoaded:true}),canRequestFinalizedEntryUndo:isOwner(req)||isPrashant(req),canApproveFinalizedEntryUndo:isOwner(req)});});
 function auditedFinalizedTransferRecovery(s,record,row,account){
   const bank=row&&row.bank;if(!bank)return null;

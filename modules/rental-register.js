@@ -274,6 +274,7 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
   router.post('/api/expenses/rentals',(req,res)=>{
     if(!canManageRentals(req))return deny(res,'Owner or Prashant only.',403);
     const s=loadStore(),r=state(s),b=req.body||{},now=clock().toISOString(),today=indiaDate(clock());
+    if(['tds_month','tds'].includes(b.action)||b.action==='tax_record'&&String(b.tax||'').toLowerCase()==='tds'&&String(b.kind||'').toLowerCase()==='receipt')return deny(res,'Submit TDS proof for Owner approval from Vardhan → TDS. Direct verification is not allowed.',403);
     if(['manage_receipt','receipt','split_receipt','advance','credit'].includes(b.action)||b.action==='reverse'&&['allocation','credit'].includes(b.kind))return deny(res,'Assign rent receipts only during bank reconciliation, with payment screenshot and a reason for any difference.',403);
     if(b.revision!=null&&b.revision!==r.revision)return deny(res,'The register changed. Refresh and try again.',409);
     let t=r.tenancies.find(x=>x.id===b.tenancyId),openingCorrection=null;

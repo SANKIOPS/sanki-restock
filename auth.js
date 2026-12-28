@@ -273,6 +273,7 @@ function gate(req, res, next) {
   const delegatedStatementSubmission = isPrashant(user) && user.permissions?.businessAccounting === true && req.method === 'POST' && p === '/api/expenses/bank-statements/finalize';
   if(security.enabled() && !rolesOf(user).includes('owner') && !delegatedExpenseReview && !delegatedStatementSubmission && /^\/api\/(expenses|salary|incentives|pl)\//.test(p) && /\/(approve|reject|decision|finalize)(?:[/-]|$)/.test(p) && !['GET','HEAD'].includes(req.method)) return res.status(403).json({success:false,error:'Final accounting approval is reserved for the Owner.'});
 
+  if(p==='/reconciliation-entry.html')return userCanAccessPath(user,'/expenses.html')?next():res.redirect(302,landingForUser(user));
   if (p === '/daily-sop.html' && !isPrashant(user) && !rolesOf(user).includes('owner')) return res.redirect(302, landingForUser(user));
   if (/^\/inventory\.html\/?$/i.test(p) && !userCanAccessPath(user, '/inventory.html')) {
     return res.redirect(302, landingForUser(user));

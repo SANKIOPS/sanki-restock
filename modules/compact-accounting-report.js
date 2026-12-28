@@ -288,4 +288,4 @@ function buildCombinedExpenses(sources,{entities,from,to,today,viewer,canRead}){
     expenseRows:[...rows.values()].sort((a,b)=>b.date.localeCompare(a.date))};
 }
 
-module.exports={build,buildTransferRegister,buildCombinedExpenses,expenseRows,START,SAMAST_START};
+module.exports={build:(sources,options)=>require('./payment-source-links').enrich(sources.expenses,build(sources,options)),buildTransferRegister,buildCombinedExpenses,expenseRows,START,SAMAST_START};

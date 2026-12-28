@@ -45,6 +45,9 @@ app.use(gate);
 // the full JSON/HTML byte cost. Small responses are left untouched.
 app.use(compression({ threshold: 1024 }));
 
+// View-state script is injected only after the existing authentication/role gate.
+app.use(require('./modules/page-view-state').middleware(path.join(__dirname,'public')));
+
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: false,
   setHeaders: (res, fp) => {
