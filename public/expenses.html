@@ -3833,7 +3833,7 @@
       }).catch(function(error){msg.className='msg err';msg.textContent=error&&error.message||'Could not remove opening security. Reload the rental form before retrying.';}).finally(function(){bankRentalOpeningBusy=false;el('bankRentalCancel').disabled=false;el('rentalReconTenancy').disabled=false;el('rentalReconKind').disabled=false;el('bankRentalOpeningReason').disabled=false;el('rentalReconNote').disabled=false;renderBankRentalOpeningReview();});
     });
     window.openBankRental=function(rowId,kind){
-      el('rentalReconMonth').value='';el('rentalReconApproval').hidden=true;rentalApprovalSubmit=false;
+      el('rentalReconScreenshot').value='';el('rentalReconVarianceReason').value='';el('rentalReconMonth').value='';el('rentalReconApproval').hidden=true;rentalApprovalSubmit=false;
       if(bankRentalOpeningBusy||bankRentalSaveBusy)return;
       var row=bankReconRow(rowId),b=row&&row.bank||{},generation=++bankRentalLoadGeneration;
       kind=kind||'rent';
@@ -3869,6 +3869,9 @@
     ['rentalReconRentAmount','rentalReconSecurityAmount'].forEach(function(id){el(id).addEventListener('input',renderBankRentalOpeningReview);});
     el('bankRentalCancel').addEventListener('click',function(){if(!bankRentalOpeningBusy&&!bankRentalSaveBusy)el('bankRentalDlg').close();});
     el('bankRentalDlg').addEventListener('cancel',function(event){if(bankRentalOpeningBusy||bankRentalSaveBusy)event.preventDefault();});
+    var rentEvidenceWrap=document.createElement('div');rentEvidenceWrap.id='rentEvidenceWrap';
+    rentEvidenceWrap.innerHTML='<label>Rent payment screenshot (required for rent)<input id="rentalReconScreenshot" type="file" accept="image/png,image/jpeg,image/webp,image/heic"></label><label>Reason for pending / excess rent (required when amount differs)<input id="rentalReconVarianceReason" maxlength="2000" placeholder="Part payment, balance payment, advance, etc."></label>';
+    el('rentalReconNote').parentNode.appendChild(rentEvidenceWrap);
     el('bankRentalSave').addEventListener('click',function(){
       var tenancyId=el('rentalReconTenancy').value,kind=el('rentalReconKind').value,note=el('rentalReconNote').value.trim(),btn=this,error=bankRentalValidation(bankReconRow(bankRentalRowId));
       if(btn.disabled||bankRentalOpeningBusy||bankRentalSaveBusy)return;
@@ -3888,9 +3891,11 @@
         if(split.error){el('bankRentalMsg').className='msg err';el('bankRentalMsg').textContent=split.error;return;}
         payload.rentAmount=(split.rent/100).toFixed(2);payload.securityAmount=(split.security/100).toFixed(2);
       }
+      if(['rent','rent_security'].includes(kind)&&!el('rentalReconScreenshot').files.length){el('bankRentalMsg').textContent='Attach the rent payment screenshot.';return;}
+      payload.varianceReason=el('rentalReconVarianceReason').value.trim();
       btn.disabled=true;bankRentalSaveBusy=true;
       ['rentalReconMonth','rentalReconBase','rentalReconGst','rentalReconTds','rentalReconKind','rentalReconTenancy','rentalReconRentAmount','rentalReconSecurityAmount','rentalReconPurposeKind','rentalReconPurposeDetail','rentalReconPeriod','rentalReconNote','bankRentalCancel','bankRentalClearOpening'].forEach(function(id){el(id).disabled=true;});
-      api('/api/expenses/bank-statements/create-rental',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(function(d){
+      Promise.resolve().then(async function(){if(['rent','rent_security'].includes(kind)){var proofs=await uploadFiles(el('rentalReconScreenshot').files,bankNature);payload.proof=proofs[0];}return api('/api/expenses/bank-statements/create-rental',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});}).then(function(d){
         if(d.needsApproval){el('rentalReconApproval').hidden=false;throw new Error(d.reasons.join(' · ')+' · Submit for Owner approval.');}
         if(d.approvalPending){el('rentalReconApproval').hidden=true;el('bankRentalMsg').textContent='Submitted to Owner. No receipt or payment was created. Return to this bank row after approval and save the same split.';return;}
         if(!d.success)throw new Error(d.error||'Could not record rental money.');

@@ -8430,7 +8430,7 @@ router.post('/api/expenses/bank-statements/create-rental',(req,res)=>{
       const importPlan=bankFinalizationImportPlan(s,draft);if(importPlan.error)return res.status(409).json({success:false,error:importPlan.error});
       if(!importPlan.rows.some(item=>'bank-'+item.index===b.rowId))return res.status(409).json({success:false,error:'This row is already covered by finalized bank evidence. Existing reconciliations cannot be changed.'});
       if(!row||row.status!=='missing_in_app'||!row.bank||(draft.resolutions||{})[b.rowId])return res.status(409).json({success:false,error:'Choose an unmatched rent receipt.'});
-      const {rentMonth,baseRent,gstAmount,tdsAmount,submitForApproval,...bankBody}=b;
+      const {rentMonth,baseRent,gstAmount,tdsAmount,submitForApproval,proof,varianceReason,...bankBody}=b;
       require('./rental-bank-splits').record(structuredClone(s),{draft:structuredClone(draft),row:structuredClone(row),body:bankBody,register:structuredClone(s.rentals),nature,account:allowedTransferAccount(nature,draft.account,s),actor:req.user.username,now:new Date().toISOString()});
       const workflow=require('./samast-rental-workflow'),review=workflow.proposal(s,{draft,row,body:b,actor:req.user.username,now:new Date().toISOString()});
       if(review.needsApproval)return res.json({success:false,...review,error:review.reasons.join(' · ')});
@@ -8464,7 +8464,7 @@ router.post('/api/expenses/bank-statements/create-rental',(req,res)=>{
     }catch(error){return res.status(error.status||400).json({success:false,error:error.message});}
   }
   s.receiptSeq=(s.receiptSeq||0)+1;s.receipts=Array.isArray(s.receipts)?s.receipts:[];
-  const receipt={id:'REC-'+String(s.receiptSeq).padStart(5,'0'),nature:selectedNature,account,amount,receiptType,category,source,date:bank.date,note,proof:'',proofs:[],proofException:'Verified directly against uploaded bank statement',createdBy:user,createdAt:now,tenancyId:tenancy.id,rentalKind:kind,bankReconciliationEvidence:{draftId:draft.id,rowId:b.rowId,reference:String(bank.reference||''),description:String(bank.description||'')},...(reportEntity?{reportingNature:reportEntity.nature,reportingEvidenceVersion:1}:{})};
+  const receipt={id:'REC-'+String(s.receiptSeq).padStart(5,'0'),nature:selectedNature,account,amount,receiptType,category,source,date:bank.date,note,proof:kind==='rent'?b.proof:'',proofs:kind==='rent'?[b.proof]:[],proofException:kind==='rent'?'':'Verified directly against uploaded bank statement',createdBy:user,createdAt:now,tenancyId:tenancy.id,rentalKind:kind,bankReconciliationEvidence:{draftId:draft.id,rowId:b.rowId,reference:String(bank.reference||''),description:String(bank.description||'')},...(reportEntity?{reportingNature:reportEntity.nature,reportingEvidenceVersion:1}:{})};
   s.receipts.push(receipt);draft.transactionOwnership=draft.transactionOwnership||{};draft.transactionOwnership[b.rowId]={nature:selectedNature,reason:note,by:user,at:now,source:'rental_workflow'};const linked=[];
   if(kind==='security'){
     const deposit={id:'SEC-'+crypto.randomUUID(),tenancyId:tenancy.id,receiptId:receipt.id,amount,date:bank.date,reason:note,createdAt:now,createdBy:user};register.deposits.push(deposit);linked.push(deposit.id);

@@ -15,12 +15,16 @@ function expected(r,tenancyId,rentMonth){
 function bankHash(draft,row){return createHash('sha256').update(JSON.stringify([draft.id,draft.account,row.id,row.bank])).digest('hex');}
 function proposal(store,{draft,row,body,actor,now}){
  const r=require('./rental-register').state(store),e=expected(r,String(body.tenancyId||''),String(body.rentMonth||'')),baseRent=amount(body.baseRent),gst=amount(body.gstAmount),tds=amount(body.tdsAmount),net=money(baseRent+gst-tds),actual=amount(body.kind==='rent_security'?body.rentAmount:row.bank.credit);
+ const receiptProof=String(body.proof||''),varianceReason=String(body.varianceReason||'').trim();
+ if(!/^\/api\/expenses\/photo\/[A-Za-z0-9_.-]+\.(png|jpe?g|webp|heic)$/i.test(receiptProof))fail('Attach a screenshot of the rent payment received.');
+ if(Math.abs(actual-e.net)>.005&&!varianceReason)fail('Enter the reason for rent received being less or more than expected.');
+ if(varianceReason.length>2000)fail('Keep the difference reason within 2,000 characters.');
  if(baseRent<=0||net<=0)fail('Base rent and net rent must be positive.');
  // Keep the invoice at exact rates and allocate only the actual bank credit.
  const roundedBank=e.allowRoundedBank&&body.kind==='rent'&&baseRent===e.baseRent&&tds===e.tds&&actual===Math.round(e.net)&&actual!==e.net&&
    (gst===e.gst||gst===Math.round(e.gst)&&net===actual);
  const reasons=[];if(Math.abs(baseRent-e.baseRent)>.005)reasons.push('Base rent differs from the registered rent');if(!roundedBank&&Math.abs(net-actual)>.005)reasons.push('Calculated net rent differs from the bank rent portion');if(!roundedBank&&(Math.abs(gst-money(baseRent*.18))>.01||Math.abs(tds-money(baseRent*.10))>.01))reasons.push('GST / TDS differs from 18% / 10%');if(e.incrementMissing||e.midMonth)reasons.push('Increment terms need review');if(e.unleased)reasons.push('The selected month is marked unleased');
- const data={tenancyId:e.tenancyId,rentMonth:e.month,baseRent,gst,tds,net,actual,variance:money(actual-net)},signature=createHash('sha256').update(JSON.stringify([bankHash(draft,row),body.kind,data])).digest('hex');
+ const data={tenancyId:e.tenancyId,rentMonth:e.month,baseRent,gst,tds,net,actual,varianceReason,receiptProof,variance:money(actual-net)},signature=createHash('sha256').update(JSON.stringify([bankHash(draft,row),body.kind,{...data,receiptProof:undefined}])).digest('hex');
  const approvals=r.rentApprovals||(r.rentApprovals=[]),approved=approvals.find(a=>a.signature===signature&&a.status==='approved');
  if(reasons.length&&!approved){
   if(body.submitForApproval!==true)return {needsApproval:true,reasons,expected:e,proposal:data};
