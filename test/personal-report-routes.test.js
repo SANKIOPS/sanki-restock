@@ -132,6 +132,9 @@ test('C3 historical tags require clear evidence and only change reporting metada
   'EX-C3':expense('EX-C3','Kitchen fitting at C-3 house'),
   'EX-OLDER':expense('EX-OLDER','', {ledger:'C3 Expenses',date:'2026-08-01',payments:[{id:'PAY-001',date:'2026-08-01',amount:450,account}]}),
   'EX-AMBIGUOUS':expense('EX-AMBIGUOUS','Replacement fitting'),
+  'EX-PLUMBING':expense('EX-PLUMBING','C3 plumber'),
+  'EX-BLOCK':expense('EX-BLOCK','UPI/C 3 BLOCK/REFERENCE'),
+  'EX-VEHICLE':expense('EX-VEHICLE','Tyre alignment',{ledger:'Vehicle Repair & Maintenance Expense'}),
   'EX-SHARED':expense('EX-SHARED','Fittings at C3 and at the store'),
   'EX-BUSINESS':expense('EX-BUSINESS','Fittings for C3 House',{nature:'SANKI'}),
   'EX-HOTEL':expense('EX-HOTEL','Fittings for C3 House',{reportingUnit:'SEWAK_PARK_HOTEL'})
@@ -143,7 +146,7 @@ test('C3 historical tags require clear evidence and only change reporting metada
  assert.equal(result.status,200);
  assert.equal((await invoke('GET',history,{user:{...admin,permissions:{}}})).status,403);
  assert.deepEqual(result.body.rows.map(row=>[row.id,row.result]),[
-  ['EX-AMBIGUOUS','review'],['EX-C3','verified'],['EX-SHARED','review'],['EX-OLDER','verified']
+  ['EX-AMBIGUOUS','review'],['EX-BLOCK','review'],['EX-C3','verified'],['EX-PLUMBING','verified'],['EX-SHARED','review'],['EX-OLDER','verified']
  ]);
  const entry=id=>{const {version}=result.body.rows.find(row=>row.id===id);return {id,version};};
  const before=fs.readFileSync(file,'utf8');

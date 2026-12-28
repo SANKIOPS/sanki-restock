@@ -9,6 +9,9 @@ const c3 = /(?<![\p{L}\p{N}])c[\s-]*3(?![\p{L}\p{N}])/iu;
 const location = /(?<![\p{L}\p{N}])(?:c[\s-]*3\s+(?:house|home|residence|residential|expenses?)\b|(?:house|home|residence|at|for)\s+c[\s-]*3(?![\p{L}\p{N}]))/iu;
 const otherSiteOrMixed = /\b(?:a[\s-]*3|sanki|vardhan|samast|hotel|store|office|warehouse|shop|kirti nagar|both|mixed|split|shared)\b/iu;
 const houseWork = /\b(?:home|house|household|residence|residential|renovation|plumb\w*|carpent\w*|mason\w*|paint\w*|fitting\w*|repair\w*|maintenance|electrician|electrical|civil work|pest control|interiors?)\b/iu;
+const houseAddress = /(?<![\p{L}\p{N}])c[\s-]*3\s*\/\s*\d{2,5}\b/iu;
+const namedHouseWork = /\b(?:plumb\w*|tank|door|window|toilet|lift|sewer|fittings?|electrician|flowers?|curtains?|cleaner)\b/iu;
+const clearlyOtherWork = /\b(?:vehicle|car repairs?|tyres?|tire|number plate|mobile phone|scooter|motorcycle)\b/iu;
 const legacyCategory = /^c[\s-]*3\s+expenses?$/iu;
 const personal = nature => String(nature || '').trim().toUpperCase() === 'PERSONAL';
 
@@ -47,18 +50,22 @@ function historicalCandidates(store, canRead) {
       ['Particulars', record.particulars || record.description],
       ['Bill note', record.billNote],
       ['Saved note', record.note || record.remark || record.reconciliationSource?.remark],
+      ['Original description', record.telegramNarration],
       ['Bank narration', record.reconciliationSource?.bankDescription || record.narration]
     ].map(([field, value]) => [field, String(value || '').trim()]).filter(([, value]) => value);
-    const direct = evidence.find(([, value]) => location.test(value));
+    const direct = evidence.find(([field, value]) => location.test(value) ||
+      field!=='Bank narration' && !/\b(?:upi|imps|neft|rtgs)\s*\//iu.test(value) &&
+      (houseAddress.test(value) || c3.test(value) && namedHouseWork.test(value)));
     const marker = evidence.find(([, value]) => c3.test(value));
     const mixed = evidence.some(([field, value]) => field !== 'Bank narration' && otherSiteOrMixed.test(value)) || otherSiteOrMixed.test(category);
     const saved = label(record);
     const strong = !mixed && (!!direct || legacyCategory.test(category));
-    const weak = marker || houseWork.test(category) || evidence.some(([field, value]) => field !== 'Bank narration' && houseWork.test(value));
+    const otherWork = clearlyOtherWork.test(category) || evidence.some(([field, value]) => field!=='Bank narration'&&clearlyOtherWork.test(value));
+    const weak = marker || !otherWork && (houseWork.test(category) || evidence.some(([field, value]) => field !== 'Bank narration' && houseWork.test(value)));
     if (!saved && !strong && !weak && !legacyCategory.test(category)) continue;
     const [field, detail] = direct || marker || ['Category', category];
     const reason = saved ? 'C3 House already assigned' : mixed ? 'The record may include another location or shared work' :
-      direct ? field + ' explicitly identifies C3' : legacyCategory.test(category) ? 'Saved under the original C3 Expenses category' :
+      direct ? field + ' identifies C3' : legacyCategory.test(category) ? 'Saved under the original C3 Expenses category' :
       marker ? 'C3 appears without a clear property description' : 'The work could be for a house, but the location is unverified';
     const version = createHash('sha256').update(JSON.stringify([record.id, record.nature, record.reportingNature, record.date, record.amount, category, evidence, saved, record.status])).digest('hex');
     candidates.push({ record, row: {
