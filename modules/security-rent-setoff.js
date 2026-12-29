@@ -12,14 +12,15 @@ function context(store,{tenancyId,month,date},today){
  const model=require('../public/samast-monthly-ledger').build({ledger}),row=model.rows.find(m=>m.month===month);
  if(model.warnings.length)fail('Resolve the saved receipt allocation warning before setting off security.',409);
  const pending=Math.max(0,money(row?.difference||0)),securityHeld=require('./rental-register').depositBalance(r,t.id);
- return {tenancyId:t.id,tenant:t.tenant,floor:t.floor,month,date,pending,securityHeld,maxAmount:Math.max(0,Math.min(pending,securityHeld))};
+ const charges=row?.charges||[],charge={baseRent:money(charges.reduce((n,c)=>n+Number(c.baseRent||0),0)),gst:money(charges.reduce((n,c)=>n+Number(c.gst||0),0)),tds:money(charges.reduce((n,c)=>n+Number(c.tds||0),0)),net:money(charges.reduce((n,c)=>n+Number(c.amount||0),0))};
+ return {charge,tenancyId:t.id,tenant:t.tenant,floor:t.floor,month,date,pending,securityHeld,maxAmount:Math.max(0,Math.min(pending,securityHeld))};
 }
 function apply(store,data,{actor,now,today,approvalId,preview=false}){
  const r=store.rentals,current=context(store,data,today),amount=wf.amount(data.amount),reason=String(data.reason||'').trim();
  if(amount<=0||amount>current.maxAmount)fail('Set-off must be positive and cannot exceed the unpaid rent or available security.');
  if(reason.length<10||reason.length>2000)fail('Enter a reason between 10 and 2,000 characters.');
  let invoice=list(r.invoices).find(i=>active(i)&&!i.opening&&i.tenancyId===data.tenancyId&&i.month===data.month);
- if(!invoice){const e=wf.expected(r,data.tenancyId,data.month);invoice={id:'RENT-'+randomUUID(),tenancyId:data.tenancyId,month:data.month,baseRent:e.baseRent,cgst:money(e.gst/2),sgst:money(e.gst/2),tds:e.tds,bankDue:e.net,dueDate:data.month+'-01',reason,createdAt:now};r.invoices.push(invoice);}
+ if(!invoice){const e=current.charge;invoice={id:'RENT-'+randomUUID(),tenancyId:data.tenancyId,month:data.month,baseRent:e.baseRent,cgst:money(e.gst/2),sgst:money(e.gst/2),tds:e.tds,bankDue:e.net,dueDate:data.month+'-01',reason,createdAt:now};r.invoices.push(invoice);}
  if(amount>require('./rental-register').outstanding(r,invoice))fail('Set-off exceeds this invoice’s unpaid rent. Refresh and review the month.',409);
  const allocation={id:'RA-'+randomUUID(),tenancyId:data.tenancyId,invoiceId:invoice.id,kind:'security',amount,date:data.date,reason,approvalId,createdAt:now,createdBy:actor};r.allocations.push(allocation);
  if(!require('./rental-register').securityTimelineValid(r,data.tenancyId))fail('Security held on the set-off date is insufficient. Choose the correct date.');

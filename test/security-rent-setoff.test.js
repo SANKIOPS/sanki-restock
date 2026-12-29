@@ -26,3 +26,9 @@ test('set-off is scoped to the chosen floor and cannot consume another tenant se
  const s=fixture();s.rentals.tenancies.push({...s.rentals.tenancies[0],id:'B',tenant:'Another tenant',securityOpening:500000});s.rentals.tenancies[0].securityOpening=100;
  assert.equal(setoff.context(s,data,env.today).maxAmount,100);assert.throws(()=>setoff.request(s,data,env),/available security/);
 });
+
+test('creating a settlement invoice preserves a prorated month charge exactly',()=>{
+ const s=fixture();s.rentals.tenancies[0].startDate='2026-11-16';
+ const c=setoff.context(s,data,env.today);assert.equal(c.pending,50604.48);
+ const q=setoff.request(s,{...data,amount:c.pending},env);approve(s,q);assert.equal(model(s).expected,50604.48);assert.equal(model(s).difference,0);assert.equal(s.rentals.invoices[0].baseRent,46856);
+});
