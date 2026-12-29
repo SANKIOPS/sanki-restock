@@ -5,7 +5,7 @@ const source=require('../modules/rental-source.json');
 function harness(){let store={receipts:[{id:'RC-1',nature:'PERSONAL',amount:100000,date:'2026-09-30',account:'IndusInd Bank 7883'}],rentals:{tenancies:require('./fixtures/legacy-rentals')(),revision:2}};const routes={};const jobs=register({get:(p,f)=>routes['GET '+p]=f,post:(p,f)=>routes['POST '+p]=f},{loadStore:()=>structuredClone(store),saveStore:s=>store=structuredClone(s),isOwner:()=>true,audit:()=>{},clock:()=>new Date('2026-11-24T12:00:00Z')});function call(body){let status=200,result;routes['POST /api/expenses/rentals']({body,user:{username:'owner'}},{status(n){status=n;return this},json(x){result=x}});return {status,...result};}return {jobs,call,view:()=>snapshot(store,'2026-11-24'),store:()=>store};}
 test('source replacement imports only final six floor rows and preserves all supplied amounts and dates',()=>{
  const h=harness();h.jobs.tick();const d=h.view();assert.deepEqual(d.tenancies.map(t=>[t.floor,t.tenant]),[['Top Floor','Ajaybir Singh'],['4th Floor','Amty Global'],['2nd Floor','Only Supplements'],['2nd Floor','Luj O Fab'],['Upper Ground','Nvikk Beauty Private Ltd.'],['Basement','Luj O Fab']]);
- assert.equal(d.tenancies.reduce((n,t)=>n+t.baseRent,0),495977);assert.equal(d.tenancies.reduce((n,t)=>n+t.currentNet,0),535655.16);assert.equal(d.tenancies.reduce((n,t)=>n+t.securityBalance,0),1020000);
+ assert.equal(d.tenancies.reduce((n,t)=>n+t.baseRent,0),495977);assert.equal(d.tenancies.reduce((n,t)=>n+t.currentNet,0),535655.16);assert.equal(d.tenancies.reduce((n,t)=>n+t.securityBalance,0),920000);
  assert.equal(d.tenancies[2].securityOpening,null);assert.equal(d.tenancies[2].securityRecorded,true);assert.equal(d.tenancies[0].startDate,'2026-10-01');assert.equal(d.tenancies[1].endDate,'2029-05-24');assert.equal(d.tenancies[4].source.ownerName,'Nandita Malik');assert.equal(d.tenancies[3].source.increasedRent,'Sep-25');assert.equal(d.deposits.length,9);
  assert.ok(d.tenancies.every(t=>t.dueDay===null&&!t.autoEnabled));assert.equal(d.tenancies[1].source.electricityPaymentDate,'19th');assert.equal(d.invoices.length,0);
 });
@@ -27,7 +27,7 @@ test('v2 source upgrade balances the revised total against same-day bank securit
   {id:'source-security-nvikk-2026-08-25',tenancyId:'sheet-upper-ground',amount:200000,date:'2026-08-25',source:'owner_security_sheet_2026_11_24'}
  ]},receipts:[{id:'RECEIPT-ONLY',amount:81000},{id:'RECEIPT-NVIKK',amount:200000}]};
  assert.equal(applySourceOverride(s,'2026-11-24T12:00:00Z'),true);const d=snapshot(s,'2026-11-24'),only=d.tenancies.find(item=>item.id==='sheet-second'),nvikk=d.tenancies.find(item=>item.id==='sheet-upper-ground');
- assert.equal(only.securityBalance,162000);assert.equal(nvikk.securityBalance,200000);assert.equal(d.tenancies.reduce((n,item)=>n+item.securityBalance,0),1020000);
+ assert.equal(only.securityBalance,162000);assert.equal(nvikk.securityBalance,200000);assert.equal(d.tenancies.reduce((n,item)=>n+item.securityBalance,0),920000);
  assert.equal(s.rentals.deposits.find(item=>item.id==='source-security-only-2026-10-12').reversedAt,'2026-11-24T12:00:00Z');
  assert.equal(s.rentals.deposits.find(item=>item.id==='source-security-only-2026-10-12-balanced').amount,81000);
  assert.equal(s.rentals.deposits.find(item=>item.id==='BANK-ONLY').reversedAt,undefined);

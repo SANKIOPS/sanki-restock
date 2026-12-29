@@ -5,6 +5,7 @@
   "range": "A12:Y17",
   "asOf": "2026-11-24",
   "baseRentEffectiveMonth": "2026-11",
+  "ownerSecurityCorrection": {"date": "2026-12-29", "depositId": "source-security-lujo-basement-2025-08-20", "originalAmount": 199000, "correctedAmount": 99000, "reason": "Owner corrected the imported security amount in chat."},
   "previousSourceId": "owner-rent-and-security-2026-11-24-v2",
   "sha256": "067efc7352f655cf24902525036a9eda532470d18096b3837fe85fab71de5f3c",
   "revisionEvidenceSha256": {
@@ -181,10 +182,10 @@
       "floor": "Basement",
       "baseRent": 72975.0,
       "netRent": 78813.0,
-      "security": 220000.0,
+      "security": 120000.0,
       "securityDeposits": [
         {"id": "source-security-lujo-basement-2025-08-18", "payer": "Luj O Fab", "amount": 21000.0, "date": "2025-08-18"},
-        {"id": "source-security-lujo-basement-2025-08-20", "payer": "Luj O Fab", "amount": 199000.0, "date": "2025-08-20"}
+        {"id": "source-security-lujo-basement-2025-08-20", "payer": "Luj O Fab", "amount": 99000.0, "date": "2025-08-20"}
       ],
       "ownerName": "Karandeep Singh Bedi",
       "ownerPhone": "447897023458",
