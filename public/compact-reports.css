@@ -100,3 +100,18 @@
 #expenses .expense-transactions>thead th:nth-child(1){width:9%}#expenses .expense-transactions>thead th:nth-child(2){width:12%}#expenses .expense-transactions>thead th:nth-child(3){width:20%}#expenses .expense-transactions>thead th:nth-child(4){width:22%}#expenses .expense-transactions>thead th:nth-child(5){width:15%}#expenses .expense-transactions>thead th:nth-child(6){width:10%}#expenses .expense-transactions>thead th:nth-child(7),#expenses .expense-transactions>thead th:nth-child(8){width:6%}
 #expenses .expense-transactions>tbody>tr>td:not([colspan]),#expenses .expense-transactions>tbody>tr>td:not([colspan])>.vr-link{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .expense-inline-total{font-weight:700;color:#075c46;margin:0 0 6px!important}.expense-total-row{font-weight:700;background:#e8efdf}
+
+/* Summary rent uses the register ledger, with consistent compact column alignment. */
+#samast-summary{width:100%;max-width:none}
+#samast-summary .summary-overview>thead th:first-child{width:70%}
+#samast-summary .summary-overview>thead th:nth-child(2){width:30%;text-align:right}
+#samast-summary .summary-overview>tbody>tr>td:nth-child(2):not([colspan]){text-align:right}
+#samast-summary .summary-rent,#samast-summary .summary-rent-months{width:100%;table-layout:fixed;min-width:1050px}
+#samast-summary .vr-inline{overflow-x:auto}
+#samast-summary .summary-rent th,#samast-summary .summary-rent-months th{width:auto;text-align:left;white-space:nowrap}
+#samast-summary .summary-rent th:first-child{width:16%}
+#samast-summary .summary-rent th:nth-child(7){width:10%}
+#samast-summary .summary-rent th:last-child{width:12%}
+#samast-summary .summary-rent td:not([colspan]),#samast-summary .summary-rent-months td:not([colspan]){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;vertical-align:middle;font-variant-numeric:tabular-nums;text-align:left}
+#samast-summary .summary-rent td>.vr-link,#samast-summary .summary-rent-months td>.vr-link{white-space:nowrap;text-align:left;max-width:100%}
+#samast-summary .summary-rent>tbody>tr:last-child,#samast-summary .summary-rent-months>tbody>tr:last-child{font-weight:700}
