@@ -89,6 +89,8 @@
 <section id="view-samast" role="tabpanel" aria-labelledby="tab-samast" hidden>
 <div class="section-heading"><div><h2>VARDHAN</h2><p id="samastPeriod" class="muted"></p></div><button id="refreshSamast" type="button">Refresh</button></div>
 <div class="samast-simple-nav" aria-label="VARDHAN sections"><button type="button" data-samast-panel="register" aria-pressed="true">Rental Register</button><button type="button" data-samast-panel="summary" aria-pressed="false">Summary</button><button type="button" data-samast-panel="gst" aria-pressed="false">GST</button><button type="button" data-samast-panel="tds" aria-pressed="false">TDS</button><button type="button" data-samast-panel="differences" aria-pressed="false">Differences</button><button type="button" data-samast-panel="attention" aria-pressed="false">Needs attention</button></div>
+<p><button id="securitySetoffApprovals" type="button">Security set-off approvals</button></p>
+<div id="securitySetoffQueue" hidden></div>
 <p id="samastLedgerMessage" class="muted" role="status"></p>
 <div id="samast-register"></div>
 <div id="samast-summary" hidden><div id="samastSummary" class="panel"></div><p id="samastBasis" class="muted"></p><p id="samastSalaryNote" class="muted"></p><section id="samastBankMovement" class="panel" aria-label="VARDHAN bank movement"></section></div>
@@ -273,17 +275,18 @@
 <script src="/unit-economics-details.js?v=20261118-expense-groups-v1">
 </script>
 <script src="/samast-receipt-management.js?v=20261225-auto-rent-v1"></script>
-<script src="/samast-monthly-ledger.js?v=762ffd5a0f8c"></script>
+<script src="/samast-monthly-ledger.js?v=58851f7abc57"></script>
 <script src="/payment-source-links.js?v=c17bcc5a39df"></script>
 <script src="/vardhan-tax-tabs.js?v=441471aee13d"></script>
-<script src="/vardhan-rental-register.js?v=96ce4699aba3"></script>
-<script src="/samast-tenant-ledgers.js?v=a2aa4c9b08a7"></script>
+<script src="/vardhan-rental-register.js?v=d1828c93dd99"></script>
+<script src="/security-rent-setoff.js?v=24d8e8910bdc"></script>
+<script src="/samast-tenant-ledgers.js?v=fe328fd7c588"></script>
 <script src="/personal-loan-trail.js?v=20261217-agreed-rent-v5"></script>
 <script src="/samast-attention.js?v=29bc3ec60e65"></script>
 <script src="/samast-bank-movement.js?v=ea3cc175636e"></script>
 <script src="/entity-display-names.js?v=1" data-sanki-entity-names></script>
 <script src="/sales-ledger.js?v=d0e8a8ecefaf"></script>
-<script src="/samast-summary-inline.js?v=bbd82f56e33f"></script>
+<script src="/samast-summary-inline.js?v=9e20026d1d04"></script>
 <script src="/compact-reports.js?v=751d7ae96212"></script>
 <script src="/sidebar.js">
 </script>

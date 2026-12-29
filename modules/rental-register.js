@@ -419,7 +419,9 @@ function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()
       }else if(b.action==='advance'){
         const rec=receiptFor(b.receiptId);if(!rec||rec.date>today||!positive(amount)||amount>money(rec.amount-receiptUsage(r,rec.id))||!reason)return deny(res,'Choose an available received receipt, amount and note.');
         r.credits.push({id:id('CREDIT'),tenancyId:t.id,receiptId:rec.id,amount,date:rec.date,reason,createdAt:now});
-      }else if(['security','receipt','credit','split_receipt'].includes(b.action)){
+      }else if(b.action==='security'){
+        return deny(res,'Security set-offs require a submitted request and Owner approval. Open Reports > VARDHAN > Rental Register > Security > Set off against rent.',409);
+      }else if(['receipt','credit','split_receipt'].includes(b.action)){
         const pieces=b.action==='split_receipt'?b.splits:[{invoiceId:b.invoiceId,amount}];
         if(!Array.isArray(pieces)||!pieces.length||pieces.length>60||!requireDate()||!reason)return deny(res,'Provide allocations, valid settlement date and remark.');
         const kind=b.action==='split_receipt'?'receipt':b.action,rec=kind==='receipt'?receiptFor(b.receiptId):null,c=kind==='credit'?active(r.credits).find(x=>x.id===b.creditId&&x.tenancyId===t.id):null,total=sum(pieces.map(x=>({amount:money(x.amount)})));

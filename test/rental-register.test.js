@@ -1,13 +1,13 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {register}=require('../modules/rental-register');
 function harness(){let store={rentalSourceImport:require('../modules/rental-source.json').id,rentals:{tenancies:require('./fixtures/legacy-rentals')()},receipts:[{id:'RC-1',nature:'PERSONAL',amount:10000,date:'2026-09-01',account:'IndusInd Bank 7883'}]},routes={};register({get:(p,f)=>{if(p==='/api/expenses/rentals')routes.get=f},post:(p,f)=>routes.post=f},{loadStore:()=>structuredClone(store),saveStore:s=>store=s,isOwner:req=>req.user.role==='owner',audit:()=>{},clock:()=>new Date('2026-11-01T10:00:00Z')});return {call(body,role='owner'){let result,status=200;routes.post({body,user:{username:'owner',role}},{status(n){status=n;return this},json(x){result=x}});return {status,result};},get(){let result;routes.get({user:{role:'owner'}},{json:x=>result=x});return result;},store:()=>store};}
-test('dated security settles final rent without adding a bank receipt',()=>{
+test('legacy security settlement cannot bypass the Owner approval workflow',()=>{
   const h=harness(),id='lujo-2';
   assert.equal(h.call({action:'deposit',tenancyId:id,amount:100000,date:'2026-04-01',reason:'Opening security held'}).status,200);
   assert.equal(h.call({action:'invoice',tenancyId:id,month:'2026-10',baseRent:89250,reason:'Agreed full October rent'}).status,200);
   const i=h.get().invoices[0];assert.equal(i.bankDue,96390);
-  assert.equal(h.call({action:'security',tenancyId:id,invoiceId:i.id,amount:96390,date:'2026-10-12',reason:'Final rent adjusted from security'}).status,200);
-  assert.equal(h.get().invoices[0].outstanding,0);assert.equal(h.get().tenancies.find(t=>t.id===id).securityBalance,3610);
+  assert.equal(h.call({action:'security',tenancyId:id,invoiceId:i.id,amount:96390,date:'2026-10-12',reason:'Final rent adjusted from security'}).status,409);
+  assert.equal(h.get().invoices[0].outstanding,96390);assert.equal(h.get().tenancies.find(t=>t.id===id).securityBalance,100000);
   assert.equal(h.store().receipts.length,1);
   assert.equal(h.call({action:'invoice',tenancyId:id,month:'2026-11'}).status,400);
 });
