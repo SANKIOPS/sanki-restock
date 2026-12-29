@@ -320,6 +320,10 @@ function gate(req, res, next) {
     return res.redirect(302, landingForUser(user));
   }
 
+  // Check business hubs before the legacy Admin page bypass.
+  const businessHub = /^\/(dashboard|index|manage)\.html\/?$/i.test(p);
+  if ((businessHub || p === '/') && !rolesOf(user).includes('owner')) return res.redirect(302,landingForUser(user));
+
   // ── Page/navigation gating by role (admin sees everything) ──
   if (rolesOf(user).includes('admin') || rolesOf(user).includes('owner')) return next();
   if (isAssetPath(p)) return next();                 // shared JS/CSS/images

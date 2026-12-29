@@ -250,9 +250,7 @@ function allowedPagesFor(role) { const a = getRolePages()[role]; return a === '*
 function roleCanAccessPath(role, p) {
   if(role==='image_reviewer')return p==='/image-review.html';
   if(role==='content_team')return p==='/content-production.html';
-  // The launcher is the shared front door — every authenticated role may
-  // open it (it filters its own contents by role via /api/modules).
-  if (p === '/dashboard.html') return true;
+  if (['/dashboard.html','/index.html','/manage.html'].includes(p)) return role === 'owner';
   const a = getRolePages()[role];
   if (a === '*') return true;
   if (!a) return false;
@@ -261,6 +259,8 @@ function roleCanAccessPath(role, p) {
 // Union access across all of a user's roles.
 function isPrashant(user) { return String(user && user.username || '').trim().toLowerCase() === PRASHANT_USER; }
 function userCanAccessPath(user, p) {
+  // Business navigation hubs are private; Prashant keeps his existing rules.
+  if (['/dashboard.html','/index.html','/manage.html'].includes(p) && !isPrashant(user) && !rolesOf(user).includes('owner')) return false;
   // The Inventory Control Centre contains the complete commercial inventory
   // picture. Keep the route Owner-only even if an Admin role or a persisted
   // role-page override would otherwise grant broad access.
@@ -293,7 +293,7 @@ function allowedPagesForUser(user) {
   if (roles.some(r => getRolePages()[r] === '*')) return '*';
   const set = new Set();
   roles.forEach(r => { const a = getRolePages()[r]; if (Array.isArray(a)) a.forEach(x => set.add(x)); });
-  return Array.from(set);
+  return Array.from(set).filter(p => !['/dashboard.html','/index.html','/manage.html'].includes(p));
 }
 
 // Prefer Stock Search only when this exact user is already allowed to use it.
@@ -304,7 +304,7 @@ function landingForUser(user) {
   const fallback = landingFor(user && user.role);
   if (userCanAccessPath(user, fallback)) return fallback;
   const allowed = allowedPagesForUser(user);
-  return Array.isArray(allowed) && allowed.length ? allowed[0] : fallback;
+  return Array.isArray(allowed) && allowed.find(p => userCanAccessPath(user,p)) || '/login.html';
 }
 
 // ── User store (atomic JSON on the volume) ───────────────────────

@@ -147,7 +147,7 @@ test('pure claimants and view-only Stylists do not acquire a Manage page or entr
 
 test('claimant plus an operational role can navigate its tools but not finance maintenance', () => {
   const user = person('claimant', 'inventory');
-  assert.equal(userCanAccessPath(user, '/manage.html'), true);
+  assert.equal(userCanAccessPath(user, '/manage.html'), false);
   const actual = keys(catalog(user, { ...config, claimantOnly: true }));
   assert.equal(actual.includes('inventory'), false);
   assert.ok(actual.includes('inventory-care'));
@@ -176,7 +176,7 @@ test('module-only personas get functioning permitted destinations and no private
     const user = person(role);
     const heads = catalog(user, null);
     assert.ok(heads.length, role);
-    assert.ok(visibleFor(user).some(item => item.key === 'manage'), role);
+    assert.equal(visibleFor(user).some(item => item.key === 'manage'), false, role);
     for (const item of items(heads)) {
       const destination = item.href.split('?')[0];
       assert.ok(userCanAccessPath(user, destination), role + ': ' + item.href);

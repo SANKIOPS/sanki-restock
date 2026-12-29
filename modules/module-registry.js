@@ -120,7 +120,7 @@ function visibleFor(user) {
 router.get('/api/modules', (req, res) => {
   const user = req.user || verifySession(req);
   if (!user) return res.status(401).json({ success: false, error: 'Not logged in' });
-  res.json({ success: true, sectionOrder: SECTION_ORDER, modules: visibleFor(user) });
+  res.json({ success: true, sectionOrder: SECTION_ORDER, navigation: { dashboard: userCanAccessPath(user,'/dashboard.html') }, modules: visibleFor(user) });
 });
 
 module.exports = { router, MODULES, visibleFor };

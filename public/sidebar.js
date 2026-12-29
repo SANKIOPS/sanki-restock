@@ -33,8 +33,8 @@
 
   // The menu is now driven by the module registry (GET /api/modules) so it
   // always matches the launcher dashboard — no more hard-coded, drifting
-  // list. The only fixed item is the Dashboard home link. As modules are
-  // switched 'live' in the registry they appear here automatically.
+  // list. Dashboard is added only when the server authorizes it. As modules
+  // are switched 'live' in the registry they appear here automatically.
   var HOME_ITEM = { icon: '🏠', text: 'Dashboard', href: '/dashboard.html' };
 
   // Build the sidebar sections from the /api/modules payload.
@@ -43,7 +43,7 @@
     var mods = (data && data.modules) || [];
     var order = (data && data.sectionOrder) || [];
     if(contentOnly)return [{label:'Marketing',items:[{icon:'▤',text:'Content & Posting',href:'/content-production.html'}]}];
-    var nav = [{ label: 'Main', items: [HOME_ITEM] }];
+    var nav = [{ label: 'Main', items: data && data.navigation && data.navigation.dashboard === true ? [HOME_ITEM] : [] }];
     var groups = {};
     mods.forEach(function (m) { (groups[m.section] = groups[m.section] || []).push(m); });
     Object.keys(groups).sort(function (a, b) {
@@ -57,7 +57,7 @@
       if (sec === 'Main') { nav[0].items = nav[0].items.concat(items); }
       else { nav.push({ label: sec, items: items }); }
     });
-    return nav;
+    return nav.filter(function(section){return section.items.length > 0;});
   }
 
   var current = (location.pathname.split('/').pop() || 'index.html').toLowerCase();

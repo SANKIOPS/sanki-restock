@@ -329,8 +329,8 @@ test('Content-team-only users retain only Content & Posting',()=>{const u=user('
 
 test('Stock Search is preferred only for users who already have access',()=>{
   for(const role of ['admin','owner','inventory','warehouse','stocksearch']) assert.equal(landingForUser(user(role)),'/rack-locations.html',role);
-  assert.equal(landingForUser(user('sales')),'/dashboard.html');
-  assert.equal(landingForUser(user('accounting')),'/dashboard.html');
+  assert.equal(landingForUser(user('sales')),'/sales-orders.html');
+  assert.equal(landingForUser(user('accounting')),'/accounting.html');
   assert.equal(landingForUser(user('claimant')),'/expenses.html');
   assert.equal(landingForUser(user('model_calendar')),'/model-calendar.html');
   assert.equal(landingForUser(user('content_team')),'/content-production.html');
@@ -339,3 +339,53 @@ test('Stock Search is preferred only for users who already have access',()=>{
 test('Prashant content access is limited to deletion review',()=>{const p={username:'prashant',roles:['admin'],role:'admin'};assert.equal(userCanAccessPath(p,'/content-production.html'),true);assert.equal(apiAllowedForUser(p,'/api/content-production/delete-requests','GET'),true);assert.equal(apiAllowedForUser(p,'/api/content-production/delete-requests/abc/decision','POST'),true);for(const [path,method] of [['/api/content-production/items','POST'],['/api/content-production/items/abc','PATCH'],['/api/content-production/settings','POST'],['/api/content-production/import','POST'],['/api/content-production/shoots','GET']])assert.equal(apiAllowedForUser(p,path,method),false,path);});
 
  test('Prashant assigned Content team can use content APIs while unrelated restrictions remain',()=>{const p={username:'prashant',roles:['admin','content_team']};for(const [path,method] of [['/api/content-production/sheet-sync','GET'],['/api/content-production/people','GET'],['/api/content-production/items/abc','PATCH'],['/api/content-production/poa','POST']])assert.equal(apiAllowedForUser(p,path,method),true,path);assert.equal(apiAllowedForUser(p,'/api/admin/users','GET'),false);assert.equal(apiAllowedForUser(p,'/api/marketing/meta','GET'),false);assert.equal(apiAllowedForUser({...p,roles:['admin']},'/api/content-production/people','GET'),false);});
+
+ test('employees including multi-role content users cannot open business hubs',()=>{
+  for(const roles of [['content_team','model_calendar'],['sales'],['accounting'],['inventory'],['procurement'],['warehouse'],['model_calendar'],['admin'],['special_access']]){
+    const employee=user(...roles);
+    for(const page of ['/dashboard.html','/index.html','/manage.html']) assert.equal(userCanAccessPath(employee,page),false,roles+': '+page);
+    assert.equal(visibleFor(employee).some(m=>m.key==='manage'),false);
+    assert.notEqual(landingForUser(employee),'/dashboard.html');
+  }
+  const shubham={username:'shubham',role:'content_team',roles:['content_team','model_calendar']};
+  assert.equal(userCanAccessPath(shubham,'/content-production.html'),true);
+  assert.equal(userCanAccessPath(shubham,'/model-calendar.html'),true);
+  assert.equal(userCanAccessPath(shubham,'/expenses.html'),false);
+  assert.equal(landingForUser(shubham),'/content-production.html');
+  for(const page of ['/dashboard.html','/index.html','/manage.html']) assert.equal(userCanAccessPath(user('owner'),page),true);
+});
+
+test('real page gate blocks employee hub URLs before the Admin bypass',()=>{
+ const {execFileSync}=require('node:child_process');
+ execFileSync(process.execPath,['-e',`
+ const assert=require('node:assert/strict'),au=require(${JSON.stringify(require.resolve('../modules/auth-users'))});
+ let u;au.verifySession=()=>u;
+ require(${JSON.stringify(require.resolve('../modules/module-registry'))});
+ const {gate}=require(${JSON.stringify(require.resolve('../auth'))});
+ const access=path=>{let result;gate({path,method:'GET',headers:{}},{redirect(code,target){result={code,target}}},()=>result='allowed');return result};
+ for(const roles of [['content_team','model_calendar'],['admin'],['sales'],['accounting']]){
+  u={username:'employee',role:roles[0],roles};
+  for(const p of ['/','/dashboard.html','/dashboard.html/','/manage.html','/index.html']){const r=access(p);assert.equal(r.code,302);assert.equal(r.target,au.landingForUser(u));}
+ }
+ u={username:'shubham',role:'content_team',roles:['content_team','model_calendar']};
+ for(const p of ['/content-production.html','/model-calendar.html'])assert.equal(access(p),'allowed');
+ u={username:'prashant',role:'admin',roles:['admin']};
+ for(const p of au.PRASHANT_PAGES)assert.equal(au.userCanAccessPath(u,p),true,p);
+ assert.equal(access('/manage.html'),'allowed');assert.equal(access('/dashboard.html').code,302);
+ u={username:'gaganlambasanki',role:'owner',roles:['owner']};
+ for(const p of ['/dashboard.html','/manage.html','/index.html'])assert.equal(access(p),'allowed');
+ `]);
+});
+
+test('sidebar shows only server-authorized hubs alongside assigned modules',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../public/sidebar.js'),'utf8');
+ const start=source.indexOf('  var HOME_ITEM ='),end=source.indexOf('  var current =',start);
+ const scope={};vm.runInNewContext(source.slice(start,end),scope);
+ const shubham=user('content_team','model_calendar');
+ const modules=visibleFor(shubham);
+ const links=scope.navFromModules({modules,sectionOrder:['Main','Marketing'],navigation:{dashboard:false}},shubham).flatMap(s=>s.items.map(i=>i.href));
+ assert.deepEqual(Array.from(links).sort(),['/content-production.html','/model-calendar.html'].sort());
+ const ownerLinks=scope.navFromModules({modules:visibleFor(user('owner')),navigation:{dashboard:true}},user('owner')).flatMap(s=>s.items.map(i=>i.href));
+ assert.ok(ownerLinks.includes('/dashboard.html'));assert.ok(ownerLinks.includes('/manage.html'));
+});
