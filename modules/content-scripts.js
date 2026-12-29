@@ -24,4 +24,4 @@ function attach({load,change,roster,catalog=()=>[],users=()=>null,today=()=>new 
 
  return {view,save,detail,review,reviewQueue,shootStatus,markUsed,remove,priority};
 }
-module.exports={attach,defaults,bodyText};
+module.exports={attach,defaults,bodyText,plain};
