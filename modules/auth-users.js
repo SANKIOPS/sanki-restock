@@ -103,7 +103,7 @@ const ROLES = [
   { id: 'sales',       label: 'Sales' },
   { id: 'procurement', label: 'Fresh Procurement' },
   { id: 'accounting',  label: 'Accounting' },
-  { id: 'model_calendar', label: 'Model Calendar (bookings and packages; no expenses)' },
+  { id: 'model_calendar', label: 'Creator bookings (calendar and profiles; no payments)' },
   { id: 'samast_accounting', label: 'VARDHAN Accounting' },
   { id: 'personal_claimant', label: 'Personal Expense Submitter (Owner approval only)' },
   { id: 'claimant',    label: 'Claimant (log expenses only)' },
@@ -127,7 +127,7 @@ const ROLE_HOME = {
   sales:       '/dashboard.html',
   procurement: '/dashboard.html',
   accounting:  '/dashboard.html',
-  model_calendar: '/model-calendar.html',
+  model_calendar: '/content-production.html',
   samast_accounting: '/expenses.html',
   personal_claimant: '/expenses.html',
   claimant:    '/expenses.html',
@@ -259,6 +259,7 @@ function roleCanAccessPath(role, p) {
 // Union access across all of a user's roles.
 function isPrashant(user) { return String(user && user.username || '').trim().toLowerCase() === PRASHANT_USER; }
 function userCanAccessPath(user, p) {
+  if(p==='/content-production.html'&&rolesOf(user).includes('model_calendar'))return true;
   // Business navigation hubs are private; Prashant keeps his existing rules.
   if (['/dashboard.html','/index.html','/manage.html'].includes(p) && !isPrashant(user) && !rolesOf(user).includes('owner')) return false;
   // The Inventory Control Centre contains the complete commercial inventory
@@ -293,6 +294,7 @@ function allowedPagesForUser(user) {
   if (roles.some(r => getRolePages()[r] === '*')) return '*';
   const set = new Set();
   roles.forEach(r => { const a = getRolePages()[r]; if (Array.isArray(a)) a.forEach(x => set.add(x)); });
+  if(roles.includes('model_calendar'))set.add('/content-production.html');
   return Array.from(set).filter(p => !['/dashboard.html','/index.html','/manage.html'].includes(p));
 }
 

@@ -172,7 +172,7 @@ test('module permissions are always intersected and hidden, arbitrary and retire
 });
 
 test('module-only personas get functioning permitted destinations and no private maintenance links', () => {
-  for (const role of ['sales', 'procurement', 'warehouse', 'model_calendar', 'revenue']) {
+  for (const role of ['sales', 'procurement', 'warehouse', 'revenue']) {
     const user = person(role);
     const heads = catalog(user, null);
     assert.ok(heads.length, role);

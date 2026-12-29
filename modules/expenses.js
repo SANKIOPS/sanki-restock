@@ -329,7 +329,7 @@ const SANKI_PL_NATURES = ['SANKI', 'A3'];
 const CHANNELS = ['POS', 'Website', 'Shared'];
 const BILLS = ['printed', 'handwritten', 'none'];
 const PAID_BY = ['company', 'claimant'];
-const PAYMENT_TYPES = ['UPI', 'Cash', 'Credit'];
+const PAYMENT_TYPES = ['UPI', 'Cash', 'Credit', 'Bank Transfer'];
 const ACCOUNT_LEDGER_TYPES = ['bank', 'cash', 'wallet', 'clearing', 'other'];
 const PERSONAL_CATEGORIES = ['Food & Dining','Household Staff','Children & Education','Medical & Healthcare','Travel & Transport','Home & Utilities','Shopping','Subscriptions','Personal Care','Gifts & Charity','Entertainment','Financial Charges','Miscellaneous Personal'];
 const ENTITY_ACCOUNTS = {
@@ -3307,8 +3307,8 @@ router.post('/api/expenses', (req, res) => {
   const now = new Date().toISOString(), datePolicy = claimantPolicy.submissionDate(req,b.date,now);
   if (datePolicy.error) return res.status(400).json({ success:false, error:datePolicy.error, businessDate:datePolicy.businessDate });
   const s = loadStore();
-  let modelContract;
-  try { modelContract = modelCalendar.prepareExpenseLink(s, req, b); }
+  let modelContract,creatorBooking;
+  try { modelContract = modelCalendar.prepareExpenseLink(s, req, b); creatorBooking=require('./content-creator-bookings').prepareExpense(s,req,b); }
   catch (error) { return res.status(error.status || 400).json({ success:false, error:error.message }); }
   // Only Admin/Owner classify expenses. Every other submitter gets the simple
   // claimant form and Admin/Owner assigns the category during review.
@@ -3409,6 +3409,7 @@ router.post('/api/expenses', (req, res) => {
   };
   applyHotelExpenseMetadata(s.expenses[id],hotelMetadata);
   expenseProperties.apply(s.expenses[id],property);
+  if (creatorBooking) s.expenses[id].creatorBookingId=creatorBooking.id;
   if (modelContract) modelCalendar.attachExpense(s, modelContract, s.expenses[id]);
   audit(s,req,'CREATED','expense',id,{nature,after:s.expenses[id]});
   saveStore(s);
@@ -4154,6 +4155,7 @@ router.post('/api/expenses/:id/pay', (req, res) => {
   if (e.status === 'pending') return res.status(400).json({ success: false, error: 'Approve it before paying.' });
   if (e.status === 'paid') return res.status(400).json({ success: false, error: 'This expense is already fully paid.' });
   const b = req.body || {};
+  if(e.creatorBookingId&&b.creatorPaymentKey&&(e.payments||[]).some(p=>p.creatorPaymentKey===b.creatorPaymentKey))return res.status(409).json({success:false,error:'This payment was already recorded. Refresh the booking.'});
   const proofs=(b.paymentProof!=null||b.paymentProofs!=null)?proofList(b.paymentProofs,b.paymentProof):proofList(e.paymentProofs,e.paymentProof),proof=proofs[0]||'';
   if (!proofs.length) return res.status(400).json({ success: false, error: 'Vendor-payment screenshot required — no proof, no payment.' });
   const paymentType=PAYMENT_TYPES.includes(b.paymentType)?b.paymentType:(e.paymentType||'UPI'),card=paymentType==='Credit'&&resolveCreditCard(req,b.creditCardId||b.account);
@@ -4178,6 +4180,7 @@ router.post('/api/expenses/:id/pay', (req, res) => {
   e.payments = Array.isArray(e.payments) ? e.payments : [];
   e.payments.push({
     id: nextExpensePaymentId(s,e),
+    ...(e.creatorBookingId&&b.creatorPaymentKey?{creatorPaymentKey:String(b.creatorPaymentKey).slice(0,100)}:{}),
     amount: pay,
     date: String(b.date || indiaBusinessDate()).slice(0, 10),
     account: e.account || '',

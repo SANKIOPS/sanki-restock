@@ -152,6 +152,15 @@ function apiRuleFor(p) {
 }
 
 function apiAllowedForUser(user, p, method='GET') {
+  const creatorRoles=rolesOf(user);
+  const creatorCoordinator=(creatorRoles.includes('model_calendar')&&!creatorRoles.includes('admin')||isPrashant(user))&&!creatorRoles.some(r=>['owner','content_team'].includes(r));
+  if(creatorCoordinator&&(p==='/api/content-production'||p.startsWith('/api/content-production/'))){
+    const readOnly=method==='GET'&&(['/api/content-production','/api/content-production/revision','/api/content-production/catalogue','/api/content-production/view-users','/api/content-production/scripts','/api/content-production/posting-calendar','/api/content-production/posting-calendar/requirements'].includes(p)||/^\/api\/content-production\/scripts\/[^/]+$/.test(p));
+    const bookings=/^\/api\/content-production\/creator-bookings(?:\/|$)/.test(p)&&['GET','POST','PATCH'].includes(method);
+    if(readOnly||bookings)return true;
+    // Preserve Prashant's pre-existing deletion-review and delegated access.
+    if(!isPrashant(user))return false;
+  }
   if (['/api/owner/inventory-adjustments/import', '/api/owner/fresh-buy-plan'].includes(p)) return rolesOf(user).includes('owner');
   if (/^\/api\/inventory-costs(?:\/|$)/i.test(p)) return rolesOf(user).includes('owner');
   if (p === '/api/daily-sop' || p.startsWith('/api/daily-sop/')) return isPrashant(user) || rolesOf(user).includes('owner');

@@ -307,7 +307,7 @@ test('Prashant sees only the requested operational workspace even with an Admin 
     'inventory-care',
     'procurement','fresh-proc','size-tracker',
     'compact-reports','pl','rentals','expenses','salary','incentives',
-    'model-calendar','content-production','daily-sop'
+    'content-production','daily-sop'
   ]);
   for(const page of ['/inventory-care.html','/procurement.html','/fresh-procurement.html','/size-tracker.html','/pnl.html','/rentals.html','/expenses.html','/salary.html','/incentives.html','/model-calendar.html']){
     assert.equal(userCanAccessPath(p,page),true,page);
@@ -332,7 +332,7 @@ test('Stock Search is preferred only for users who already have access',()=>{
   assert.equal(landingForUser(user('sales')),'/sales-orders.html');
   assert.equal(landingForUser(user('accounting')),'/accounting.html');
   assert.equal(landingForUser(user('claimant')),'/expenses.html');
-  assert.equal(landingForUser(user('model_calendar')),'/model-calendar.html');
+  assert.equal(landingForUser(user('model_calendar')),'/content-production.html');
   assert.equal(landingForUser(user('content_team')),'/content-production.html');
 });
 
@@ -385,7 +385,18 @@ test('sidebar shows only server-authorized hubs alongside assigned modules',()=>
  const shubham=user('content_team','model_calendar');
  const modules=visibleFor(shubham);
  const links=scope.navFromModules({modules,sectionOrder:['Main','Marketing'],navigation:{dashboard:false}},shubham).flatMap(s=>s.items.map(i=>i.href));
- assert.deepEqual(Array.from(links).sort(),['/content-production.html','/model-calendar.html'].sort());
+ assert.deepEqual(Array.from(links).sort(),['/content-production.html'].sort());
  const ownerLinks=scope.navFromModules({modules:visibleFor(user('owner')),navigation:{dashboard:true}},user('owner')).flatMap(s=>s.items.map(i=>i.href));
  assert.ok(ownerLinks.includes('/dashboard.html'));assert.ok(ownerLinks.includes('/manage.html'));
+});
+
+test('creator coordinators can plan and read scripts without content-editing or payment authority',()=>{
+ for(const u of [{username:'coordinator',role:'model_calendar',roles:['model_calendar']},{username:'prashant',role:'admin',roles:['admin']}]){
+  for(const p of ['/api/content-production','/api/content-production/view-users','/api/content-production/creator-bookings','/api/content-production/scripts','/api/content-production/scripts/script-id','/api/content-production/posting-calendar'])assert.equal(apiAllowedForUser(u,p,'GET'),true,p);
+  assert.equal(apiAllowedForUser(u,'/api/content-production/creator-bookings/shoots','POST'),true);
+  for(const p of ['/api/content-production/items','/api/content-production/scripts/script-id/review','/api/content-production/scripts/script-id/shoot-status'])assert.equal(apiAllowedForUser(u,p,'POST'),false,p);
+ }
+ const coordinator={username:'coordinator',role:'model_calendar',roles:['model_calendar']};
+ assert.equal(userCanAccessPath(coordinator,'/content-production.html'),true);
+ for(const p of ['/api/expenses','/api/expenses/EX-1/pay','/api/expenses/EX-1/approve'])assert.equal(apiAllowedForUser(coordinator,p,'POST'),false);
 });
