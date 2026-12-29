@@ -88,6 +88,7 @@ test('GST ledger uses August accruals, opening credit and October payment withou
  assert.equal(aug.payments[0].taxMonth,'2026-08');
  assert.equal(oct.paid,0);
  assert.equal(build(h.get(),'2026-08-01','2026-08-31').gstLedger.closing,75230.36);
+ const latestTax=build(h.get(),'2026-08-01','2026-08-31').taxView.gst;assert.equal(latestTax.months[0].principalPaid,74428);assert.equal(latestTax.months[0].closing,802.36);assert.equal(latestTax.months[0].payments[0].date,'2026-10-30');assert.ok(latestTax.paymentAsOf);
  assert.equal(build(h.get(),'2026-09-01','2026-10-31').gstLedger.months[0].opening,802.36);
  assert.deepEqual(h.get().expenses,before);
  assert.deepEqual(h.get().bankStatements,s.bankStatements);

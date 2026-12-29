@@ -23,7 +23,11 @@ function build(store,{from,to,scope='selected',today}){
  const taxSources=require('./samast-gst-payments').sources(store,end);
  const history=require('./samast-profit').build(store,{from:'2026-08-01',to:end,receipts:list(store.receipts).filter(x=>require('./samast-receipt-management').eligible(store,x)),costs:[],salary:{},includeCarry:false,gstPaymentRows:taxSources});
  const rentCharges=history.entries.filter(row=>row.profitKind==='rent_due');
+ // Tax-month status includes later recorded payments; cash/report dates stay unchanged.
+ const currentTax=end<today?require('./samast-profit').build(store,{from:'2026-08-01',to:today,receipts:list(store.receipts).filter(x=>require('./samast-receipt-management').eligible(store,x)),costs:[],salary:{},includeCarry:false,gstPaymentRows:require('./samast-gst-payments').sources(store,today)}).gstLedger:history.gstLedger;
+ const taxMonths=currentTax.months.filter(row=>row.month>=start.slice(0,7)&&row.month<=end.slice(0,7));
  const gstLedger={...history.gstLedger,months:history.gstLedger.months.filter(row=>row.month>=start.slice(0,7))};
+ const gstCurrentLedger={...currentTax,paymentAsOf:today,months:taxMonths,closing:taxMonths.at(-1)?.closing||0};
  const tenancies=list(r.tenancies).filter(active),parties=new Map(),months=new Map();
  function party(tenant,tenancyId,gstin){const t=tenancies.find(t=>t.id===tenancyId),name=canonicalTenant(t?.tenant||tenant||'Tenant not assigned'),key=identity(name),p=parties.get(key)||{id:key,tenant:name,tenancyIds:[],months:[],baseRent:0,gstReceived:0,gstPaid:0,gstLateFee:0,gstInterest:0,tdsAmount:0,netRent:0,bankReceived:0,excessReceipt:0,expectedNet:0};if(tenancyId&&!p.tenancyIds.includes(tenancyId))p.tenancyIds.push(tenancyId);parties.set(key,p);return p;}
  function bucket(p,m){const key=p.id+'|'+m;let row=months.get(key);if(!row){row={partyId:p.id,tenant:p.tenant,month:m,baseRent:0,gstReceived:0,gstPaid:0,gstLateFee:0,gstInterest:0,tdsAmount:0,netRent:0,bankReceived:0,excessReceipt:0,securityApplied:0,expectedNet:0,expectedBase:0,expectedGst:0,expectedTds:0,allReceived:0,entries:[],gstPayments:[],tdsProofs:[],floors:[],charges:[]};months.set(key,row);}return row;}
@@ -93,7 +97,7 @@ function build(store,{from,to,scope='selected',today}){
  totals.gstLateFee=money(gstExpenses.filter(x=>x.kind==='late_fee').reduce((n,x)=>n+x.amount,0));totals.gstInterest=money(gstExpenses.filter(x=>x.kind==='interest').reduce((n,x)=>n+x.amount,0));
  const pendingReceipts=pendingRentalReceipts(store,end);
  for(const p of selected)for(const m of p.months)m.pendingReceipts=pendingReceipts.flatMap(receipt=>receipt.allocations.filter(a=>a.partyId===p.id&&a.month===m.month).map(a=>({...receipt,allocatedAmount:a.amount,floor:a.floor})));
- const result={success:true,from:start,to:end,scope,revision:Number(r.revision||0),register,unassignedReceipts,pendingReceipts,parties:selected.sort((a,b)=>a.tenant.localeCompare(b.tenant)),totals,unallocatedGst,gstPayments:taxSources,gstExpenses,gstLedger,approvals:list(r.rentApprovals).filter(a=>a.status==='pending')};result.taxView=require('./vardhan-tax-view').build(store,result);return require('./payment-source-links').enrich(store,result);
+ const result={success:true,from:start,to:end,scope,revision:Number(r.revision||0),register,unassignedReceipts,pendingReceipts,parties:selected.sort((a,b)=>a.tenant.localeCompare(b.tenant)),totals,unallocatedGst,gstPayments:taxSources,gstExpenses,gstLedger,gstCurrentLedger,approvals:list(r.rentApprovals).filter(a=>a.status==='pending')};result.taxView=require('./vardhan-tax-view').build(store,result);return require('./payment-source-links').enrich(store,result);
 }
 function register(router,{loadStore,saveStore,isOwner,audit,clock=()=>new Date()}){
  const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''))&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
