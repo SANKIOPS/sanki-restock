@@ -111,8 +111,34 @@ function groupedRows(rows,key){
  }
  return [...groups].sort(([a],[b])=>a.localeCompare(b));
 }
+let expenseDateSearchTimer,expenseDateSearchVersion=0;
+const expenseDateSearchCache=new Map();
+function checkExpenseDates(){
+ clearTimeout(expenseDateSearchTimer);
+ const version=++expenseDateSearchVersion,notice=$('expenseDateSearchNotice');
+ notice.replaceChildren();notice.hidden=true;
+ if(!report||!search.normalize($('expensesSearch').value))return;
+ const snapshot=report,needle=$('expensesSearch').value,start=['ALL','SAMAST'].includes(snapshot.entity)?'2026-08-01':'2026-08-22';
+ if(snapshot.from===start&&snapshot.to===today)return;
+ const filters=snapshot.entity==='SAMAST'?{}:{propertyId:$('expensePropertyFilter').value,categoryGroup:$('expenseGroupFilter').value,category:$('expenseCategoryFilter').value};
+ expenseDateSearchTimer=setTimeout(async()=>{
+  try{
+   const params=new URLSearchParams({entity:snapshot.entity,from:start,to:today});if(snapshot.unit)params.set('unit',snapshot.unit);
+   const key=params.toString();
+   if(!expenseDateSearchCache.has(key))expenseDateSearchCache.set(key,(async()=>{const response=await fetch('/api/expenses/compact-report?'+params,{cache:'no-store'}),data=await response.json();if(!response.ok||!data.success)throw Error('Search unavailable');return data.expenseRows||[];})().catch(error=>{expenseDateSearchCache.delete(key);throw error;}));
+   const rows=await expenseDateSearchCache.get(key);
+   if(version!==expenseDateSearchVersion||report!==snapshot)return;
+   const outside=rows.filter(row=>(row.date<snapshot.from||row.date>snapshot.to)&&search.matches(row,needle)&&Object.entries(filters).every(([field,value])=>!value||row[field]===value));
+   if(!outside.length)return;
+   notice.hidden=false;
+   notice.append(text('span',outside.length+' matching payment'+(outside.length===1?' is':'s are')+' outside the selected dates ('+dayLabel(snapshot.from)+' – '+dayLabel(snapshot.to)+'). '));
+   notice.append(drill('Search all dates',()=>{customReportDates=true;$('from').value=start;$('to').value=today;initialView='expenses';load();}));
+  }catch(error){if(version===expenseDateSearchVersion){notice.hidden=false;notice.textContent='Could not check other dates. Select Since August to search the full reporting period.';}}
+ },350);
+}
 function renderGroupedExpenses(){
  const all=report.expenseRows||[],query=$('expensesSearch').value,combined=report.entity===ALL;
+ checkExpenseDates();
  const compactVardhan=report.entity==='SAMAST';for(const id of ['expenseGroupFilter','expenseCategoryFilter'])$(id).closest('label').hidden=compactVardhan;
  if(compactVardhan){$('expenseHeading').textContent='Expenses';$('expenseBasis').textContent=dayLabel(report.from)+' to '+dayLabel(report.to);for(const id of ['expensePropertyWrap','reviewExpenseProperties','expenseEntitySummary','operatingCategorySection','expensesMatchSection','expensePayingAccounts'])$(id).hidden=true;const selected=all.filter(r=>search.matches(r,query));$('expensesSearchCount').textContent=selected.length+' payments · '+money(sumAmount(selected));window.SamastSummaryInline.expenses($('expenses'),selected,readJSON);return;}
 
@@ -664,7 +690,7 @@ $('status').textContent='Loading report…';
 reportPage.classList.add('report-pending');
 const selectedReport=$('entity').value,isHotel=selectedReport===HOTEL;
 setReportTabs(selectedReport);
-const p=new URLSearchParams({entity:isHotel?'PERSONAL':selectedReport,from:$('from').value,to:$('to').value});if(isHotel)p.set('unit',HOTEL);try{const response=await fetch('/api/expenses/compact-report?'+p,{cache:'no-store'}),data=await response.json();if(current!==generation)return;if(!response.ok||!data.success)throw Error(data.error||'Could not load report.');report=data;loanTrailCache.clear();const selected=data.unit===HOTEL?HOTEL:data.entity,options=[ALL,...data.allowedEntities].map(n=>new Option(entityLabel(n),n));if(data.allowedEntities.includes('PERSONAL'))options.push(new Option('Sewak Park Hotel (0992)',HOTEL));$('entity').replaceChildren(...options);
+const p=new URLSearchParams({entity:isHotel?'PERSONAL':selectedReport,from:$('from').value,to:$('to').value});if(isHotel)p.set('unit',HOTEL);try{const response=await fetch('/api/expenses/compact-report?'+p,{cache:'no-store'}),data=await response.json();if(current!==generation)return;if(!response.ok||!data.success)throw Error(data.error||'Could not load report.');report=data;expenseDateSearchCache.clear();loanTrailCache.clear();const selected=data.unit===HOTEL?HOTEL:data.entity,options=[ALL,...data.allowedEntities].map(n=>new Option(entityLabel(n),n));if(data.allowedEntities.includes('PERSONAL'))options.push(new Option('Sewak Park Hotel (0992)',HOTEL));$('entity').replaceChildren(...options);
 $('entity').value=selected;render();
 reportPage.classList.remove('report-pending');
 if(initialView&&[...tabs].some(tab=>tab.dataset.view===initialView&&!tab.hidden))selectView(initialView);
