@@ -476,7 +476,7 @@ async function reviewSamastIssue(issue,bank){
   if(issue.kind==='gst_liability'||issue.kind==='gst_difference'){window.SamastTenantLedgers.panel('gst');window.VardhanTaxTabs.focus?.('gst',issue);return;}
   if(['receipt','gst','tds','rent','approval'].includes(issue.kind)){window.SamastTenantLedgers.reviewIssue(issue);return;}
   if(issue.kind==='category'&&bank&&issue.bankRow){openSamastBankMovement('attention-entry',{...bank,groups:{'attention-entry':[issue.bankRow]}},{'attention-entry':issue.issue});}
-  else if(bank&&issue.kind!=='bank_conflict'){openSamastBankMovement('closing',bank,{});}
+  else if(bank&&issue.kind!=='bank_conflict'){openSamastBankMovement(issue.category==='Opening evidence'?'opening':'closing',bank,{});}
   else{detailGeneration++;$('detailTitle').textContent=issue.category+' · '+issue.status;table($('detailRows'),['Field','Details'],[['Issue',issue.issue],['Period',report.from+' to '+report.to],['Status',issue.status],['Details',issue.details||issue.issue]],{search:false});showDialog();}
   const body=$('detailRows'),url=new URL('/expenses.html',location.origin);
   if(issue.sourceId&&/^EX-[A-Za-z0-9_-]+$/.test(issue.sourceId)){url.searchParams.set('focus',issue.sourceId);}
