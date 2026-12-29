@@ -34,8 +34,9 @@ function attach({load,change,roster,catalog=()=>[],users=()=>null,today=()=>new 
     if(content?.archived)fail('The linked content was deleted. Restore it before marking Shoot done.');
     const pictures=x.brief?.picturesNeeded===true,post=(s.staticPosts||[]).find(p=>p.sourceScriptId===x.id||p.id===x.picturesPostId);
     if(pictures&&post?.archived)fail('The linked photos post was deleted. Restore it before marking Shoot done.');
-    const rawUrl=handoffLink(b.rawUrl??content?.rawUrl??x.rawUrl,'Raw video',true);
-    const photosUrl=handoffLink(b.photosUrl??post?.rawUrl??x.photosUrl,'Photos / carousel',pictures);
+    const rawUrl=handoffLink(b.rawUrl??content?.rawUrl??x.rawUrl,'Raw video',false);
+    const photosUrl=handoffLink(b.photosUrl??post?.rawUrl??x.photosUrl,'Photos / carousel',pictures&&!!rawUrl);
+    if(b.expectedPhotosUrl!==undefined&&b.expectedPhotosUrl!==(post?post.rawUrl||'':x.photosUrl||''))fail('The photos / carousel link changed. Reopen the links and review it.',409);
     const date=b.shootDate||content?.shootDate||x.shootDate||today();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date||date>today())fail('Choose a valid shoot date, today or earlier.');
     x.rawUrl=rawUrl;x.photosUrl=photosUrl;
