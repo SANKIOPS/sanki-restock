@@ -15,12 +15,13 @@ function render(host,{tenancyId,month,onSaved=()=>{}}){
 async function queue(host,{onSaved=()=>{}}={}){
  host.replaceChildren(n('p','Loading security set-off approvals…'));
  try{const d=await api('tenant-report?'+new URLSearchParams({from:today(),to:today()})),items=(d.securitySetoffs||[]).slice().sort((a,b)=>(a.status==='pending'?0:1)-(b.status==='pending'?0:1)||b.requestedAt.localeCompare(a.requestedAt));host.replaceChildren(n('h3','Security set-off approvals'));
- if(!items.length){host.append(n('p','No security set-off requests.'));return;}
+ if(!items.length){host.append(n('p','No security set-off requests.'));return {pendingCount:0};}
  for(const q of items){const detail=n('details'),title=n('summary',q.tenant+' · '+q.floor+' · '+q.month+' · '+money(q.amount)+' · '+q.status),body=n('div');body.className='vr-inline';detail.append(title,body);body.append(n('p','Submitted by '+q.requestedBy+' on '+q.requestedAt.slice(0,10)),n('p','Reason: '+q.reason),n('p','Set-off date: '+q.date),n('p','Rent pending: '+money(q.before.pending)+' → '+money(q.before.pending-q.amount)),n('p','Security held: '+money(q.before.securityHeld)+' → '+money(q.before.securityHeld-q.amount)),n('p','Bank amounts and reconciled balances stay unchanged.'));
  if(q.status==='pending'&&d.canApprove){const note=n('input');note.placeholder='Owner decision note (optional)';note.setAttribute('aria-label','Owner decision note');body.append(note);for(const decision of ['approve','reject']){const b=n('button',decision==='approve'?'Approve set-off':'Reject');b.type='button';b.onclick=async()=>{body.querySelectorAll('button').forEach(x=>x.disabled=true);try{const fresh=await api('tenant-report?'+new URLSearchParams({from:today(),to:today()}));await api('workflow',{action:'security_setoff_decision',id:q.id,decision,reason:note.value,revision:fresh.revision});await queue(host,{onSaved});await onSaved();}catch(e){body.append(n('p',e.message));body.querySelectorAll('button').forEach(x=>x.disabled=false);}};body.append(b);}}
  else if(q.status==='pending')body.append(n('p','Awaiting Owner approval.'));else body.append(n('p',q.status+' by '+q.decidedBy+' on '+q.decidedAt.slice(0,10)));
  host.append(detail);}
- }catch(e){host.replaceChildren(n('p',e.message));}
+ return {pendingCount:items.filter(q=>q.status==='pending').length};
+ }catch(e){host.replaceChildren(n('p',e.message));return {error:e.message};}
 }
 root.SecurityRentSetoff={render,queue};
 })(window);
