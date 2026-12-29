@@ -167,7 +167,7 @@ function applyAjaybirAgreementRepair(s,now){
   r.activity.push({at:now,by:'owner instruction',action:'ajaybir_agreed_rent_repair',tenancyId:'sheet-top',detail:'Kept Ajaybir base rent at the registered ₹58,000 for October/November; bank receipt surplus remains separately traceable and does not inflate rent.'});if(repaired.length)r.revision++;s.rentals=r;s.oneTimeMigrations[ajaybirAgreementRepairKey]={appliedAt:now,repaired,bankRecordsChanged:false,receiptsChanged:false};return true;
 }
 function depositBalance(r,tid){return money(Number((r.tenancies.find(t=>t.id===tid)||{}).securityOpening||0)+sum(active(r.deposits).filter(x=>x.tenancyId===tid))-sum(active(r.allocations).filter(x=>x.tenancyId===tid&&x.kind==='security')));}
-function outstanding(r,i){return i.voidedAt?0:money(i.bankDue-sum(active(r.allocations).filter(x=>x.invoiceId===i.id)));}
+function outstanding(r,i){const adjustment=i.opening?0:sum(active(r.rentAmountAdjustments||[]).filter(a=>a.status==='approved'&&(a.invoiceId?a.invoiceId===i.id:a.tenancyId===i.tenancyId&&a.month===i.month&&active(r.invoices).find(x=>!x.opening&&x.tenancyId===i.tenancyId&&x.month===i.month)?.id===i.id)));return i.voidedAt?0:money(i.bankDue+adjustment-sum(active(r.allocations).filter(x=>x.invoiceId===i.id)));}
 function creditBalance(r,c){return c.reversedAt?0:money(c.amount-sum(active(r.allocations).filter(x=>x.creditId===c.id)));}
 function receiptUsage(r,rid){return money(sum(active(r.allocations).filter(x=>x.kind==='receipt'&&x.receiptId===rid))+sum(active(r.credits).filter(x=>x.receiptId===rid))+sum(active(r.deposits).filter(x=>x.receiptId===rid)));}
 function rentalReceipt(r,receipt){
