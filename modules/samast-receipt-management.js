@@ -39,7 +39,7 @@ function rentPortions(store,receipt,asOf){
  const legacyCredits=list(store.rentals?.credits).filter(c=>active(c)&&c.receiptId===receipt.id);
  if(!p.rows.length&&!p.security&&legacyCredits.length&&legacyCredits.every(c=>c.source!=='samast_receipt_management'))return receipt.receiptType==='rental_income'?[receipt]:[];
  if(!p.explicit)return receipt.receiptType==='rental_income'?[receipt]:[];
- const result=p.rows.map((a,i)=>({...receipt,id:receipt.id+'/RENT/'+i,sourceReceiptId:receipt.id,tenancyId:a.tenancyId,rentMonth:a.month,amount:a.amount,...(a.historicalRegisterId?{historicalRegisterId:a.historicalRegisterId}:{})}));
+ const result=p.rows.map((a,i)=>({...receipt,id:receipt.id+'/RENT/'+i,sourceReceiptId:receipt.id,tenancyId:a.tenancyId,rentMonth:a.month,amount:a.amount,...(a.rentComponents?{rentComponents:a.rentComponents}:{}),...(a.historicalRegisterId?{historicalRegisterId:a.historicalRegisterId}:{})}));
  const remainder=money(receipt.amount-p.used);
  if(remainder>0)result.push({...receipt,id:receipt.id+'/UNASSIGNED',sourceReceiptId:receipt.id,tenancyId:'',amount:remainder,requiresClassification:true});
  return result;
