@@ -1,6 +1,7 @@
 'use strict';
 
 const { createCutoffDayExtensionProof } = require('./reconciliation-cutoff-extension');
+const { linkedIds } = require('./expense-ledger-connections');
 
 function amount(value) {
   const parsed = parseFloat(value);
@@ -531,8 +532,8 @@ function finalizedMovementCoverageIds(store = {}, book = {}) {
   const add = (target, value) => {
     if (value == null) return;
     const id = String(value).trim();
-    // Composite report IDs are display text, not an authoritative new ledger
-    // identity. Actual IDs come from linkedRecordIds/sourceIds/linkedEntries.
+    // A display ID is not a ledger identity. Historical comma-separated entries
+    // in linkedRecordIds are decoded separately, as in the account ledger.
     if (id && !id.includes(',')) target.add(id);
   };
   const addLedger = ledger => {
@@ -546,7 +547,8 @@ function finalizedMovementCoverageIds(store = {}, book = {}) {
     add(finalizedOrigins, record.draftId);
     (record.combinedReconciliationIds || []).forEach(id => add(finalizedOrigins, id));
     [].concat(record.reconciliationRows || [], record.carriedReconciliationRows || []).forEach(row => {
-      (row.linkedRecordIds || []).forEach(id => add(covered, id));
+      if (!row || row.reopenedAt) return;
+      linkedIds(row).forEach(id => add(covered, id));
       addLedger(row.ledger);
     });
   });

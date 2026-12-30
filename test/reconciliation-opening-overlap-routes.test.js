@@ -940,3 +940,86 @@ test('a partial posted transfer principal blocks finalization instead of posting
   assert.equal(read().transfers[0].amount, 10000);
   assert.equal(read().adjustments.length, 0, 'no fee or balancing entry was posted');
 });
+
+function seed8181Overlap({sameDayDebit=false}={}){
+  const name='IndusInd Bank 8181',cutoff='2026-12-28',end='2026-12-29',id='BRD-8181-PREVIEW';
+  const priorId='BST-8181-CUTOFF',priorDraft='BRD-8181-CUTOFF';
+  const stored=seed({cutoff:'',staged:false});
+  const payment=(id,paymentDate,value,reference)=>({
+    id,date:paymentDate,amount:value,nature:'SANKI',status:'paid',paidAmount:value,approvedAt:paymentDate+'T07:00:00Z',
+    vendor:id,account:name,payments:[{id:'PAY-001',date:paymentDate,amount:value,account:name,bankReference:reference}]
+  });
+  const bank=(id,bankDate,debit,reference,balance)=>({id,date:bankDate,debit,credit:0,description:'Bank debit '+reference,reference,balance});
+  const first=bank('BTX-8181-FIRST',cutoff,424,'671000000424',1432.28);
+  const second=bank('BTX-8181-SECOND',cutoff,560,'671000000560',872.28);
+  const lateBank=bank('BTX-8181-LATE',cutoff,424,'671000000425',448.28);
+  const latest=bank('BTX-8181-NEXT',end,246,'671000000246',sameDayDebit?202.28:626.28);
+  const payments=[
+    payment('EX-A',cutoff,284,first.reference),payment('EX-WATER',cutoff,140,first.reference),
+    payment('EX-B',cutoff,520,second.reference),payment('EX-RAPIDO',cutoff,40,second.reference),
+    ...(sameDayDebit?[payment('EX-LATE',cutoff,424,lateBank.reference)]:[]),
+    payment('EX-NEXT',end,246,latest.reference)
+  ];
+  const previous={from:cutoff,to:cutoff,openingBalance:1856.28,closingBalance:872.28,totalDebits:984,totalCredits:0,validated:true};
+  const row=(bank,ids)=>({bank:{...bank,transactionId:bank.id},linkedRecordIds:[ids.join(', ')],
+    ledger:{id:ids.join(', '),date:cutoff,debit:bank.debit,credit:0},decision:'Matched existing entries'});
+  stored.expenses=Object.fromEntries(payments.map(record=>[record.id,record]));
+  stored.openingBalances={[name]:1856.28};
+  stored.paytmSettlements=[];stored.transfers=[];stored.receipts=[];
+  stored.bankStatements={[name]:{
+    reconciledThrough:cutoff,lastReconciliation:{draftId:priorDraft,through:cutoff,closingBalance:872.28,balanceReconciled:true},
+    transactions:{first:{...first,firstSeenImport:priorId},second:{...second,firstSeenImport:priorId}},
+    imports:[{id:priorId,draftId:priorDraft,from:cutoff,to:cutoff,finalizedAt:'2026-12-29T08:00:00Z',balanceReconciled:true,
+      statementSummary:previous,reconciliationRows:[row(first,['EX-A/PAY-001','EX-WATER/PAY-001']),
+        row(second,['EX-B/PAY-001','EX-RAPIDO/PAY-001'])]}]
+  }};
+  stored.bankReconciliationDrafts={[id]:{id,account:name,nature:'SANKI',createdAt:'2026-12-30T08:00:00Z',createdBy:'owner-opening-regression',
+    transactions:[first,second,...(sameDayDebit?[lateBank]:[]),latest],resolutions:{},matchingPolicy:'balanced_date_amount_v5',
+    summary:{...previous,to:end,closingBalance:latest.balance,totalDebits:1856.28-latest.balance}}};
+  write(stored);
+  return {name,id,cutoff,end,closing:latest.balance};
+}
+
+test('8181 overlap preserves finalized split payments and counts a different same-day debit',async()=>{
+  const {name,id,end,closing}=seed8181Overlap({sameDayDebit:true});
+  const getView=async()=>(await invoke('POST','/api/expenses/bank-statements/reconcile',{body:{draftId:id,account:name}})).body;
+  const before=financialSnapshot(read()),view=await getView();
+  assert.equal(view.ledgerClosing,closing);
+  assert.equal(view.bankClosing,closing);
+  assert.equal(view.balanceDifference,0);
+  assert.equal(view.unresolved,0);
+  assert.deepEqual(view.rows.filter(row=>row.status==='already_reconciled').map(row=>row.bank.debit).sort(),[424,560]);
+  assert.equal(view.rows.find(row=>row.app?.id==='EX-LATE/PAY-001').status,'matched');
+  assert.ok(!view.linkCandidates.some(row=>row.id==='EX-WATER/PAY-001'||row.id==='EX-RAPIDO/PAY-001'));
+  const excluded=await invoke('POST','/api/expenses/bank-statements/resolve',{body:{draftId:id,rowId:'bank-0',action:'exclude',particulars:'An old tab sent an exclusion'}});
+  assert.equal(excluded.status,409,JSON.stringify(excluded.body));
+  assert.equal(financialSnapshot(read()),before);
+  const ledger=await invoke('GET','/api/expenses/account-ledger',{query:{nature:'SANKI',account:name,to:end}});
+  assert.equal(ledger.body.balance,closing);
+  for(const id of ['EX-WATER/PAY-001','EX-RAPIDO/PAY-001'])assert.equal(ledger.body.entries.find(row=>row.id===id).reconciliation.status,'reconciled');
+});
+
+test('excluding one genuinely unmatched payment leaves the other row pending and untouched',async()=>{
+  const {name,id,end}=seed8181Overlap(),s=read();
+  const add=(expenseId,amount)=>{
+    s.expenses[expenseId]={id:expenseId,vendor:expenseId,date:end,nature:'SANKI',status:'paid',amount,
+      payments:[{id:'PAY-001',date:end,amount,account:name}]};
+  };
+  add('EX-EXCLUDE-FIRST',140);add('EX-EXCLUDE-SIBLING',40);
+  write(s);
+  const view=(await invoke('POST','/api/expenses/bank-statements/reconcile',{body:{draftId:id,account:name}})).body;
+  const first=view.rows.find(row=>row.app?.id==='EX-EXCLUDE-FIRST/PAY-001'),sibling=view.rows.find(row=>row.app?.id==='EX-EXCLUDE-SIBLING/PAY-001');
+  assert.equal(first.status,'missing_in_bank');assert.equal(sibling.status,'missing_in_bank');
+  const result=await invoke('POST','/api/expenses/bank-statements/resolve',{body:{draftId:id,rowId:first.id,action:'exclude',particulars:'Uploaded duplicate payment'}});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(result.body.rows.find(row=>row.id===sibling.id).status,'missing_in_bank');
+  assert.equal(result.body.rows.find(row=>row.id===first.id).app.id,first.app.id);
+  assert.equal(result.body.rows.find(row=>row.id===first.id).status,'resolved');
+  assert.equal(result.body.ledgerClosing,586.28);
+  assert.equal(read().expenses['EX-EXCLUDE-FIRST'].payments[0].accountingExcluded,true);
+  assert.equal(read().expenses['EX-EXCLUDE-SIBLING'].payments[0].accountingExcluded,undefined);
+  const undone=await invoke('POST','/api/expenses/bank-statements/undo',{body:{draftId:id,rowId:first.id}});
+  assert.equal(undone.status,200,JSON.stringify(undone.body));
+  assert.equal(undone.body.unresolved,2);
+  assert.equal(undone.body.ledgerClosing,446.28);
+});

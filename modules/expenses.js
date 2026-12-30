@@ -3166,6 +3166,7 @@ router.use((req,res,next)=>{
             else if(r.action==='bank_reversal_pair')decision='Failed payment + bank reversal (net ₹0)';
             if(x.app&&x.app.bankAmountAuthority)decision='Matched using bank amount and date · original values retained in audit';
             if(r.rentalBankSplitId){decision='Recorded rent ₹'+num(r.rentAmount)+' + held security ₹'+num(r.securityAmount);(r.appIds||[]).forEach(id=>{if(!linked.includes(id))linked.push(id);});}
+            else if(['link_multiple_existing','link_with_rounding','vendor_advance_split'].includes(r.action))linked.push(...new Set(r.appIds||[]));
             else if(x.app&&x.app.id&&!linked.includes(x.app.id))linked.push(x.app.id);
             return{id:x.id,originalStatus:x.originalStatus||x.status,bank:x.bank?Object.assign({},x.bank,{transactionId:tx&&tx.id||'',...(x.entityTag?{entityTag:JSON.parse(JSON.stringify(x.entityTag)),transactionNature:reconciliationLinkedOwnershipNature(x.entityTag.nature)}:{})}):null,ledger,...(x.bankAttribution?.businessNature?{businessNature:x.bankAttribution.businessNature}:{}),entityTag:x.entityTag?JSON.parse(JSON.stringify(x.entityTag)):null,transactionNature:reconciliationLinkedOwnershipNature(x.entityTag&&x.entityTag.nature),decision,reason:r.reason||'',category:r.category||'',resolvedBy:r.by||record.finalizedBy,resolvedAt:r.at||record.finalizedAt,linkedRecordIds:linked,orderIds:r.orderIds||[],...(r.action==='bank_reversal_pair'?{resolutionAction:r.action,groupId:r.groupId,bankRowIds:(r.bankRowIds||[]).slice(),reversalReference:r.reference,reversalAmount:r.amount}: {})};
           });
@@ -7150,8 +7151,13 @@ function draftReconciliationBase(s,draft,options={}){
   // adding the uncovered same-day movements below, producing a false balance
   // difference even when the physical bank and account ledger agreed.
   const effectiveFrom=openingAnchor.cutoffDate&&(!statement.to||openingAnchor.cutoffDate<statement.to
-    ||openingAnchor.sameDayStatementContinuation===true)?openingAnchor.cutoffDate:'',priorLinkedIds=new Set();
-  (book.imports||[]).forEach(record=>[].concat(record.reconciliationRows||[],record.carriedReconciliationRows||[]).forEach(x=>(x.linkedRecordIds||[]).forEach(id=>priorLinkedIds.add(id))));
+    ||openingAnchor.sameDayStatementContinuation===true)?openingAnchor.cutoffDate:'';
+  const openingBook=reconciliationCoverageBook(book,openingAnchor);
+  const openingLinkedIds=effectiveFrom?finalizedMovementCoverageIds(s,openingBook):new Set();
+  const priorLinkedIds=finalizedMovementCoverageIds(s,book);
+  const covered=(ids,movement)=>[movement.id,...(movement.sourceIds||[])].some(id=>ids.has(id));
+  const linkedBankIds=new Set((book.imports||[]).flatMap(record=>[...(record.reconciliationRows||[]),...(record.carriedReconciliationRows||[])])
+    .filter(row=>row&&!row.reopenedAt&&ledgerConnections.linkedIds(row).length).map(row=>row.bank?.transactionId).filter(Boolean));
   // A later statement can reveal a bank row on the already-finalized cutoff
   // date after its ledger entry was recorded. Admit only unused cutoff-day
   // ledger movements so that late evidence can still match, while keeping
@@ -7160,7 +7166,8 @@ function draftReconciliationBase(s,draft,options={}){
   // order archive for every 7883/0992/3448 reconciliation made an otherwise
   // ordinary statement view pay the cost of an unrelated sales workflow.
   const gokwikPlan=gokwikBank.plan(s,draft,draft.account===gokwikAccounting.BANK&&normalizedNature(draft.nature)==='SANKI'?gokwikOrderList():[]);
-  const wasPreviouslyLinked=x=>priorLinkedIds.has(x.id)||(x.sourceIds||[]).some(id=>priorLinkedIds.has(id)),isCurrentPeriodMovement=x=>!effectiveFrom||x.date>effectiveFrom||x.date===effectiveFrom&&!wasPreviouslyLinked(x)&&!x.automaticAxisTransferCharge,baseApp=Array.isArray(options.precomputedMovements)?options.precomputedMovements:appBankMovements(s,draft.account,draft.nature),allApp=baseApp.concat(gokwikPlan.items.map(x=>x.app)),allAppById=new Map();allApp.forEach(movement=>[movement.id].concat(movement.sourceIds||[]).forEach(id=>{if(id&&!allAppById.has(id))allAppById.set(id,movement);}));options.precomputedMovements=allApp;let app=allApp.filter(x=>isCurrentPeriodMovement(x)&&(!statement.from||x.date>=statement.from)&&(!statement.to||x.date<=statement.to));const used=new Set(),rows=[];
+  const isCurrentPeriodMovement=x=>!effectiveFrom||!covered(openingLinkedIds,x)
+    &&(x.date>effectiveFrom||x.date===effectiveFrom&&!x.automaticAxisTransferCharge),baseApp=Array.isArray(options.precomputedMovements)?options.precomputedMovements:appBankMovements(s,draft.account,draft.nature),allApp=baseApp.concat(gokwikPlan.items.map(x=>x.app)),allAppById=new Map();allApp.forEach(movement=>[movement.id].concat(movement.sourceIds||[]).forEach(id=>{if(id&&!allAppById.has(id))allAppById.set(id,movement);}));options.precomputedMovements=allApp;let app=allApp.filter(x=>isCurrentPeriodMovement(x)&&(!statement.from||x.date>=statement.from)&&(!statement.to||x.date<=statement.to));const used=new Set(),rows=[];
   const multiActions=['link_multiple_existing','link_with_rounding','vendor_advance_split'],multiBankAction='link_multiple_bank_entries',singleLinkActions=['accept_match','link_existing','opening_vendor_payable_split','split_allocation','create_receipt','create_transfer','create_expense','create_loan_repayment'],appIndexForId=id=>app.findIndex(x=>x.id===id||(x.sourceIds||[]).includes(id)),appForId=id=>{const index=appIndexForId(id);return index>=0?app[index]:null;};
   const priorByBankIndex=new Map(),priorMatches=matchFinalizedBankRows(Object.values(book.transactions||{}),bank);priorMatches.matches.forEach((row,index)=>priorByBankIndex.set(index,row));bank.forEach((b,i)=>{if(!priorByBankIndex.has(i)&&effectiveFrom&&String(b.date||'')<effectiveFrom)priorByBankIndex.set(i,{id:'RECONCILED-THROUGH-'+effectiveFrom,date:b.date,continuityCutoff:true});});
   // A ledger row created after finalization may describe a cutoff-day bank row
@@ -7170,8 +7177,8 @@ function draftReconciliationBase(s,draft,options={}){
   // is only a preference here because finalized cash deposits often have no
   // useful party/reference text.
   const currentResolutionAppIds=new Set();Object.entries(draft.resolutions||{}).forEach(([rowId,resolution])=>{const bankIndex=Number(String(rowId).replace('bank-',''));if(!Number.isInteger(bankIndex)||priorByBankIndex.has(bankIndex))return;if(resolution&&resolution.appId)currentResolutionAppIds.add(resolution.appId);(resolution&&resolution.appIds||[]).forEach(id=>currentResolutionAppIds.add(id));});
-  const priorCutoffAppIds=new Set(),priorCutoffUsed=new Set();priorByBankIndex.forEach((prior,bankIndex)=>{const b=bank[bankIndex];if(!effectiveFrom||String(b&&b.date||'')!==effectiveFrom)return;const candidates=app.map((a,index)=>({a,index,identity:reconciliationIdentityMatches(b,a)})).filter(x=>!priorCutoffUsed.has(x.index)&&!currentResolutionAppIds.has(x.a.id)&&!(x.a.sourceIds||[]).some(id=>currentResolutionAppIds.has(id))&&String(x.a.date||'')===effectiveFrom&&(num(b.debit)>0)===(num(x.a.debit)>0)&&Math.abs(num(b.debit)+num(b.credit)-num(x.a.debit)-num(x.a.credit))<=.01).sort((x,y)=>Number(y.identity)-Number(x.identity)||String(x.a.createdAt||'').localeCompare(String(y.a.createdAt||'')));const identified=candidates.filter(x=>x.identity),chosen=identified.length===1?identified[0]:!identified.length&&candidates.length===1?candidates[0]:null;if(!chosen)return;priorCutoffUsed.add(chosen.index);priorCutoffAppIds.add(chosen.a.id);});app=app.filter((x,index)=>!priorCutoffUsed.has(index));
-  priorLinkedIds.forEach(id=>{const index=appIndexForId(id);if(index>=0)used.add(index);});
+  const priorCutoffAppIds=new Set(),priorCutoffUsed=new Set();priorByBankIndex.forEach((prior,bankIndex)=>{const b=bank[bankIndex];if(!effectiveFrom||String(b&&b.date||'')!==effectiveFrom||linkedBankIds.has(prior.id))return;const candidates=app.map((a,index)=>({a,index,identity:reconciliationIdentityMatches(b,a)})).filter(x=>!covered(priorLinkedIds,x.a)&&!priorCutoffUsed.has(x.index)&&!currentResolutionAppIds.has(x.a.id)&&!(x.a.sourceIds||[]).some(id=>currentResolutionAppIds.has(id))&&String(x.a.date||'')===effectiveFrom&&(num(b.debit)>0)===(num(x.a.debit)>0)&&Math.abs(num(b.debit)+num(b.credit)-num(x.a.debit)-num(x.a.credit))<=.01).sort((x,y)=>Number(y.identity)-Number(x.identity)||String(x.a.createdAt||'').localeCompare(String(y.a.createdAt||'')));const identified=candidates.filter(x=>x.identity),chosen=identified.length===1?identified[0]:!identified.length&&candidates.length===1?candidates[0]:null;if(!chosen)return;priorCutoffUsed.add(chosen.index);priorCutoffAppIds.add(chosen.a.id);});app=app.filter((x,index)=>!priorCutoffUsed.has(index));
+  app.forEach((movement,index)=>{if(covered(priorLinkedIds,movement))used.add(index);});
   Object.values(draft.resolutions||{}).filter(r=>multiActions.includes(r.action)).forEach(r=>(r.appIds||[]).forEach(id=>{const index=appIndexForId(id);if(index>=0)used.add(index);}));
   Object.values(draft.resolutions||{}).filter(r=>singleLinkActions.includes(r.action)&&r.appId).forEach(r=>{const index=appIndexForId(r.appId);if(index>=0)used.add(index);});
   // Older split-charge decisions stored a second `linked_split` marker on the
@@ -7187,7 +7194,18 @@ function draftReconciliationBase(s,draft,options={}){
   // A retried/saved decision can already have a posted principal or fee. Exact
   // origin/bank-row evidence consumes it for matching and staging, not money.
   rows.forEach(row=>{if(!row.bank)return;postedForRow(row).forEach(movement=>{const index=appIndexForId(movement.id);if(index>=0)used.add(index);});});
-  app.forEach((a,i)=>{if(!used.has(i)&&![a.id].concat(a.sourceIds||[]).some(id=>foreignClaims.has(id))){const id='app-'+i;rows.push({id,status:'missing_in_bank',app:a,resolution:draft.resolutions&&draft.resolutions[id]});}});
+  const savedLedgerDecisions=new Map();
+  for(const [id,resolution] of Object.entries(draft.resolutions||{})){
+    if(id.startsWith('app-')&&resolution?.appId)savedLedgerDecisions.set(resolution.appId,{id,resolution});
+  }
+  app.forEach((movement,index)=>{
+    if(used.has(index)||covered(foreignClaims,movement))return;
+    // Removing an excluded movement changes the array positions. Key new
+    // decisions by the payment ID and read legacy decisions by their saved ID.
+    const saved=savedLedgerDecisions.get(movement.id);
+    const id=saved?.id||'app-'+Buffer.from(movement.id,'utf8').toString('base64url');
+    rows.push({id,status:'missing_in_bank',app:movement,resolution:saved?.resolution});
+  });
   gokwikPlan.items.forEach(item=>{
     const row=rows.find(x=>x.id===item.rowId);if(!row||row.status==='already_reconciled')return;
     Object.assign(row,{status:'matched',app:item.app,gokwikSettlementId:item.batch.id,matchExplanation:'Exact GoKwik report / 0437 date, UTR and net credit. Charges and transfer will post only with Owner bank finalization.',confidenceLabel:'exact'});
@@ -7218,10 +7236,7 @@ function draftReconciliationBase(s,draft,options={}){
   // still belong in the bridge from that earlier closing to statement start.
   const tailOnly=!!effectiveFrom&&!!statement.from&&effectiveFrom>=statement.from;
   const accountingFrom=tailOnly?new Date(Date.parse(effectiveFrom+'T00:00:00Z')+86400000).toISOString().slice(0,10):statement.from;
-  const openingBook=reconciliationCoverageBook(book,openingAnchor);
-  const openingLinkedIds=new Set();
-  (openingBook.imports||[]).forEach(record=>[].concat(record.reconciliationRows||[],record.carriedReconciliationRows||[]).forEach(row=>(row.linkedRecordIds||[]).forEach(id=>openingLinkedIds.add(id))));
-  const coveredOpeningIds=new Set([...finalizedMovementCoverageIds(s,openingBook),...priorCutoffAppIds]);
+  const coveredOpeningIds=new Set([...openingLinkedIds,...priorCutoffAppIds]);
   // The unfinished statement closing is an end-of-day physical bank balance.
   // Its cutoff-day ledger movements are already represented by that closing
   // (or remain review differences in the earlier draft). Never carry them a
@@ -7239,8 +7254,7 @@ function draftReconciliationBase(s,draft,options={}){
   openingContinuity.provisionalStatementAnchor=openingAnchor.provisionalStatementAnchor===true;
   openingContinuity.sameDayStatementContinuation=openingAnchor.sameDayStatementContinuation===true;
   if(openingAnchor.statementGapBeforeOpening)openingContinuity.statementGapBeforeOpening={...openingAnchor.statementGapBeforeOpening};
-  const allFinalizedCoverage=finalizedMovementCoverageIds(s,book);
-  openingContinuity.carryForwardMovements.forEach(movement=>{movement.bankEvidencePending=![movement.id].concat(movement.sourceIds||[]).some(id=>allFinalizedCoverage.has(id));});
+  openingContinuity.carryForwardMovements.forEach(movement=>{movement.bankEvidencePending=!covered(priorLinkedIds,movement);});
   const currentOpening=openingContinuity.currentOpening,openingResolutionStale=!!draft.openingResolution&&(draft.openingResolution.previousAmount==null||Math.abs(num(draft.openingResolution.previousAmount)-currentOpening)>.005);
   if(openingResolutionStale)reconciliationConflicts.push({type:'stale_opening_resolution',bankRowIds:[],message:'The calculated opening changed after the opening decision was saved. Review the opening/carry-forward again; no balancing adjustment has been posted.'});
   // A same-day continuation starts from the preceding unfinished statement's
@@ -7253,7 +7267,7 @@ function draftReconciliationBase(s,draft,options={}){
   const periodExcludedBankNet=roundMoney(rows.filter(x=>x.bank&&x.resolution&&x.resolution.action==='exclude').reduce((n,x)=>n+num(x.bank.credit)-num(x.bank.debit),0)),excludedBankNet=companyAdjusted?cumulativeCompanyExcludedBankNet(s,draft):periodExcludedBankNet;
   const pendingPostings=rows.filter(x=>x.bank).map(row=>({rowId:row.id,action:row.resolution&&row.resolution.action||'automatic_bank_charge',amount:pendingReconciliationAmount({row,postedMovements:postedForRow(row),companyAdjusted})})).filter(x=>Math.abs(x.amount)>.005),staged=roundMoney(pendingPostings.reduce((n,x)=>n+x.amount,0));
   const ledgerClosing=roundMoney(proposedOpening+movements+staged),actualBankClosing=num(statement.closingBalance),bankClosing=roundMoney(actualBankClosing-(companyAdjusted?excludedBankNet:0)),balanceDifference=roundMoney(bankClosing-ledgerClosing),balanceResolved=Math.abs(balanceDifference)<.01;
-  const linkedCandidateIds=new Set(priorLinkedIds);Object.values(draft.resolutions||{}).forEach(r=>{if(r.appId)linkedCandidateIds.add(r.appId);(r.appIds||[]).forEach(id=>linkedCandidateIds.add(id));});const shiftDate=(value,days)=>{if(!value)return'';const d=new Date(value+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);},candidateFrom=shiftDate(statement.from,-7),candidateTo=shiftDate(statement.to,7),pendingCarry=pendingCarryForwardCandidates(s,book,allApp),pendingCarryIds=new Set(pendingCarry.candidates.map(x=>x.id)),linkCandidates=allApp.filter(x=>(pendingCarryIds.has(x.id)||isCurrentPeriodMovement(x)&&!priorCutoffAppIds.has(x.id)&&(!candidateFrom||x.date>=candidateFrom)&&(!candidateTo||x.date<=candidateTo))&&!linkedCandidateIds.has(x.id)).map(x=>pendingCarry.candidates.find(y=>y.id===x.id)||x);
+  const linkedCandidateIds=new Set(priorLinkedIds);Object.values(draft.resolutions||{}).forEach(r=>{if(r.appId)linkedCandidateIds.add(r.appId);(r.appIds||[]).forEach(id=>linkedCandidateIds.add(id));});const shiftDate=(value,days)=>{if(!value)return'';const d=new Date(value+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);},candidateFrom=shiftDate(statement.from,-7),candidateTo=shiftDate(statement.to,7),pendingCarry=pendingCarryForwardCandidates(s,book,allApp),pendingCarryIds=new Set(pendingCarry.candidates.map(x=>x.id)),linkCandidates=allApp.filter(x=>(pendingCarryIds.has(x.id)||isCurrentPeriodMovement(x)&&!priorCutoffAppIds.has(x.id)&&(!candidateFrom||x.date>=candidateFrom)&&(!candidateTo||x.date<=candidateTo))&&!covered(linkedCandidateIds,x)).map(x=>pendingCarry.candidates.find(y=>y.id===x.id)||x);
   reconciliationConflicts.push(...pendingCarry.conflicts.map(x=>Object.assign({bankRowIds:[]},x)));
   const approvalState=bankReconciliationApprovalState(s,draft.id),finalizationApproval=approvalState.latest;
   const gokwik={fingerprint:gokwikPlan.fingerprint,pending:gokwikPlan.items.length,settlements:gokwikPlan.items.map(item=>({id:item.batch.id,rowId:item.rowId,utr:item.batch.utr,net:item.batch.net})),errors:gokwikPlan.errors};
@@ -8600,6 +8614,8 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
   const view=draftReconciliation(s,draft),row=view.rows.find(x=>x.id===b.rowId),allowed=['bank_reversal_pair','accept_match','unmatch_suggestion','link_existing','link_multiple_existing','link_multiple_bank_entries','link_with_rounding','vendor_advance_split','create_adjustment','create_split_adjustment','create_internal_transfer','paytm_settlement','split_allocation','opening_vendor_payable_split','timing_difference','exclude'];
   if(!row)return res.status(404).json({success:false,error:'Difference was not found.'});
   if(!allowed.includes(b.action))return res.status(400).json({success:false,error:'Choose a valid resolution.'});
+  if(row.status==='already_reconciled')return res.status(409).json({success:false,error:'This transaction is already finalized. Open its finalized reconciliation to review any correction.'});
+  if(b.action==='exclude'&&row.resolution)return res.status(409).json({success:false,error:'Undo the saved decision before excluding this entry.'});
   const particulars=String(b.particulars||b.reason||b.remark||'').trim();
   if(!particulars)return res.status(400).json({success:false,error:'Particulars are required before a reconciliation decision can be saved.'});
   // Keep the existing reason/remark fields for historical reports while making
@@ -8807,7 +8823,13 @@ router.post('/api/expenses/bank-statements/resolve',(req,res)=>{
     const total=num(row.bank&&row.bank.debit),principal=num(b.principalAmount),charge=num(b.chargeAmount);
     if(!row.bank||!(total>0)||!(principal>0)||!(charge>0)||Math.abs(principal+charge-total)>.01)return res.status(400).json({success:false,error:'Main ledger amount plus charges must exactly equal the bank debit.'});
   }
-  if(b.action==='exclude'&&row.app&&row.app.id){if(!setLedgerMovementExcluded(s,row.app.id,true,b.reason,req.user.username))return res.status(400).json({success:false,error:'This ledger entry cannot be excluded automatically. Move it to the correct account instead.'});audit(s,req,'LEDGER_ENTRY_EXCLUDED','ledger',row.app.id,{nature:postingNature||draft.nature,account:draft.account,before:{counted:true},after:{counted:false},note:String(b.reason||'')});}
+  if(b.action==='exclude'&&row.app&&row.app.id){
+    const book=(s.bankStatements||{})[bankStatementBookKey(draft.nature,draft.account)]||{};
+    const finalized=finalizedMovementCoverageIds(s,book);
+    if([row.app.id,...(row.app.sourceIds||[])].some(id=>finalized.has(id)))return res.status(409).json({success:false,error:'This ledger payment is already reconciled. Open its finalized reconciliation to review any correction.'});
+    if(!setLedgerMovementExcluded(s,row.app.id,true,b.reason,req.user.username))return res.status(400).json({success:false,error:'This ledger entry cannot be excluded automatically. Move it to the correct account instead.'});
+    audit(s,req,'LEDGER_ENTRY_EXCLUDED','ledger',row.app.id,{nature:postingNature||draft.nature,account:draft.account,before:{counted:true},after:{counted:false},note:String(b.reason||'')});
+  }
   if(expenseOwnershipChange){
     const now=new Date().toISOString(),user=req.user&&req.user.username||'system',reason=String(b.reason||'').trim(),tag={nature:expenseOwnershipChange.nature,reason,by:user,at:now,source:'manual'};
     draft.transactionOwnership=draft.transactionOwnership||{};draft.transactionOwnership[b.rowId]=tag;
