@@ -183,13 +183,17 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
     }
     if(entity==='SAMAST'){
       samastProfit=require('./samast-profit').build(s,{from,to,receipts:profitRentReceipts,costs:report.transactions.filter(r=>r.expenses),salary:salary||{}});
+      samastProfit.realizedProfit=require('./vardhan-realized-profit').build(s,{from,to,today,entries:samastProfit.entries,costs:report.transactions.filter(r=>r.expenses),salary:salary||{}});
+      samastProfit.realizedProfit.estimateContext=require('./vardhan-profit-estimates').context(s,from,to);
+      const savedEstimate=samastProfit.realizedProfit.estimateContext.estimate;samastProfit.realizedProfit.distribution=savedEstimate?require('../public/vardhan-profit-calculator').calculate(samastProfit.realizedProfit.totals.profit,savedEstimate):null;
+      samastProfit.realizedProfit.entries=require('./payment-source-links').enrich(s,require('./report-expense-entries').enrichMany(s,samastProfit.realizedProfit.entries));
       for(const rent of samastProfit.entries.filter(row=>['rent','rent_unassigned'].includes(row.profitKind)&&inRange(row,from,to))){income+=Number(rent.received)||0;add('income',{...rent,category:'Rental income',description:rent.description||rent.bankDescription||'Rent receipt'},rent.received);}
       for(const month of samastProfit.months.filter(item=>item.unassignedRent>0))warnings.push('Rent '+month.month+': classify '+money(month.unassignedRent)+' of unassigned receipt portions as rent, security or advance in Manage entries before finalizing profit.');
       if(samastProfit.gstLedger.closing>0)warnings.push('GST reconciliation: '+money(samastProfit.gstLedger.closing)+' remains payable in the running GST ledger.');
       if(samastProfit.totals.gstEvidencePending>0)warnings.push('GST reconciliation: payment evidence is still pending for '+money(samastProfit.totals.gstEvidencePending)+' of recorded GST government payments.');
       if(samastProfit.totals.tdsPending>0)warnings.push('TDS reconciliation: '+money(samastProfit.totals.tdsPending)+' remains pending until a proof-backed tenant receipt / 26AS certificate is recorded.');
-      result=samastProfit.totals.profit;resultLabel='Profit before income tax';
-      basis=samastProfit.basis;
+      result=samastProfit.realizedProfit.totals.profit;resultLabel='Profit before income tax';
+      basis=samastProfit.realizedProfit.basis;
     }else{
       result=money(income-expenses);resultLabel='Cash surplus / deficit';
       basis='Recorded income received minus approved paid costs. Transfers, loan principal and refundable security are excluded. This is a cash management view, not earned or tax-adjusted profit.';

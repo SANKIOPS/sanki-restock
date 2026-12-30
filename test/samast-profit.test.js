@@ -92,7 +92,7 @@ test('reviewed floor months override automatic proration, stop unleased tax, and
 });
 test('Samast has the five confirmed tabs and a four-row summary without money-position clutter',()=>{
  const fs=require('node:fs'),path=require('node:path'),js=fs.readFileSync(path.join(__dirname,'../public/compact-reports.js'),'utf8'),html=fs.readFileSync(path.join(__dirname,'../public/compact-reports.html'),'utf8');
- assert.match(js,/table\(\$\('samastSummary'\)/);for(const name of ['register','summary','gst','tds','differences'])assert.match(html,new RegExp('data-samast-panel="'+name+'"'));assert.doesNotMatch(html,/id="samastMoney"/);assert.match(js,/\['Expenses paid'/);
+ assert.match(js,/SamastSummaryInline\.render\(\$\('samastSummary'\)/);for(const name of ['register','summary','gst','tds','differences'])assert.match(html,new RegExp('data-samast-panel="'+name+'"'));assert.doesNotMatch(html,/id="samastMoney"/);assert.match(fs.readFileSync(path.join(__dirname,'../public/samast-summary-inline.js'),'utf8'),/\['Expenses paid'/);
 });
 
 test('proof-backed August rent register reproduces every supplied amount without changing current tenancies',()=>{
