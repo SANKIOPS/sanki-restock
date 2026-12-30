@@ -65,7 +65,7 @@ test('AMTY revised rent accepts a whole-rupee bank credit while retaining precis
  for(const bad of [{gstAmount:15081.99},{tdsAmount:8378.8},{baseRent:83789}])assert.equal(check(bad).needsApproval,true);
  row.bank.credit=90492;assert.equal(check().needsApproval,true);
  row.bank.credit=90493;s.rentals.tenancies.find(t=>t.id==='sheet-third').source.increaseMonth='Dec-26';
- assert.deepEqual(check().reasons,['GST / TDS differs from 18% / 10%','Increment terms need review']);
+ assert.deepEqual(check().reasons,['GST / TDS differs from the registered split','GST / TDS differs from 18% / 10%','Increment terms need review']);
 });
 
 test('GST ledger uses August accruals, opening credit and October payment without adding a bank movement',()=>{
@@ -106,4 +106,9 @@ test('GST fees are paid once, credit carries, and unfinalized payments stay out'
  assert.deepEqual([sep.rentGst,sep.lateFee,sep.interest,sep.paid,sep.closing],[18000,300,200,21500,-3000]);
  assert.deepEqual([oct.opening,oct.rentGst,oct.paid,oct.closing],[-3000,18000,0,15000]);
  assert.equal(sep.payments.filter(p=>p.kind!=='liability').every(p=>!p.tenancyId),true);
+});
+
+test('standard registered rent accepts differences through plus/minus five with a reason, but larger variances require Owner approval',()=>{
+ for(const difference of [-5,-.01,.01,5,-5.01,5.01]){const s=fixture(),draft={id:'D',account:'Bank'},row={id:'bank-0',bank:{date:'2026-11-05',credit:108000+difference}},body={kind:'rent',tenancyId:'T',rentMonth:'2026-11',baseRent:100000,gstAmount:18000,tdsAmount:10000,proof:photo,varianceReason:'Agreed receipt rounding / part payment'};const result=wf.proposal(s,{draft,row,body,actor:'prashant',now});assert.equal(!!result.needsApproval,Math.abs(difference)>5);assert.equal(s.receipts.length,0);assert.throws(()=>wf.proposal(s,{draft,row,body:{...body,varianceReason:''},actor:'prashant',now}),/reason/);}
+ const s=fixture(),draft={id:'D',account:'Bank'},row={id:'bank-0',bank:{date:'2026-11-05',credit:108000}};assert.equal(wf.proposal(s,{draft,row,body:{kind:'rent',tenancyId:'T',rentMonth:'2026-11',baseRent:100001,gstAmount:18000,tdsAmount:10000,proof:photo,varianceReason:'Changed rent split'},actor:'staff',now}).needsApproval,true);
 });

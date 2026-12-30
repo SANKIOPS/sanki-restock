@@ -36,6 +36,17 @@ function forStoreMonths(store,months){
     // reconciliation (REC-00218 / REC-00219). Keep the agreed charge, but
     // never manufacture an additional cash receipt from the old register.
     if(row.id==='HIST-RENT-2026-10-ONLY-SUPPLEMENTS-2')return {...row,actualReceived:0,receiptBreakdown:[],receiptSupersededBy:'Bank-reconciled receipts; Owner requested removal of manual duplicate'};
+    // Later bank receipts can settle an old register charge. Keep the original
+    // evidence intact and append only explicit, active source-linked applications.
+    const manager=require('./samast-receipt-management'),r=store.rentals||{},supplements=[];
+    for(const a of r.allocations||[]){
+      if(a.historicalRegisterId!==row.id||!['receipt','credit'].includes(a.kind)||a.reversedAt||a.voidedAt||a.accountingExcluded)continue;
+      const credit=a.kind==='credit'?(r.credits||[]).find(c=>c.id===a.creditId&&!c.reversedAt&&!c.voidedAt):null;
+      const receipt=(store.receipts||[]).find(x=>x.id===(a.kind==='credit'?credit?.receiptId:a.receiptId));
+      if(!receipt||!manager.eligible(store,receipt)||!(Number(a.amount)>0))continue;
+      supplements.push({amount:money(a.amount),date:receipt.date,reference:receipt.id,account:receipt.account,bankReference:receipt.bankReconciliationEvidence?.reference||'',bankDescription:receipt.bankReconciliationEvidence?.description||'',proof:receipt.proof||'',allocationId:a.id});
+    }
+    if(supplements.length){const original=row.receiptBreakdown||[{amount:row.actualReceived,date:row.receivedDate,reference:row.id}];return {...row,receiptBreakdown:[...original,...supplements].sort((a,b)=>a.date.localeCompare(b.date)),actualReceived:money(original.concat(supplements).reduce((n,p)=>n+p.amount,0))};}
     return row;
   });
 }

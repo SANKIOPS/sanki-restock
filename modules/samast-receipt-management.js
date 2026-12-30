@@ -9,7 +9,7 @@ function eligible(store,r){
 function portions(store,receipt,asOf='9999-12-31'){
  const r=store.rentals||{},allocations=list(r.allocations).filter(a=>active(a)&&a.date<=asOf&&a.kind==='receipt'&&a.receiptId===receipt.id),deposits=list(r.deposits).filter(a=>active(a)&&a.date<=asOf&&a.receiptId===receipt.id),credits=list(r.credits).filter(a=>active(a)&&a.date<=asOf&&a.receiptId===receipt.id);
  const creditSettlements=list(r.allocations).filter(a=>active(a)&&a.date<=asOf&&a.kind==='credit'&&credits.some(c=>c.id===a.creditId));
- const rows=[...allocations,...creditSettlements].map(a=>({...a,kind:'rent',month:list(r.invoices).find(i=>i.id===a.invoiceId)?.month||'',amount:Number(a.amount)}));
+ const rows=[...allocations,...creditSettlements].map(a=>({...a,kind:'rent',month:list(r.invoices).find(i=>i.id===a.invoiceId)?.month||a.rentMonth||'',amount:Number(a.amount)}));
  return {explicit:!!(rows.length||deposits.length||credits.length),rows,used:money([...allocations,...deposits,...credits].reduce((n,a)=>n+Number(a.amount),0)),security:money(deposits.reduce((n,a)=>n+Number(a.amount),0)),advance:money(credits.reduce((n,a)=>n+Number(a.amount),0)-creditSettlements.reduce((n,a)=>n+Number(a.amount),0))};
 }
 function describeReceipt(store,r){
@@ -39,7 +39,7 @@ function rentPortions(store,receipt,asOf){
  const legacyCredits=list(store.rentals?.credits).filter(c=>active(c)&&c.receiptId===receipt.id);
  if(!p.rows.length&&!p.security&&legacyCredits.length&&legacyCredits.every(c=>c.source!=='samast_receipt_management'))return receipt.receiptType==='rental_income'?[receipt]:[];
  if(!p.explicit)return receipt.receiptType==='rental_income'?[receipt]:[];
- const result=p.rows.map((a,i)=>({...receipt,id:receipt.id+'/RENT/'+i,sourceReceiptId:receipt.id,tenancyId:a.tenancyId,rentMonth:a.month,amount:a.amount}));
+ const result=p.rows.map((a,i)=>({...receipt,id:receipt.id+'/RENT/'+i,sourceReceiptId:receipt.id,tenancyId:a.tenancyId,rentMonth:a.month,amount:a.amount,...(a.historicalRegisterId?{historicalRegisterId:a.historicalRegisterId}:{})}));
  const remainder=money(receipt.amount-p.used);
  if(remainder>0)result.push({...receipt,id:receipt.id+'/UNASSIGNED',sourceReceiptId:receipt.id,tenancyId:'',amount:remainder,requiresClassification:true});
  return result;

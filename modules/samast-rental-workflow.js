@@ -23,16 +23,24 @@ function proposal(store,{draft,row,body,actor,now}){
  // Keep the invoice at exact rates and allocate only the actual bank credit.
  const roundedBank=e.allowRoundedBank&&body.kind==='rent'&&baseRent===e.baseRent&&tds===e.tds&&actual===Math.round(e.net)&&actual!==e.net&&
    (gst===e.gst||gst===Math.round(e.gst)&&net===actual);
- const reasons=[];if(Math.abs(baseRent-e.baseRent)>.005)reasons.push('Base rent differs from the registered rent');if(!roundedBank&&Math.abs(net-actual)>.005)reasons.push('Calculated net rent differs from the bank rent portion');if(!roundedBank&&(Math.abs(gst-money(baseRent*.18))>.01||Math.abs(tds-money(baseRent*.10))>.01))reasons.push('GST / TDS differs from 18% / 10%');if(e.incrementMissing||e.midMonth)reasons.push('Increment terms need review');if(e.unleased)reasons.push('The selected month is marked unleased');
+ const smallVariance=Math.abs(money(actual-e.net))<=5&&(roundedBank||baseRent===e.baseRent&&gst===e.gst&&tds===e.tds);
+ const reasons=[];if(Math.abs(money(actual-e.net))>5)reasons.push('Rent received differs from the registered rent by more than ₹5');if(!roundedBank&&(gst!==e.gst||tds!==e.tds))reasons.push('GST / TDS differs from the registered split');if(Math.abs(baseRent-e.baseRent)>.005)reasons.push('Base rent differs from the registered rent');if(!smallVariance&&!roundedBank&&Math.abs(net-actual)>.005)reasons.push('Calculated net rent differs from the bank rent portion');if(!roundedBank&&(Math.abs(gst-money(baseRent*.18))>.01||Math.abs(tds-money(baseRent*.10))>.01))reasons.push('GST / TDS differs from 18% / 10%');if(e.incrementMissing||e.midMonth)reasons.push('Increment terms need review');if(e.unleased)reasons.push('The selected month is marked unleased');
  const data={tenancyId:e.tenancyId,rentMonth:e.month,baseRent,gst,tds,net,actual,varianceReason,receiptProof,variance:money(actual-net)},signature=createHash('sha256').update(JSON.stringify([bankHash(draft,row),body.kind,{...data,receiptProof:undefined}])).digest('hex');
  const approvals=r.rentApprovals||(r.rentApprovals=[]),approved=approvals.find(a=>a.signature===signature&&a.status==='approved');
  if(reasons.length&&!approved){
   if(body.submitForApproval!==true)return {needsApproval:true,reasons,expected:e,proposal:data};
   let request=approvals.find(a=>a.signature===signature&&a.status==='pending');
-  if(!request){request={id:'RENT-APPROVAL-'+randomUUID(),signature,status:'pending',draftId:draft.id,rowId:row.id,bankSignature:bankHash(draft,row),bank:{date:row.bank.date,amount:row.bank.credit,reference:row.bank.reference||'',account:draft.account},data,reasons,expected:e,requestedBy:actor,requestedAt:now,note:String(body.note||'')};approvals.push(request);r.revision++;store.rentals=r;}
+  if(!request){request={id:'RENT-APPROVAL-'+randomUUID(),signature,status:'pending',kind:body.kind,draftId:draft.id,rowId:row.id,bankSignature:bankHash(draft,row),bank:{date:row.bank.date,amount:row.bank.credit,reference:row.bank.reference||'',account:draft.account},data,reasons,expected:e,requestedBy:actor,requestedAt:now,note:String(body.note||'')};approvals.push(request);r.revision++;store.rentals=r;}
   return {approvalPending:true,request};
  }
  return {components:{...data,...(roundedBank?{enteredGst:gst,gst:e.gst,net:e.net,variance:money(actual-e.net),bankRounded:true}:{}),confirmedAt:now,confirmedBy:actor,approvalId:approved?.id||'',expectedBaseRent:e.baseRent,incrementApplied:e.incrementApplied},approval:approved};
+}
+function approvalCurrent(store,request){
+ const draft=store.bankReconciliationDrafts?.[request.draftId],index=Number(String(request.rowId).replace('bank-','')),bank=draft?.transactions?.[index];
+ if(!draft||!bank||draft.resolutions?.[request.rowId]||draft.account!==request.bank.account||bank.date!==request.bank.date||Number(bank.credit)!==Number(request.bank.amount)||(bank.reference||'')!==(request.bank.reference||''))fail('The original bank entry changed or was already recorded. Refresh the reconciliation.',409);
+ const current=expected(store.rentals||{},request.data.tenancyId,request.data.rentMonth);
+ for(const key of ['tenancyId','month','baseRent','gst','tds','net','unleased'])if(current[key]!==request.expected[key])fail('The registered rent changed after submission. Submit a fresh request.',409);
+ return true;
 }
 function attach(register,receipt,components,actor,now,groupId=''){
  receipt.rentMonth=components.rentMonth;receipt.rentComponents={...components};
@@ -48,4 +56,4 @@ function gstAllocations(store,rows,total,photo){
  const mapped=rows.map(r=>{const kind=String(r.kind||'liability');if(!['liability','late_fee','interest'].includes(kind))fail('Choose GST liability, late fee or interest for every portion.');const value=amount(r.amount);if(value<=0)fail('GST allocations must be positive.');if(kind!=='liability')return {kind,amount:value};if(r.scope==='month'&&month(r.month))return {kind,scope:'month',month:r.month,amount:value};if(!list(store.rentals?.tenancies).some(t=>active(t)&&t.id===r.tenancyId)&&!list(store.rentals?.historicalRentRegister).some(t=>t.tenancyId===r.tenancyId&&t.month===r.month)||!month(r.month))fail('Choose a tenant and tax month for every GST liability portion.');return {...(r.kind!=null?{kind}:{}),tenancyId:r.tenancyId,month:r.month,amount:value};});
  if(money(mapped.reduce((n,r)=>n+r.amount,0))!==money(total))fail('GST liability, late fee and interest portions must total the original bank payment exactly.');return mapped;
 }
-module.exports={expected,proposal,attach,gstAllocations,amount,proof,month,active,list,money};
+module.exports={expected,proposal,approvalCurrent,attach,gstAllocations,amount,proof,month,active,list,money};
