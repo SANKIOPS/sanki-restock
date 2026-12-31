@@ -1,0 +1,4 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {recentCharacters}=require('../modules/content-scripts');
+test('new script character suggestions use only the last 30 days across videos, scripts and shoots',()=>{const names=recentCharacters({items:[{shootDate:'2026-12-02',models:['Recent Video']},{shootDate:'2026-10-01',models:['Old Video']},{shootDate:'2027-01-01',models:['Future']},{shootDate:'2026-12-29',models:['Hidden'],archived:true}],scripts:[{createdAt:'2026-12-01T04:00:00Z',models:['Boundary']},{createdAt:'2026-11-30T04:00:00Z',updatedAt:'2026-12-30',models:['Old Script']},{createdAt:'2026-12-28',models:['Recent Video','New Script']}],poas:[{shootDate:'2026-12-29',castMembers:['Shoot Character']}]},'2026-12-31');assert.deepEqual(names,['Boundary','New Script','Recent Video','Shoot Character']);});
