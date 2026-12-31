@@ -1,9 +1,73 @@
 'use strict';
-const calculator=require('../public/vardhan-profit-calculator'),validDate=require('./pnl-report').validDate;
-function context(store,from,to){const key=from+'|'+to;return {from,to,key,revision:Number(store.vardhanProfitEstimates?.[key]?.revision||0),estimate:store.vardhanProfitEstimates?.[key]||null};}
-function register(router,{loadStore,saveStore,isOwner,access,audit,clock}){
- const dates=q=>{const from=String(q.from||''),to=String(q.to||''),today=require('./rental-register').indiaDate(clock());if(!validDate(from)||!validDate(to)||from<'2026-08-01'||from>to||to>today)throw Error('Choose a valid report period.');return {from,to};};
- router.get('/api/expenses/rentals/profit-estimate',(req,res)=>{if(!access(req))return res.status(403).json({success:false,error:'You cannot view Vardhan profit estimates.'});try{const {from,to}=dates(req.query);res.json({success:true,...context(loadStore(),from,to),canSave:isOwner(req)});}catch(e){res.status(400).json({success:false,error:e.message});}});
- router.post('/api/expenses/rentals/profit-estimate',(req,res)=>{if(!isOwner(req))return res.status(403).json({success:false,error:'Only the Owner can save income-tax and offering estimates.'});try{const b=req.body||{},{from,to}=dates(b),estimate=calculator.validate(b),s=structuredClone(loadStore()),current=context(s,from,to);if(!Number.isSafeInteger(b.revision)||b.revision!==current.revision)return res.status(409).json({success:false,error:'This estimate changed. Refresh the report before saving.'});const next={...estimate,from,to,revision:current.revision+1,updatedAt:clock().toISOString(),updatedBy:req.user.username};s.vardhanProfitEstimates=s.vardhanProfitEstimates||{};if(current.estimate){s.vardhanProfitEstimateHistory=s.vardhanProfitEstimateHistory||[];s.vardhanProfitEstimateHistory.push({...current.estimate,replacedAt:next.updatedAt});}s.vardhanProfitEstimates[current.key]=next;audit(s,req,'VARDHAN_PROFIT_ESTIMATE_SAVED','profit_estimate',current.key,{before:current.estimate,after:next,note:'Management estimate only; no expense, offering payment or bank movement created.'});saveStore(s);res.json({success:true,...context(s,from,to)});}catch(e){res.status(400).json({success:false,error:e.message});}});
+
+const calculator = require('../public/vardhan-profit-calculator');
+const { validDate } = require('./pnl-report');
+const { indiaDate } = require('./rental-register');
+const path = '/api/expenses/rentals/profit-estimate';
+
+function context(store, from, to) {
+  const years = calculator.yearsFor(from, to).map(year => {
+    const record = store.vardhanAnnualIncomeTax?.[year];
+    return { year, amount: record?.amount ?? null, revision: record?.revision ?? 0 };
+  });
+  return { from, to, years };
 }
-module.exports={context,register};
+
+function register(router, { loadStore, saveStore, isOwner, access, audit, clock }) {
+  function dates(input) {
+    const from = String(input.from || '');
+    const to = String(input.to || '');
+    if (!validDate(from) || !validDate(to) || from < '2026-08-01' || from > to || to > indiaDate(clock())) {
+      throw Error('Choose a valid report period.');
+    }
+    return { from, to };
+  }
+
+  router.get(path, (req, res) => {
+    if (!access(req)) return res.status(403).json({ success: false, error: 'You cannot view VARDHAN income tax.' });
+    try {
+      const { from, to } = dates(req.query);
+      return res.json({ success: true, ...context(loadStore(), from, to), canSave: isOwner(req) });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  router.post(path, (req, res) => {
+    if (!isOwner(req)) return res.status(403).json({ success: false, error: 'Only the Owner can save annual income tax amounts.' });
+    try {
+      const body = req.body || {};
+      const { from, to } = dates(body);
+      const store = structuredClone(loadStore());
+      const { years } = context(store, from, to);
+      const changes = body.annualTaxes;
+      if (!Array.isArray(changes) || !changes.length || changes.length > years.length ||
+          new Set(changes.map(change => change?.year)).size !== changes.length) {
+        throw Error('Enter annual income tax for a financial year in this report.');
+      }
+
+      store.vardhanAnnualIncomeTax ||= {};
+      for (const change of changes) {
+        const year = years.find(record => record.year === change?.year);
+        if (!year) throw Error('Choose a financial year in this report.');
+        if (change.revision !== year.revision) {
+          return res.status(409).json({ success: false, error: 'An annual tax amount changed. Refresh the report before saving.' });
+        }
+        const amount = calculator.validateAmount(change.amount);
+        if (year.amount === amount) continue;
+        const before = store.vardhanAnnualIncomeTax[year.year] || null;
+        const after = { amount, revision: year.revision + 1, updatedAt: clock().toISOString(), updatedBy: req.user.username };
+        store.vardhanAnnualIncomeTax[year.year] = after;
+        audit(store, req, 'VARDHAN_ANNUAL_INCOME_TAX_SAVED', 'annual_income_tax', String(year.year), {
+          before, after, from, to, note: 'Report calculation only. No accounting payment was recorded.'
+        });
+      }
+      saveStore(store);
+      return res.json({ success: true, ...context(store, from, to), canSave: true });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+  });
+}
+
+module.exports = { context, register };

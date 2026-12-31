@@ -1,19 +1,134 @@
-(function(root){'use strict';
-const n=(t,text)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;return e;},money=v=>v==null?'Not calculated':Number(v).toLocaleString('en-IN',{style:'currency',currency:'INR'});
-async function render(host,report,read){
- const p=report.samastProfit.realizedProfit;if(!p)return;
- const section=n('section'),heading=n('h3','Income tax and offering'),note=n('p','Estimates for '+report.from+' to '+report.to+' only. Saving does not create a tax payment, offering payment or bank movement.'),form=n('form'),preview=n('div'),message=n('p');section.className='profit-estimate';form.className='profit-estimate-form';section.append(heading,note,form,preview,message);host.append(section);
- let context=p.estimateContext||{revision:0,estimate:null},canSave=false;
- const mode=n('select');for(const [v,label]of [['percentage','Income tax percentage'],['amount','Income tax amount']]){const o=n('option',label);o.value=v;mode.append(o);}
- const value=n('input'),offering=n('input');for(const e of [value,offering]){e.type='number';e.min='0';e.step='.01';}offering.max='100';value.placeholder='Enter estimate, including 0';value.required=true;offering.required=true;
- const field=(label,e)=>{const l=n('label',label);l.append(e);form.append(l);return l;};field('Income tax entry method',mode);const valueLabel=field('Income tax (%)',value);field('Offering after income tax (%)',offering);const save=n('button','Save estimate');save.type='submit';save.disabled=true;form.append(save);
- function fill(){const s=context.estimate;mode.value=s?.mode||'percentage';value.value=s?String(s.value):'';offering.value=String(s?.offeringPercent??5);}
- function draw(){value.max=mode.value==='percentage'?'100':'1000000000000';valueLabel.firstChild.textContent=mode.value==='percentage'?'Income tax (%)':'Income tax amount (₹)';preview.replaceChildren();let result;try{result=root.VardhanProfitCalculator.calculate(p.totals.profit,{mode:mode.value,value:value.value,offeringPercent:offering.value});}catch(e){preview.append(n('p',value.value===''?'Enter an income-tax estimate to calculate profit after tax and the offering.':e.message));return;}
- const table=n('table');table.className='vr-table profit-distribution';for(const [label,amount]of [['Profit before income tax',result.profit],['Estimated income tax'+(mode.value==='percentage'?' ('+value.value+'%)':''),result.incomeTax],['Profit after estimated income tax',result.afterTax],['Offering ('+offering.value+'% after tax)',result.offering],['Profit retained after offering',result.retained]]){const tr=n('tr');tr.append(n('th',label),n('td',money(amount)));table.append(tr);}preview.append(table,n('p','The offering is a reserve until paid. Income tax already paid and TDS credits are tracked separately; they are not deducted again here.'));if(result.profit==null)preview.append(n('p','Resolve the rent allocations marked for review before finalizing profit.'));}
- for(const e of [mode,value,offering])e.addEventListener(e===mode?'change':'input',()=>{message.textContent='Preview — not saved.';draw();});fill();draw();
- for(const e of [mode,value,offering])e.disabled=true;message.textContent='Loading saved estimate…';
- form.addEventListener('submit',async event=>{event.preventDefault();if(!canSave)return;save.disabled=true;try{const estimate=root.VardhanProfitCalculator.validate({mode:mode.value,value:value.value,offeringPercent:offering.value});const result=await read('/api/expenses/rentals/profit-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...estimate,from:report.from,to:report.to,revision:context.revision})});context=result;message.textContent='Saved for this selected period. Bank amounts unchanged.';p.estimateContext=context;p.distribution=root.VardhanProfitCalculator.calculate(p.totals.profit,estimate);draw();}catch(e){message.textContent=e.message;}finally{save.disabled=!canSave;}});
- try{const data=await read('/api/expenses/rentals/profit-estimate?'+new URLSearchParams({from:report.from,to:report.to}));if(!section.isConnected)return;context=data;canSave=data.canSave;fill();draw();save.disabled=!canSave;if(!canSave)message.textContent='You can preview both percentages. Only the Owner can save the estimate.';else if(context.estimate)message.textContent='Saved by '+context.estimate.updatedBy+' · '+context.estimate.updatedAt;else message.textContent='No estimate saved for this period.';}catch(e){message.textContent='Estimate could not be loaded: '+e.message;}finally{for(const e of [mode,value,offering])e.disabled=false;}
-}
-root.VardhanProfitEstimate={render};
+(function (root) {
+  'use strict';
+
+  function element(tag, content) {
+    const node = document.createElement(tag);
+    if (content != null) node.textContent = content;
+    return node;
+  }
+
+  const money = value => value == null ? 'Pending' : value.toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
+
+  async function render(host, report, read) {
+    const profit = report.samastProfit.realizedProfit;
+    const calculator = root.VardhanProfitCalculator;
+    const { from, to } = report;
+    const endpoint = '/api/expenses/rentals/profit-estimate';
+    let context = profit.estimateContext;
+    let canSave = false;
+
+    const section = element('section');
+    section.className = 'profit-estimate';
+    const form = element('form');
+    form.className = 'profit-estimate-form';
+    const preview = element('div');
+    const message = element('p', 'Loading annual income tax…');
+    message.setAttribute('role', 'status');
+    section.append(
+      element('p', 'Enter the total income tax for each April–March financial year. The report uses one-twelfth per full month and prorates partial months by days.'),
+      form, preview, message
+    );
+    host.append(section);
+
+    const fields = new Map();
+    for (const { year, amount } of context.years) {
+      const label = element('label', 'Annual income tax (₹) · ' + calculator.yearLabel(year));
+      const input = element('input');
+      input.type = 'number';
+      input.min = '0';
+      input.max = String(calculator.maxAnnualTax);
+      input.step = '0.01';
+      input.placeholder = 'Enter annual amount, including 0';
+      input.value = amount == null ? '' : String(amount);
+      input.disabled = true;
+      label.append(input);
+      form.append(label);
+      fields.set(year, input);
+    }
+    const save = element('button', 'Save annual tax');
+    save.type = 'submit';
+    save.disabled = true;
+    form.append(save);
+
+    function enteredYears() {
+      return context.years.map(record => {
+        const value = fields.get(record.year).value;
+        return { ...record, amount: value === '' ? null : calculator.validateAmount(value) };
+      });
+    }
+
+    function draw() {
+      preview.replaceChildren();
+      save.disabled = true;
+      try {
+        const years = enteredYears();
+        const result = calculator.calculate(profit.totals.profit, { from, to, years });
+        const table = element('table');
+        table.className = 'vr-table profit-distribution';
+        for (const [label, value] of [['Income tax for selected period', result.incomeTax], ['Net profit after income tax', result.netProfit]]) {
+          const row = element('tr');
+          row.append(element('th', label), element('td', money(value)));
+          table.append(row);
+        }
+        preview.append(table);
+        if (result.missingYears.length) {
+          preview.append(element('p', 'Enter annual income tax for ' + result.missingYears.map(calculator.yearLabel).join(', ') + '.'));
+        }
+        save.disabled = !canSave || !years.some((year, index) => year.amount != null && year.amount !== context.years[index].amount);
+      } catch (error) {
+        preview.append(element('p', error.message));
+      }
+    }
+
+    function update(data) {
+      context = data;
+      canSave = data.canSave;
+      profit.estimateContext = data;
+      profit.distribution = calculator.calculate(profit.totals.profit, data);
+      for (const { year, amount } of data.years) {
+        const input = fields.get(year);
+        input.value = amount == null ? '' : String(amount);
+        input.disabled = false;
+      }
+      save.hidden = !canSave;
+      draw();
+    }
+
+    for (const input of fields.values()) input.addEventListener('input', () => {
+      message.textContent = 'Preview only. Annual amounts are saved by the Owner.';
+      draw();
+    });
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!canSave || save.disabled) return;
+      save.disabled = true;
+      for (const input of fields.values()) input.disabled = true;
+      try {
+        const annualTaxes = enteredYears().filter((year, index) => year.amount != null && year.amount !== context.years[index].amount);
+        update(await read(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from, to, annualTaxes })
+        }));
+        message.textContent = 'Annual income tax saved. Applies to all report periods in that financial year.';
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        for (const input of fields.values()) input.disabled = false;
+        draw();
+      }
+    });
+
+    try {
+      const data = await read(endpoint + '?' + new URLSearchParams({ from, to }));
+      if (!section.isConnected) return;
+      update(data);
+      message.textContent = canSave ? 'Saving updates the report calculation only.' : 'Only the Owner can save annual income tax.';
+    } catch (error) {
+      message.textContent = 'Annual income tax could not be loaded. ' + error.message;
+    }
+  }
+
+  root.VardhanProfitEstimate = { render };
 })(window);

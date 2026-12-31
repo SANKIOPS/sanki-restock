@@ -30,7 +30,7 @@ const keys=[[realized?'Rent received / security set-offs (base rent)':'Rent inco
 // Snapshot main rows: restoring an expansion inserts rows into the live collection.
 const summaryRows=[...body.rows];
 for(const [i,[,key]] of keys.entries()){const tr=summaryRows[i],b=tr?.querySelector('button');if(!b)continue;const original=b.onclick;tr.addEventListener('inlinecollapsed',()=>root.SankiViewState?.set('samastSummaryEntry',null));b.onclick=()=>{const open=!!tr._detail;original();if(open)root.SankiViewState?.set('samastSummaryEntry',null);};if(root.SankiViewState?.get('samastSummaryEntry',null)===key)expand(b,h=>draw(h,key));}
-if(realized){host.append(n('p',realized.basis,'vr-note'));if(realized.review.length)host.append(n('p',realized.review.length+' rent allocation(s) need review; profit is not finalized.','error'));if(root.VardhanProfitEstimate)root.VardhanProfitEstimate.render(host,report,read);}
+if(realized){if(root.VardhanProfitEstimate)root.VardhanProfitEstimate.render(host,report,read);host.append(n('p',realized.basis,'vr-note'));if(realized.review.length)host.append(n('p',realized.review.length+' rent allocation(s) need review; profit is not finalized.','error'));}
 }
 
 function bank(host,key,data){

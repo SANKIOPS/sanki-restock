@@ -8,5 +8,37 @@ test('approved December security set-off counts once in November profit and keep
 test('GST principal, paid income tax, security deposits and unallocated excess are not operating profit or costs',()=>{const s=sources(),b=s.expenses;b.receipts=[{id:'R',nature:'SAMAST',receiptType:'rental_income',tenancyId:'T',date:'2026-09-05',amount:118000},{id:'SEC',nature:'SAMAST',receiptType:'rental_security',date:'2026-09-05',amount:10000}];b.expenses.G=expense('G','2026-09-10',18000,'GST Payment');b.expenses.IT=expense('IT','2026-09-12',5000,'Income Tax');const r=compact.build(s,options);assert.equal(r.samastProfit.realizedProfit.totals.baseRent,100000);assert.equal(r.samastProfit.realizedProfit.totals.expense,0);assert.equal(r.totals.result,100000);});
 test('linked payroll payment is counted once from the actual paid ledger amount, not payroll earnings',()=>{const s=sources();s.expenses.expenses.S=expense('S','2026-09-10',5000,'Staff costs');s.samastSalary.salaryPayments=[{id:'SAL',date:'2026-09-10',amount:5000,linkedLedgerEntryId:'S/P'}];const r=compact.build(s,options).samastProfit.realizedProfit;assert.equal(r.totals.salary,5000);assert.equal(r.entries.filter(e=>e.profitKind==='salary').length,1);});
 test('partial bank receipt with registered full components recognizes only the base portion received',()=>{const s=sources();s.expenses.receipts=[{id:'R',nature:'SAMAST',receiptType:'rental_income',tenancyId:'T',date:'2026-09-05',amount:54000,rentComponents:{baseRent:100000,gst:18000,tds:10000,approvalId:'Owner'}}];assert.equal(compact.build(s,options).totals.result,50000);});
-test('tax and offering use one calculation with both percentages editable, losses and zero handled',()=>{assert.deepEqual(calc.calculate(100000,{mode:'percentage',value:20,offeringPercent:5}),{mode:'percentage',value:20,offeringPercent:5,profit:100000,incomeTax:20000,afterTax:80000,offering:4000,retained:76000});assert.equal(calc.calculate(100000,{mode:'amount',value:20000,offeringPercent:10}).retained,72000);assert.equal(calc.calculate(-100,{mode:'percentage',value:20,offeringPercent:5}).offering,0);assert.equal(calc.calculate(100,{mode:'amount',value:150,offeringPercent:10}).retained,-50);assert.equal(calc.calculate(100,{mode:'percentage',value:0,offeringPercent:0}).retained,100);for(const input of [{mode:'percentage',value:101,offeringPercent:5},{mode:'amount',value:-1,offeringPercent:5},{mode:'percentage',value:'',offeringPercent:5},{mode:'percentage',value:20,offeringPercent:101}])assert.throws(()=>calc.calculate(100000,input));});
-test('saved estimate is scoped to the exact report period and does not deduct income tax already paid twice',()=>{const s=sources();s.expenses.receipts=[{id:'R',nature:'SAMAST',receiptType:'rental_income',tenancyId:'T',date:'2026-09-05',amount:108000}];s.expenses.expenses.IT=expense('IT','2026-09-10',5000,'Income Tax');s.expenses.vardhanProfitEstimates={'2026-09-01|2026-09-30':{mode:'percentage',value:20,offeringPercent:5,revision:1}};const r=compact.build(s,options).samastProfit;assert.equal(r.realizedProfit.distribution.afterTax,80000);assert.equal(r.realizedProfit.distribution.retained,76000);assert.equal(compact.build(s,{...options,to:'2026-10-31'}).samastProfit.realizedProfit.distribution,null);});
+test('annual tax is spread across full and partial months, with exact totals across a year', () => {
+  const calculate = (from, to, amount, profit = 100000) => calc.calculate(profit, { from, to, years: [{ year: 2026, amount }] });
+  assert.equal(calculate('2026-10-01', '2026-10-31', 120000).incomeTax, 10000);
+  assert.equal(calculate('2026-10-01', '2026-10-30', 120000).incomeTax, 9677.42);
+  assert.equal(calculate('2026-10-01', '2026-11-30', 120000).netProfit, 80000);
+  assert.equal(calculate('2026-04-01', '2027-03-31', 100.01).incomeTax, 100.01);
+  const earlier = calculate('2026-04-01', '2026-10-25', 100.01).incomeTax;
+  const later = calculate('2026-10-26', '2027-03-31', 100.01).incomeTax;
+  assert.equal(Math.round((earlier + later) * 100), 10001);
+  assert.equal(calculate('2026-11-01', '2026-11-30', 120000, -100).netProfit, -10100);
+});
+
+test('reports crossing a financial year use both annual amounts and require explicit zero', () => {
+  const context = { from: '2027-03-01', to: '2027-04-30', years: [{ year: 2026, amount: 120000 }, { year: 2027, amount: 240000 }] };
+  assert.deepEqual(calc.yearsFor(context.from, context.to), [2026, 2027]);
+  assert.deepEqual(calc.calculate(100000, context), { incomeTax: 30000, netProfit: 70000, missingYears: [] });
+  context.years[1].amount = null;
+  assert.deepEqual(calc.calculate(100000, context), { incomeTax: null, netProfit: null, missingYears: [2027] });
+  context.years[1].amount = 0;
+  assert.equal(calc.calculate(100000, context).incomeTax, 10000);
+  assert.equal(calc.calculate(null, context).netProfit, null);
+});
+
+test('annual tax is shared by date ranges and recorded tax payments are not deducted twice', () => {
+  const s = sources();
+  s.expenses.receipts = [{ id: 'R', nature: 'SAMAST', receiptType: 'rental_income', tenancyId: 'T', date: '2026-09-05', amount: 108000 }];
+  s.expenses.expenses.IT = expense('IT', '2026-09-12', 5000, 'Income Tax');
+  s.expenses.vardhanAnnualIncomeTax = { 2026: { amount: 240000, revision: 1 } };
+  const sep = compact.build(s, options).samastProfit.realizedProfit;
+  const sepOct = compact.build(s, { ...options, to: '2026-10-31' }).samastProfit.realizedProfit;
+  assert.equal(sep.totals.profit, 100000);
+  assert.equal(sep.distribution.netProfit, 80000);
+  assert.equal(sepOct.distribution.netProfit, 60000);
+});

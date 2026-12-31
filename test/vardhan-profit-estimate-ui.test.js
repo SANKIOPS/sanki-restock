@@ -1,6 +1,80 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
-class E{constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.value='';this.isConnected=true;}set textContent(v){this.children=[Object.assign(Object.create(E.prototype),{tag:'#text',children:[],text:String(v)})];}get textContent(){return this.tag==='#text'?this.text:this.children.map(c=>c.textContent).join(' ');}get firstChild(){return this.children[0];}append(...children){this.children.push(...children);}replaceChildren(...children){this.children=children;}addEventListener(k,f){this.listeners[k]=f;}all(tag){return [...(this.tag===tag?[this]:[]),...this.children.flatMap(c=>c.all(tag))];}}
-async function harness(canSave=true){let stored=null,revision=0,posts=[];const root={VardhanProfitCalculator:require('../public/vardhan-profit-calculator')},doc={createElement:tag=>new E(tag)},report={from:'2026-11-01',to:'2026-11-30',samastProfit:{realizedProfit:{totals:{profit:100000},estimateContext:{revision:0,estimate:null}}}},read=async(url,options)=>{if(options?.method==='POST'){const b=JSON.parse(options.body);posts.push(b);stored={mode:b.mode,value:b.value,offeringPercent:b.offeringPercent,updatedBy:'Owner',updatedAt:'now'};revision++;}return{success:true,canSave,revision,estimate:stored};};vm.runInNewContext(fs.readFileSync('public/vardhan-profit-estimate.js','utf8'),{window:root,document:doc,URLSearchParams});const host=new E('div');await root.VardhanProfitEstimate.render(host,report,read);return{host,root,report,read,posts};}
-test('both percentages preview immediately, fixed tax amount works, and saved values reload for the same period',async()=>{const h=await harness(),form=h.host.all('form')[0],[value,offering]=form.all('input'),mode=form.all('select')[0];assert.match(h.host.textContent,/Enter an income-tax estimate/);value.value='20';await value.listeners.input();assert.match(h.host.textContent,/₹76,000\.00/);offering.value='10';await offering.listeners.input();assert.match(h.host.textContent,/₹72,000\.00/);mode.value='amount';value.value='20000';await mode.listeners.change();assert.match(h.host.textContent,/₹72,000\.00/);await form.listeners.submit({preventDefault(){}});assert.equal(h.posts.length,1);assert.deepEqual(h.posts[0],{mode:'amount',value:20000,offeringPercent:10,from:'2026-11-01',to:'2026-11-30',revision:0});assert.match(h.host.textContent,/Saved for this selected period/);const again=new E('div');await h.root.VardhanProfitEstimate.render(again,h.report,h.read);assert.deepEqual(again.all('input').map(e=>e.value),['20000','10']);assert.match(again.textContent,/₹72,000\.00/);});
-test('accountant can preview but cannot save an Owner estimate',async()=>{const h=await harness(false),form=h.host.all('form')[0],[value,offering]=form.all('input');value.value='20';offering.value='5';await value.listeners.input();assert.match(h.host.textContent,/₹76,000\.00/);assert.equal(form.all('button')[0].disabled,true);await form.listeners.submit({preventDefault(){}});assert.equal(h.posts.length,0);});
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+
+class Element {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.listeners = {};
+    this.value = '';
+    this.isConnected = true;
+  }
+  set textContent(value) { this.children = [String(value)]; }
+  get textContent() { return this.children.map(child => child.textContent ?? child).join(' '); }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  addEventListener(event, listener) { this.listeners[event] = listener; }
+  setAttribute(name, value) { this[name] = value; }
+  all(tag) {
+    return [...(this.tag === tag ? [this] : []), ...this.children.flatMap(child => child.all?.(tag) ?? [])];
+  }
+}
+
+async function harness(canSave = true) {
+  const root = { VardhanProfitCalculator: require('../public/vardhan-profit-calculator') };
+  const document = { createElement: tag => new Element(tag) };
+  const from = '2026-11-01', to = '2026-11-30';
+  let years = [{ year: 2026, amount: null, revision: 0 }];
+  const report = { from, to, samastProfit: { realizedProfit: { totals: { profit: 100000 }, estimateContext: { from, to, years } } } };
+  const posts = [];
+  const read = async (_url, options) => {
+    if (options?.method === 'POST') {
+      const body = JSON.parse(options.body);
+      posts.push(body);
+      years = body.annualTaxes.map(record => ({ ...record, revision: record.revision + 1 }));
+    }
+    return { from, to, canSave, years };
+  };
+  vm.runInNewContext(fs.readFileSync('public/vardhan-profit-estimate.js', 'utf8'), { window: root, document, URLSearchParams });
+  const host = new Element('div');
+  await root.VardhanProfitEstimate.render(host, report, read);
+  return { host, root, report, read, posts };
+}
+
+test('a rupee amount previews one month of annual tax and reloads on save', async () => {
+  const h = await harness();
+  const [form] = h.host.all('form');
+  const [input] = form.all('input');
+  assert.equal(form.all('select').length, 0);
+  assert.match(h.host.textContent, /Annual income tax .*FY 2026–27/);
+  assert.match(h.host.textContent, /Net profit after income tax Pending/);
+  input.value = '120000';
+  input.listeners.input();
+  assert.match(h.host.textContent, /Income tax for selected period ₹10,000\.00/);
+  assert.match(h.host.textContent, /Net profit after income tax ₹90,000\.00/);
+  assert.equal(h.posts.length, 0);
+  await form.listeners.submit({ preventDefault() {} });
+  assert.deepEqual(h.posts, [{
+    from: '2026-11-01', to: '2026-11-30', annualTaxes: [{ year: 2026, amount: 120000, revision: 0 }]
+  }]);
+  const next = new Element('div');
+  await h.root.VardhanProfitEstimate.render(next, h.report, h.read);
+  assert.equal(next.all('input')[0].value, '120000');
+  assert.match(next.textContent, /Net profit after income tax ₹90,000\.00/);
+});
+
+test('accountant can preview without saving the annual tax amount', async () => {
+  const h = await harness(false);
+  const [form] = h.host.all('form');
+  const [input] = form.all('input');
+  input.value = '120000';
+  input.listeners.input();
+  assert.match(h.host.textContent, /₹90,000\.00/);
+  assert.equal(form.all('button')[0].disabled, true);
+  await form.listeners.submit({ preventDefault() {} });
+  assert.equal(h.posts.length, 0);
+});

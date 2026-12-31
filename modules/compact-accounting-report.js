@@ -185,7 +185,7 @@ function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',share
       samastProfit=require('./samast-profit').build(s,{from,to,receipts:profitRentReceipts,costs:report.transactions.filter(r=>r.expenses),salary:salary||{}});
       samastProfit.realizedProfit=require('./vardhan-realized-profit').build(s,{from,to,today,entries:samastProfit.entries,costs:report.transactions.filter(r=>r.expenses),salary:salary||{}});
       samastProfit.realizedProfit.estimateContext=require('./vardhan-profit-estimates').context(s,from,to);
-      const savedEstimate=samastProfit.realizedProfit.estimateContext.estimate;samastProfit.realizedProfit.distribution=savedEstimate?require('../public/vardhan-profit-calculator').calculate(samastProfit.realizedProfit.totals.profit,savedEstimate):null;
+      samastProfit.realizedProfit.distribution=require('../public/vardhan-profit-calculator').calculate(samastProfit.realizedProfit.totals.profit,samastProfit.realizedProfit.estimateContext);
       samastProfit.realizedProfit.entries=require('./payment-source-links').enrich(s,require('./report-expense-entries').enrichMany(s,samastProfit.realizedProfit.entries));
       for(const rent of samastProfit.entries.filter(row=>['rent','rent_unassigned'].includes(row.profitKind)&&inRange(row,from,to))){income+=Number(rent.received)||0;add('income',{...rent,category:'Rental income',description:rent.description||rent.bankDescription||'Rent receipt'},rent.received);}
       for(const month of samastProfit.months.filter(item=>item.unassignedRent>0))warnings.push('Rent '+month.month+': classify '+money(month.unassignedRent)+' of unassigned receipt portions as rent, security or advance in Manage entries before finalizing profit.');
