@@ -1,0 +1,23 @@
+(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./content-workflow'));else root.ContentFlowModel=factory(root.ContentWorkflow);})(typeof window==='undefined'?this:window,function(w){'use strict';
+const stages=['script','scriptApproval','shoot','edit','approval','post','done'];
+const labels={script:'Write script',scriptApproval:'Script approval',shoot:'To shoot',edit:'To edit',approval:'Final approval',post:'Ready to post',done:'Posted'};
+const person=v=>w.personName(v)||'Unassigned';
+function entries(state,scripts=[],posts=[],owner='Owner'){
+ const result=[],items=(state.items||[]).filter(i=>!i.archived&&w.videoGroupMatches(i));
+ for(const s of scripts.filter(s=>!s.deleted&&!s.contentId&&!s.used)){
+  const stage=s.scriptApproved||s.canStartShoot?'shoot':s.scriptReviewStatus==='draft'||s.scriptReviewStatus==='changes_requested'||s.scriptReviewStatus==='rejected'?'script':'scriptApproval';
+  result.push({key:'script:'+s.id,id:s.id,kind:'script',number:'S-'+s.scriptNumber,title:s.title,category:s.type,models:s.models?.length?s.models:s.castMembers||[],accounts:s.accounts||[],stage,source:s,owners:{script:person(s.createdBy),scriptApproval:owner,shoot:person(s.videographer||s.shotBy),edit:person(s.editor),approval:owner,post:person(s.publisher||'Divya')},rawUrl:s.rawUrl,finalUrl:'',correction:s.scriptReviewNote||''});
+ }
+ for(const i of items){const allPosted=(i.accounts||[]).length&&(i.accounts||[]).every(a=>w.isPosted(i,state.publications,a)),approved=!!i.finalUrl&&i.reviewStatus==='approved'&&i.reviewedFinalUrl===i.finalUrl;
+  const stage=allPosted?'done':i.correctionStatus==='reshoot'||!w.isShot(i)?'shoot':i.correctionStatus==='reedit'||!i.finalUrl?'edit':approved?'post':'approval';
+  result.push({key:'video:'+i.id,id:i.id,kind:'video',number:'#'+i.entryNumber,title:i.title,category:w.contentType(i),models:w.modelsOf(i),accounts:i.accounts||[],stage,source:i,owners:{script:person(i.scriptCreatedBy||i.createdBy),scriptApproval:owner,shoot:person(i.shooter||i.shotBy),edit:person(i.editor||i.editedBy),approval:owner,post:person(i.publisher||'Divya')},rawUrl:i.rawUrl,finalUrl:i.finalUrl,postDate:[...Object.values(i.postingPlans||{}),...(state.postingCalendar||[]).filter(p=>!p.cancelled&&p.contentId===i.id)].map(p=>p.date).filter(Boolean).sort()[0]||'',correction:i.correctionReason||''});
+ }
+ for(const p of posts.filter(p=>!p.archived)){const stage=p.posted?'done':p.finalUrl&&p.approval==='approved'&&p.approvedFile===p.finalUrl?'post':p.finalUrl&&p.approval!=='reedit'?'approval':'edit';
+  result.push({key:'post:'+p.id,id:p.id,kind:'post',number:'P-'+p.number,title:p.title,category:p.category,models:String(p.models||'').split(',').map(s=>s.trim()).filter(Boolean),accounts:p.accounts||[],stage,source:p,owners:{script:person(p.createdBy),shoot:person(p.videographer),edit:person(p.designer),approval:owner,post:person(p.publisher||'Divya')},rawUrl:p.rawUrl,finalUrl:p.finalUrl,correction:p.correctionReason||''});}
+ for(const row of result)if(row.kind==='video'&&row.postDate){const plan=(state.postingCalendar||[]).find(p=>!p.cancelled&&p.contentId===row.id&&p.date===row.postDate);const custom=state.calendarWorkDeadlines?.[plan?.id];row.target=(custom?.postingDate===row.postDate?custom.completion:'')||new Date(Date.parse(row.postDate+'T12:00:00Z')-86400000).toISOString().slice(0,10);}return result.map(x=>({...x,owner:x.owners[x.stage]||person(x.source.postedBy),label:labels[x.stage]}));
+}
+function people(rows){return [...new Set(rows.flatMap(r=>Object.values(r.owners)).filter(Boolean))].sort((a,b)=>a.localeCompare(b));}
+function bucket(row,name){const current=stages.indexOf(row.stage),mine=Object.entries(row.owners).filter(([,p])=>p.toLowerCase()===name.toLowerCase()).map(([s])=>stages.indexOf(s));if(!mine.length)return '';if(row.stage!=='done'&&row.owner.toLowerCase()===name.toLowerCase())return 'todo';return mine.some(n=>n>current)?'waiting':'done';}
+function calendarRows(data){const rows=[];for(const r of data.rows||[]){for(const [kind,list] of [['completed',r.completed],['awaitingApproval',r.awaitingApproval],['toEdit',r.toEdit]])for(const x of list||[])rows.push({...x,kind,category:r.category,prefix:'#'});for(const x of r.shootDates||[]){const script=[...(r.scripts||[]),...(r.scriptsAwaitingApproval||[])].find(p=>p.slotId===x.slotId&&p.date===x.date&&p.time===x.time);rows.push({...x,...script,kind:'toShoot',category:r.category,prefix:'S',awaitingScript:!!script&&(r.scriptsAwaitingApproval||[]).some(p=>p.id===script.id)});}}return rows.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)||a.category.localeCompare(b.category));}
+return {entries,people,bucket,calendarRows,stages,labels};
+});
