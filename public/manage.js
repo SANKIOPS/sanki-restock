@@ -224,13 +224,49 @@
         el('newCategoryName').value = ''; renderCategories(); message('categoryMessage', data.already ? 'This category already exists: ' + data.ledger.name + '.' : 'Category added: ' + data.ledger.name + '.'); return true;
       }).catch(function (error) { message('categoryMessage', error.message, true); return false; }).finally(function () { setBusy(false); });
     }
+    function renderEntities(data) {
+      el('entityTable').innerHTML = data.entities.map(function (book) {
+        state.config.entityNames = state.config.entityNames || {};
+        state.config.entityNames[book.id] = book.name;
+        for (const key of ['natures', 'approvalNatures']) {
+          const values = state.config[key] ||= [];
+          if (!values.includes(book.id)) values.push(book.id);
+        }
+        return '<tr><td>' + esc(book.name) + '</td><td>' +
+          esc(book.builtIn ? 'Built in' : book.createdAt.slice(0, 10)) +
+          '</td><td>' + esc(book.createdBy || 'System') + '</td></tr>';
+      }).join('');
+    }
+    function loadEntities() {
+      return request('/api/expenses/entities').then(renderEntities).catch(function (error) {
+        message('entityMessage', error.message, true);
+      });
+    }
+    function createEntity(event) {
+      event.preventDefault();
+      if (state.busy || state.config?.isOwner !== true) return;
+      const input = el('newEntityName'), button = el('createEntity');
+      const name = input.value.trim();
+      if (!name) { message('entityMessage', 'Enter an entity name.', true); return; }
+      state.busy = input.disabled = button.disabled = el('backToManage').disabled = true;
+      post('/api/expenses/entities', { name: name }).then(function (data) {
+        renderEntities(data);
+        input.value = '';
+        message('entityMessage', data.entity.name + ' is available in Expenses, Ledger setup and Reports.');
+      }).catch(function (error) {
+        message('entityMessage', error.message, true);
+      }).finally(function () {
+        state.busy = input.disabled = button.disabled = el('backToManage').disabled = false;
+      });
+    }
     function showTool(section, updateUrl) {
-      if (state.busy || !['groups', 'categories', 'opening-balances', 'transactions', 'account-ledgers'].includes(section) || !allItems().some(function (item) { return item.key === section; })) return Promise.resolve(false);
+      if (state.busy || !['groups', 'categories', 'opening-balances', 'transactions', 'account-ledgers', 'entities'].includes(section) || !allItems().some(function (item) { return item.key === section; })) return Promise.resolve(false);
       if (section === 'transactions' && !(state.config.isAdmin === true && state.config.claimantOnly === false && state.config.canEditLedgerTransactions === true)) return Promise.resolve(false);
       state.tool = section; el('manageHome').hidden = true; el('manageTool').hidden = false; el('groupWorkspace').hidden = section !== 'groups'; el('categoryWorkspace').hidden = section !== 'categories';
       el('openingWorkspace').hidden = section !== 'opening-balances';
       el('transactionWorkspace').hidden = section !== 'transactions';
       el('accountLedgerWorkspace').hidden = section !== 'account-ledgers';
+      if (el('entityWorkspace')) el('entityWorkspace').hidden = section !== 'entities';
       el('toolTitle').textContent = section === 'groups' ? 'Manage groups' : section === 'opening-balances' ? 'Manage opening balances' : section === 'account-ledgers' ? 'Ledger setup' : 'Manage categories';
       el('toolDescription').textContent = section === 'groups' ? 'Organize shared expense groups with a reviewed, audited rename or merge.' : section === 'opening-balances' ? 'Account-ledger openings: stage first, then explicit Owner review. Nothing is posted on opening this screen.' : section === 'account-ledgers' ? 'Create your own bank, cash, wallet, clearing or other account ledger and control where it is available.' : 'Set up approved categories, or review the entity, category, vendor and narration behind your reports.';
       if (updateUrl !== false) { var url = new URL(win.location.href); url.searchParams.set('section', section); win.history.replaceState(null, '', url.pathname + url.search + url.hash); }
@@ -245,6 +281,11 @@
         if (!openingController && win.SankiOpeningBalances) openingController = win.SankiOpeningBalances.create(doc,win,state.config,request,function(value){state.busy=value;el('backToManage').disabled=value;});
         if (!openingController) { message('pageMessage','Opening-balance tools could not load. Refresh this page.',true); return Promise.resolve(false); }
         return openingController.load();
+      }
+      if (section === 'entities') {
+        el('toolTitle').textContent = 'Accounting entities';
+        el('toolDescription').textContent = 'Create a separate book for expenses and ledgers. New entities are accessible to the Owner.';
+        return loadEntities();
       }
       if (section === 'account-ledgers') {
         if (!accountLedgerController && win.SankiManageAccountLedgers) accountLedgerController = win.SankiManageAccountLedgers.create(doc,win,state.config,request,function(value){state.busy=value;el('backToManage').disabled=value;});
@@ -273,6 +314,7 @@
         var link = event.target.closest('[data-tool]'); if (link) { event.preventDefault(); showTool(link.dataset.tool); }
       });
       el('backToManage').onclick = showHome;
+      el('entityCreateForm')?.addEventListener('submit', createEntity);
       el('showGroupAdd').onclick = function () { if (!permitted() || state.busy) return; cancelEdit(); el('groupAddForm').hidden = false; el('newGroupName').focus(); };
       el('cancelGroupAdd').onclick = function () { if (!state.busy) { el('groupAddForm').hidden = true; el('newGroupName').value = ''; } };
       el('saveNewGroup').onclick = addGroup;

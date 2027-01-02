@@ -3,6 +3,7 @@ const {buildReport,validDate}=require('./pnl-report');
 const loans=require('./expense-loans');
 const {money}=require('./physical-bank-balance');
 const hotel=require('./sewak-park-reporting');
+const accountingEntities=require('./accounting-entities');
 const { displayName } = require('../public/entity-display-names');
 const START='2026-08-22',SAMAST_START='2026-08-01', list=v=>Array.isArray(v)?v:Object.values(v||{}), nature=v=>String(v||'SANKI').toUpperCase();
 const active=r=>r&&!r.accountingExcluded&&!r.balanceSheetOnly&&!r.deletedAt&&!r.voided&&!r.voidedAt&&!r.reversedAt&&r.active!==false&&!['void','voided','deleted','reversed','rejected','cancelled','canceled'].includes(String(r.status||'').toLowerCase());
@@ -139,7 +140,7 @@ function buildHotel(sources,{entity,from,to,accounts=[]}){
 
 function build(sources,{entity,from,to,today,accounts=[],unit='',viewer='',sharedAccountPositions={},personalMonthSpendingRows=null,accountOwners={}}){
   const reportStart=entity==='SAMAST'?SAMAST_START:START;
-  if(!['SANKI','SAMAST','PERSONAL'].includes(entity)||!validDate(from)||!validDate(to)||from<reportStart||from>to||to>today)throw Object.assign(Error('Select an entity and valid dates from '+(entity==='SAMAST'?'1 August':'22 August')+' 2026 through today.'),{status:400});
+  if(!accountingEntities.codes(sources.expenses).includes(entity)||!validDate(from)||!validDate(to)||from<reportStart||from>to||to>today)throw Object.assign(Error('Select an entity and valid dates from '+(entity==='SAMAST'?'1 August':'22 August')+' 2026 through today.'),{status:400});
   const s=sources.expenses, warnings=[], rows=[], match=r=>nature(r.reportingNature||r.nature)===entity;
   if(!s||typeof s.expenses!=='object')throw Object.assign(Error('Accounting records are unavailable. No totals were assumed.'),{status:409});
   const reportingUnit=hotel.normalizeReportingUnit(unit);

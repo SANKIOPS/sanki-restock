@@ -24,12 +24,12 @@
         var status=row.active?'Active':'Archived',history=row.usageCount?row.usageCount+' linked record'+(row.usageCount===1?'':'s'):'No linked records';
         var action=row.managed?'<button type="button" class="compact" data-edit-ledger="'+esc(row.id)+'">Edit</button> <button type="button" class="compact" data-toggle-ledger="'+esc(row.id)+'"'+(!row.active||row.canArchive?'':' disabled')+'>'+(row.active?'Archive':'Restore')+'</button>':'<span class="tag">Built-in · protected</span>';
         var origin=row.managed?'<b>Created '+esc(formatWhen(row.createdAt))+'</b><div class="hint">By '+esc(row.createdBy||'Unknown user')+'</div>':'<b>System ledger added '+esc(formatWhen(row.createdAt))+'</b><div class="hint">Setup record: '+esc(row.createdBy||'System')+'</div>';
-        return'<tr><td><b>'+esc(row.name)+'</b>'+(row.note?'<div class="hint">'+esc(row.note)+'</div>':'')+'</td><td>'+esc(row.nature==='PERSONAL'?'Gagan Sir Personal':row.nature)+'</td><td>'+esc(row.typeLabel||row.type)+'</td><td>'+origin+'</td><td>'+esc(row.teamAccess?'Accounting team':'Owner only')+'</td><td><b>'+esc(status)+'</b><div class="hint">'+esc(history)+(row.unfinishedReconciliation?' · reconciliation pending':'')+'</div></td><td>'+action+'</td></tr>';
+        return'<tr><td><b>'+esc(row.name)+'</b>'+(row.note?'<div class="hint">'+esc(row.note)+'</div>':'')+'</td><td>'+esc(config.entityNames?.[row.nature]||(row.nature==='PERSONAL'?'Gagan Sir Personal':row.nature))+'</td><td>'+esc(row.typeLabel||row.type)+'</td><td>'+origin+'</td><td>'+esc(row.teamAccess?'Accounting team':'Owner only')+'</td><td><b>'+esc(status)+'</b><div class="hint">'+esc(history)+(row.unfinishedReconciliation?' · reconciliation pending':'')+'</div></td><td>'+action+'</td></tr>';
       }).join('')||'<tr><td colspan="7">No account ledgers are available.</td></tr>';
     }
     function form(row){
       state.editing=row&&row.id||'';el('accountLedgerForm').hidden=false;el('accountLedgerFormTitle').textContent=row?'Edit '+row.name:'Create account ledger';
-      el('accountLedgerNature').innerHTML=(config.approvalNatures||config.natures||[]).map(function(nature){return option(nature,nature==='PERSONAL'?'Gagan Sir Personal':nature,row&&row.nature);}).join('');
+      el('accountLedgerNature').innerHTML=(config.approvalNatures||config.natures||[]).map(function(nature){return option(nature,config.entityNames?.[nature]||(nature==='PERSONAL'?'Gagan Sir Personal':nature),row&&row.nature);}).join('');
       el('accountLedgerType').innerHTML=state.types.map(function(type){return option(type.value,type.label,row&&row.type);}).join('');
       el('accountLedgerName').value=row&&row.name||'';el('accountLedgerNote').value=row&&row.note||'';el('accountLedgerTeamAccess').value=row&&row.teamAccess===false?'owner':'team';
       var protectedIdentity=!!(row&&row.usageCount);['accountLedgerName','accountLedgerNature','accountLedgerType'].forEach(function(id){el(id).disabled=protectedIdentity;});

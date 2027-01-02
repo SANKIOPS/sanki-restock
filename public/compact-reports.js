@@ -7,8 +7,10 @@ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numer
 const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const ALL='ALL',HOTEL='SEWAK_PARK_HOTEL',query=new URLSearchParams(location.search),queryReport=query.get('unit')===HOTEL?HOTEL:(window.SankiEntityNames?.entityCode(query.get('entity'))||query.get('entity'));
 const requestedView=query.get('view');
+const customEntity=/^ENTITY-\d{4,}$/.test(queryReport||'');
+if(customEntity)$('entity').append(new Option('Accounting entity',queryReport));
 const linkedEntity=['sales','receipts'].includes(requestedView)?'SANKI':requestedView==='samast'||query.has('samastPanel')?'SAMAST':ALL;
-$('entity').value=requestedView==='transfers'?ALL:[ALL,'SANKI','SAMAST','PERSONAL',HOTEL].includes(queryReport)?queryReport:linkedEntity;
+$('entity').value=requestedView==='transfers'?ALL:(customEntity||[ALL,'SANKI','SAMAST','PERSONAL',HOTEL].includes(queryReport))?queryReport:linkedEntity;
 $('from').value=query.get('from')||today.slice(0,7)+'-01';
 $('to').value=query.get('to')||today;for(const id of ['from','to'])$(id).max=today;
 const reportStart=()=>['SAMAST',ALL].includes($('entity').value)?'2026-08-01':'2026-08-22';
@@ -288,7 +290,7 @@ function economicsDetails(key,label,economics=report.unitEconomics,source=econom
 $('detailRows').replaceChildren(note,control.bar,status,body);draw();};
  restoreDetailList=show;show();showDialog();
 }
-const entityLabel=entity=>({[ALL]:'All entities',[HOTEL]:'Sewak Park Hotel',PERSONAL:'Personal'})[entity]||window.SankiEntityNames?.displayName(entity)||entity;
+const entityLabel=entity=>report?.entityNames?.[entity]||({[ALL]:'All entities',[HOTEL]:'Sewak Park Hotel',PERSONAL:'Personal'})[entity]||window.SankiEntityNames?.displayName(entity)||entity;
 function salesTotals(rows){
  const total=key=>sumAmount(rows.map(row=>({amount:row[key]})));
  return {
@@ -514,7 +516,7 @@ const moreViews={
  [HOTEL]:['income','accounts','liabilities','review']
 };
 function setReportTabs(entity){
- const primary=mainViews[entity]||mainViews[ALL],extra=moreViews[entity]||[],available=[...primary,...extra];
+ const primary=mainViews[entity]||['overview','expenses'],extra=moreViews[entity]||[],available=[...primary,...extra];
  for(const tab of tabs)tab.hidden=!available.includes(tab.dataset.view);
  $('mainReportTabs').append(...primary.map(view=>$('tab-'+view)));
  $('moreReportTabs').append(...extra.map(view=>$('tab-'+view)));

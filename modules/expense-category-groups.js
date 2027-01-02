@@ -36,9 +36,9 @@ function entryAmount(record) {
   const value = Number(record && (record.amount != null ? record.amount : record.totalAgreed));
   return Number.isFinite(value) ? Math.abs(value) : 0;
 }
-function categoryGroupNames(store, categories = []) {
+function categoryGroupNames(store, categories = [], canRead = () => true) {
   const seen = new Set(), groups = [], rows = categoryRows(store, categories), categoryNames = new Set(rows.map(category => category.name.trim().toLowerCase()));
-  for (const value of rows.map(category => category.group).concat(Array.isArray(store.customCategoryGroups) ? store.customCategoryGroups : [], entries(store).filter(entry => !categoryNames.has(String(entry.record.ledger || entry.record.category || '').trim().toLowerCase())).map(entry => entry.record.categoryGroup))) {
+  for (const value of rows.map(category => category.group).concat(Array.isArray(store.customCategoryGroups) ? store.customCategoryGroups : [], entries(store).filter(entry => canRead(entry.record) && !categoryNames.has(String(entry.record.ledger || entry.record.category || '').trim().toLowerCase())).map(entry => entry.record.categoryGroup))) {
     const name = resolveGroupName(store, value), key = groupKey(name);
     if (!name || seen.has(key)) continue;
     seen.add(key); groups.push(name);
@@ -50,8 +50,8 @@ function canonicalGroup(store, value, categories = []) {
   const name = resolveGroupName(store, value);
   return categoryGroupNames(store, categories).find(group => groupKey(group) === groupKey(name)) || '';
 }
-function catalog(store, categories = []) {
-  const groups = categoryGroupNames(store, categories).map(name => ({ name, categoryCount: 0, entryCount: 0, businesses: [], categories: [] }));
+function catalog(store, categories = [], canRead = () => true) {
+  const groups = categoryGroupNames(store, categories, canRead).map(name => ({ name, categoryCount: 0, entryCount: 0, businesses: [], categories: [] }));
   const byGroup = new Map(groups.map(group => [groupKey(group.name), group])), byCategory = new Map();
   for (const row of categoryRows(store, categories)) {
     if (!row || typeof row.name !== 'string') continue;
@@ -61,6 +61,7 @@ function catalog(store, categories = []) {
     if (!group.categories.some(category => category.name.trim().toLowerCase() === key)) group.categories.push({ name: row.name, entryCount: 0, totalAmount: 0, businesses: [] });
   }
   for (const { record } of entries(store)) {
+    if (!canRead(record)) continue;
     const categoryName = String(record.ledger || record.category || '').trim(), key = categoryName.toLowerCase();
     const group = byCategory.get(key) || byGroup.get(groupKey(resolveGroupName(store, record.categoryGroup)));
     if (!group) continue;

@@ -125,7 +125,7 @@
     function renderEntities() {
       var allSelected = state.allowedEntities.length > 0 && state.allowedEntities.every(function (entity) { return state.selectedEntities.has(entity); });
       el('classificationEntities').innerHTML = '<label><input type="checkbox" data-classification-entity="*"' + (allSelected ? ' checked' : '') + '>All</label>' + state.allowedEntities.map(function (entity) {
-        return '<label><input type="checkbox" data-classification-entity="' + esc(entity) + '"' + (state.selectedEntities.has(entity) ? ' checked' : '') + '>' + esc(entity === 'PERSONAL' ? 'Gagan Sir Personal' : entity) + '</label>';
+        return '<label><input type="checkbox" data-classification-entity="' + esc(entity) + '"' + (state.selectedEntities.has(entity) ? ' checked' : '') + '>' + esc(config.entityNames?.[entity] || (entity === 'PERSONAL' ? 'Gagan Sir Personal' : entity)) + '</label>';
       }).join('');
     }
     function selectedEntityList() { return state.allowedEntities.filter(function (entity) { return state.selectedEntities.has(entity); }); }
@@ -287,7 +287,7 @@
       var lastEntity = '';
       el('classificationTable').innerHTML = state.categories.map(function (row, index) {
         var entity = String(row.entity || 'Unassigned'), category = String(row.name || 'Unclassified'), key = keyOf(entity, category), open = state.open && state.open.key === key;
-        var heading = entity !== lastEntity ? '<tr class="classification-entity-row"><th colspan="6">' + esc(entity === 'PERSONAL' ? 'Gagan Sir Personal' : entity) + '</th></tr>' : '';
+        var heading = entity !== lastEntity ? '<tr class="classification-entity-row"><th colspan="6">' + esc(config.entityNames?.[entity] || (entity === 'PERSONAL' ? 'Gagan Sir Personal' : entity)) + '</th></tr>' : '';
         lastEntity = entity;
         return heading + '<tr class="classification-category-row"><td data-label="Entity">' + esc(entity) + '</td><td data-label="Category"><span class="classification-category-name">' + esc(category) + '</span>' + (row.valid === false ? '<span class="classification-needs-review">Needs review</span>' : '') + '</td><td data-label="Group / type">' + esc(row.group || 'Ungrouped') + '<span class="classification-group">' + esc(row.type || '—') + '</span></td><td data-label="Expenses" class="num">' + Number(row.count || 0) + '</td><td data-label="Recorded amount" class="num"><b>' + esc(formatMoney(row.total)) + '</b></td><td data-label="Review"><button type="button" class="classification-expand" data-open-classification="' + index + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="classification-detail-' + index + '">' + (open ? 'Close expenses' : 'Review expenses') + ' →</button></td></tr>' + (open ? '<tr class="classification-detail-row"><td colspan="6"><div id="classification-detail-' + index + '" class="classification-detail">' + renderExpenses() + '</div></td></tr>' : '');
       }).join('');

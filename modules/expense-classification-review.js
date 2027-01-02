@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const creditCardAccounting = require('./credit-card-accounting');
 const expenseRefunds = require('./expense-refunds');
 
-const ENTITIES = ['SANKI', 'SAMAST', 'PERSONAL'];
+const accountingEntities = require('./accounting-entities');
 const REVIEWABLE_STATUSES = new Set(['pending', 'approved', 'partially_paid', 'paid']);
 const SINGLE_KEYS = new Set(['sourceType', 'entity', 'nature', 'category', 'ledger', 'vendor', 'narration', 'particulars', 'reason', 'expectedRevision', 'fingerprint']);
 const CHANGE_KEYS = new Set(['entity', 'nature', 'category', 'ledger', 'vendor', 'narration', 'particulars']);
@@ -36,7 +36,7 @@ function versionError(expense, sourceType, expectedRevision, fingerprint) {
 
 function entity(value) {
   const normalized = String(value || '').trim().toUpperCase();
-  return ENTITIES.includes(normalized) ? normalized : '';
+  return accountingEntities.builtInIds.includes(normalized) || accountingEntities.isCustomId(normalized) ? normalized : '';
 }
 
 function validDate(value) {
@@ -54,7 +54,7 @@ function requestedEntities(query) {
 
 function authorizedEntities(req, deps) {
   const approved = new Set([].concat(deps.approvalNatures(req) || []).map(entity).filter(Boolean));
-  return ENTITIES.filter(value => approved.has(value) && (value !== 'PERSONAL' || deps.canManagePersonalAccounting(req)));
+  return [...approved].filter(value => value !== 'PERSONAL' || deps.canManagePersonalAccounting(req));
 }
 
 function categoryChoices(store, selectedEntities, deps) {
@@ -419,7 +419,7 @@ function register(router, deps) {
   router.get('/api/expenses/classification-review', (req, res) => {
     if (!manager(req, res)) return;
     const allowed = authorizedEntities(req, deps), requested = requestedEntities(req.query || {});
-    const invalid = requested.filter(value => !ENTITIES.includes(value));
+    const invalid = requested.filter(value => !entity(value));
     if (invalid.length) return res.status(400).json({success:false,error:'Unknown accounting entity: ' + invalid.join(', ') + '.'});
     const unauthorized = requested.filter(value => !allowed.includes(value));
     if (unauthorized.length) return res.status(403).json({success:false,error:'You do not have access to: ' + unauthorized.join(', ') + '.'});
